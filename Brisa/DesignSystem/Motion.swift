@@ -85,10 +85,16 @@ struct RollingFigure: View {
         Group {
             if let parts, !still {
                 Runner(value: shown, parts: parts, final: text, size: size)
-                    .onAppear { withAnimation(Motion.reveal) { shown = parts.number } }
-                    .onChange(of: parts) { old, new in
+                    // One place for the first value and the next ones. With two, a value that changed while the view
+                    // appeared could be replaced by the older one, and the figure would stay wrong.
+                    .onChange(of: parts, initial: true) { old, new in
                         if old.unit != new.unit { shown = new.number * 0.6 }
-                        withAnimation(Motion.flow) { shown = new.number }
+                        withAnimation(old == new ? Motion.reveal : Motion.flow) { shown = new.number }
+                    }
+                    // Whatever happened on the way, the figure ends in the value it was given.
+                    .task(id: parts) {
+                        try? await Task.sleep(for: .seconds(1.2))
+                        if !Task.isCancelled && shown != parts.number { shown = parts.number }
                     }
             } else {
                 Figure(text, size: size)

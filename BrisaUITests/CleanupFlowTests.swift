@@ -179,7 +179,7 @@ final class CleanupFlowTests: XCTestCase {
         sleep(1)
         capture(app, "16-confirm")
         app.buttons["confirm-trash"].click()
-        burst(app, "16-moving", count: 8)
+        burst(app, "16-moving", count: 12)
         XCTAssertTrue(app.buttons["undo-trash"].waitForExistence(timeout: 30))
         sleep(2)
         capture(app, "17-result")

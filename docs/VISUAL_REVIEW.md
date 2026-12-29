@@ -41,6 +41,7 @@ The pictures come from the app itself, running on macOS 15.8 and driven by the i
 - Small labels on a panel had the same color as the panel.
 - With high heat in the smallest window, the button touched the names of the lines.
 - The motion had never been exercised by the tests, because test machines come with Reduce Motion on. With it on purpose, the app quit on the virtual Intel Mac when the selection bar changed the size of its text during an animation. Text and symbols are no longer interpolated.
+- With a small cleanup, the percentage could stop at 60% while the line below said 5 of 5. A figure that runs now always ends in the value it was given.
 
 ## Corrected before
 
