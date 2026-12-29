@@ -26,6 +26,46 @@ final class MacIntegrationTests: XCTestCase {
         XCTAssertTrue(ProcessProbe().read().0.contains { $0.id.pid == mine && $0.bytes > 0 })
     }
 
+    /// Machines without sensors are valid: the reading comes empty instead of failing or inventing values.
+    func testRealSensorsAreEmptyOrPlausible() async throws {
+        let probe = HeatProbe()
+        let first = await probe.read()
+        let second = await probe.read()
+        XCTAssertEqual(first.state.rawValue, ProcessInfo.processInfo.thermalState.rawValue)
+        for reading in [first, second] {
+            XCTAssertFalse(reading.sample)
+            XCTAssertGreaterThanOrEqual(reading.unknown, 0)
+            XCTAssertEqual(Set(reading.sensors.map(\.id)).count, reading.sensors.count)
+            for sensor in reading.sensors { XCTAssertTrue((0...125).contains(sensor.celsius), sensor.label.key) }
+            for fan in reading.fans { XCTAssertTrue((0...20_000).contains(fan.rpm)) }
+            if let limit = reading.speedLimit { XCTAssertTrue((0...100).contains(limit)) }
+        }
+        let list = second.sensors.map { "\($0.label.part.name) · \($0.label.name) [\($0.label.key)] \($0.celsius)" }
+        print("Sensores: \(list.count), sem descrição: \(second.unknown), ventoinhas: \(second.fans.map(\.rpm)),",
+            "condição: \(second.state.name), limite: \(second.speedLimit.map(String.init) ?? "não informado")")
+        list.forEach { print("  " + $0) }
+    }
+
+    func testHeatMonitorFollowsTheProbe() async throws {
+        let labels = SensorCatalog.labels(controller: ["TB0T", "Tg0f", "Tp01"], events: [], appleSilicon: true)
+        let monitor = HeatMonitor(probe: FixedHeat(labels: labels))
+        XCTAssertNil(monitor.main)
+        await monitor.update()
+        XCTAssertEqual(monitor.main, .cpu)
+        XCTAssertEqual(monitor.reading?.parts, [.cpu, .gpu, .battery])
+        XCTAssertEqual(monitor.reading?.hottest(.gpu), 48)
+        XCTAssertNil(monitor.reading?.hottest(.storage))
+        XCTAssertEqual(monitor.log.points.count, 1)
+        let since = try XCTUnwrap(monitor.log.since)
+        monitor.resetExtremes()
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(monitor.log.since), since)
+        XCTAssertEqual(monitor.log.extremes.count, 4)
+        // A hidden window reads nothing.
+        await monitor.run(while: false)
+        XCTAssertEqual(monitor.log.points.count, 1)
+        XCTAssertNil(HeatMonitor(probe: FixedHeat(labels: [])).main)
+    }
+
     func testTrashAndRestoreOnlyOurFixture() async throws {
         let fm = FileManager.default
         let root = try realTemporaryDirectory().appendingPathComponent("Brisa-" + UUID().uuidString, isDirectory: true)
@@ -55,5 +95,15 @@ final class MacIntegrationTests: XCTestCase {
         XCTAssertEqual(outcome.count, 1)
         XCTAssertNil(outcome.first?.failure)
         XCTAssertEqual(try Data(contentsOf: test), payload)
+    }
+}
+
+private struct FixedHeat: HeatProviding {
+    let labels: [SensorLabel]
+    func read() async -> HeatReading {
+        let values = ["smc:TB0T": 31.0, "smc:Tg0f": 48, "smc:Tp01": 61]
+        return HeatReading(
+            id: Date(), sensors: SensorCatalog.sensors(labels, values: values),
+            fans: [Fan(id: 0, rpm: 1800, limits: nil)], state: .nominal, speedLimit: nil, unknown: 0)
     }
 }

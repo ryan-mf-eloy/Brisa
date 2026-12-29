@@ -5,6 +5,7 @@ import SwiftUI
 enum Destination: String, CaseIterable, Identifiable {
     case overview = "Visão geral"
     case processes = "Processos"
+    case temperature = "Temperatura"
     case storage = "Armazenamento"
     case cleanup = "Limpeza"
     case network = "Rede"
@@ -13,6 +14,7 @@ enum Destination: String, CaseIterable, Identifiable {
         switch self {
         case .overview: "square.grid.2x2"
         case .processes: "cpu"
+        case .temperature: "thermometer.medium"
         case .storage: "internaldrive"
         case .cleanup: "trash"
         case .network: "network"
@@ -24,6 +26,7 @@ enum Destination: String, CaseIterable, Identifiable {
     var current: Destination = .overview
     var search = ""
     var processByCPU = false
+    var everySensor = false
     var previous: [Destination] = []
     /// Set by ⌘F until the search field of the screen takes the focus.
     var finding = false
@@ -46,11 +49,12 @@ enum Destination: String, CaseIterable, Identifiable {
     @State private var router = Router()
     @State private var monitor = Monitor()
     @State private var library = LibraryModel()
+    @State private var heat = HeatMonitor()
 
     var body: some Scene {
         Window("Brisa", id: "main") {
             Shell()
-                .environment(router).environment(monitor).environment(library)
+                .environment(router).environment(monitor).environment(library).environment(heat)
                 .environment(\.locale, Locale(identifier: "pt_BR"))
                 .preferredColorScheme(.dark)
                 .frame(minWidth: 960, minHeight: 640)
@@ -71,12 +75,14 @@ enum Destination: String, CaseIterable, Identifiable {
                     let searchable =
                         router.current == .processes || (router.current == .cleanup && library.canReview)
                         || (router.current == .storage && library.hasResults)
+                        || (router.current == .temperature && router.everySensor && heat.main != nil)
                     if !searchable { router.go(.processes) }
                     router.finding = true
                 }.keyboardShortcut("f")
                 Button("Atualizar leituras") {
                     Task {
                         await monitor.update()
+                        await heat.update()
                         if router.current == .processes { await monitor.refreshProcesses() }
                     }
                 }.keyboardShortcut("r")
@@ -89,6 +95,7 @@ private struct Shell: View {
     @Environment(Router.self) private var router
     @Environment(Monitor.self) private var monitor
     @Environment(LibraryModel.self) private var library
+    @Environment(HeatMonitor.self) private var heat
     @Environment(\.accessibilityReduceMotion) private var still
     @Namespace private var space
 
@@ -99,6 +106,7 @@ private struct Shell: View {
                 switch router.current {
                 case .overview: Dashboard()
                 case .processes: ProcessView()
+                case .temperature: TemperatureView()
                 case .storage: StorageView()
                 case .cleanup: CleanupView()
                 case .network: NetworkView()
@@ -108,6 +116,7 @@ private struct Shell: View {
         }
         .background(Ink.background).foregroundStyle(Ink.text).tint(Ink.pink)
         .task(id: monitor.visible) { await monitor.run() }
+        .task(id: monitor.visible) { await heat.run(while: monitor.visible) }
         .task(id: monitor.visible && router.current == .processes) {
             await monitor.pollProcesses(active: monitor.visible && router.current == .processes)
         }

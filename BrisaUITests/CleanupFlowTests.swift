@@ -32,6 +32,10 @@ final class CleanupFlowTests: XCTestCase {
         app.buttons["nav-network"].click()
         sleep(2)
         capture(app, "04-rede")
+        app.buttons["nav-thermometer.medium"].click()
+        XCTAssertTrue(app.staticTexts["Temperatura"].waitForExistence(timeout: 5))
+        sleep(2)
+        capture(app, "08-temperatura-desta-maquina")
         app.buttons["nav-cpu"].click()
         sleep(4)
         capture(app, "05-processos")
@@ -46,6 +50,47 @@ final class CleanupFlowTests: XCTestCase {
         app.buttons["nav-square.grid.2x2"].click()
         sleep(1)
         capture(app, "07-visao-geral-minimo")
+        app.terminate()
+    }
+
+    /// Virtual machines have no sensors. These pictures use values made for the test, and the screen has to say so.
+    func testTemperatureWithTestData() throws {
+        let home = try temporaryHome()
+        var app = launch(home, sensors: "normal")
+        app.buttons["nav-thermometer.medium"].click()
+        XCTAssertTrue(app.staticTexts["Dados de teste"].waitForExistence(timeout: 5))
+        XCTAssertTrue(
+            app.descendants(matching: .any)["Histórico de temperatura"].firstMatch.waitForExistence(timeout: 10))
+        sleep(12)
+        capture(app, "30-temperatura-resumo")
+        app.buttons["Sensores"].click()
+        XCTAssertTrue(app.buttons["Copiar leituras"].waitForExistence(timeout: 5))
+        sleep(1)
+        capture(app, "31-temperatura-sensores")
+        app.typeKey("f", modifierFlags: .command)
+        app.typeText("bateria")
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'TB0T'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        let other = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Tp01'")).firstMatch
+        XCTAssertFalse(other.exists)
+        capture(app, "32-temperatura-busca")
+        app.buttons["Limpar busca"].click()
+        app.buttons["°F"].click()
+        app.buttons["Resumo"].click()
+        shrink(app)
+        capture(app, "33-temperatura-minimo-fahrenheit")
+        app.buttons["°C"].click()
+        app.terminate()
+
+        app = launch(home, sensors: "quente")
+        sleep(5)
+        capture(app, "34-visao-geral-quente")
+        app.buttons["nav-thermometer.medium"].click()
+        XCTAssertTrue(app.buttons["Ver uso da CPU"].waitForExistence(timeout: 5))
+        sleep(4)
+        capture(app, "35-temperatura-quente")
+        app.buttons["Ver uso da CPU"].click()
+        XCTAssertTrue(app.staticTexts["Memória e processos"].waitForExistence(timeout: 5))
         app.terminate()
     }
 
@@ -183,9 +228,10 @@ final class CleanupFlowTests: XCTestCase {
         return home
     }
 
-    private func launch(_ home: URL) -> XCUIApplication {
+    private func launch(_ home: URL, sensors: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["BRISA_TEST_HOME"] = home.path
+        app.launchEnvironment["BRISA_TEST_SENSORS"] = sensors
         app.launchArguments = ["-ApplePersistenceIgnoreState", "YES"]
         app.launch()
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 15))

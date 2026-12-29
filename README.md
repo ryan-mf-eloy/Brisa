@@ -32,7 +32,7 @@ O projeto não inclui um instalador distribuível ou notarizado.
 - **Limpeza** mostra quantidade e tamanho por categoria e filtra por risco, localização, idade e tamanho. O cache aparece agrupado por app. Nada começa marcado. Cache, Vazios e Instaladores permitem marcar todos os elegíveis. Arquivos pessoais e aplicativos são marcados um a um ou por página de até 100 itens. A confirmação reúne inclusive as marcações fora do filtro e permite retirar itens. Aplicativos exigem uma confirmação adicional. O envio mostra o progresso e pode ser interrompido.
 - **Rede** observa a rota informada pelo sistema e explica restrições. Não mede velocidade ou latência, não transmite testes e não muda ajustes.
 
-Atalhos de navegação em ordem de seção de **⌘1** a **⌘5**, **⌘F** para busca e **⌘R** para atualizar as leituras dentro do app.
+Atalhos de navegação em ordem de seção de **⌘1** a **⌘6**, **⌘F** para busca e **⌘R** para atualizar as leituras dentro do app.
 
 ## Acessos e segurança
 

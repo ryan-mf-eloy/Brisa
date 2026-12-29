@@ -21,7 +21,7 @@ enum Ink {
     static let coral = Color(hex: 0xFD8E78)
     static let violet = Color(hex: 0xA596FF)
     static let mint = Color(hex: 0x49CFB2)
-    static let sky = Color(hex: 0x79B8F7)
+    static let sky = Color(hex: 0x69ABFA)
     static let gold = Color(hex: 0xE3BF77)
     /// Neighbors in this order stay distinct also for people with color blindness.
     static let colors = [violet, mint, coral, sky, pink, gold]
@@ -37,6 +37,14 @@ enum Fmt {
     static func items(_ value: Int) -> String { value == 1 ? "1 item" : count(value) + " itens" }
     static func percent(_ value: Double) -> String {
         value.formatted(.number.precision(.fractionLength(0)).locale(locale)) + "%"
+    }
+    static func temperature(_ celsius: Double, fahrenheit: Bool = false) -> String {
+        let value = fahrenheit ? celsius * 9 / 5 + 32 : celsius
+        return value.formatted(.number.precision(.fractionLength(0)).locale(locale)) + "\u{00A0}°"
+            + (fahrenheit ? "F" : "C")
+    }
+    static func rpm(_ value: Double) -> String {
+        value < 1 ? "Parada" : count(Int(value.rounded())) + "\u{00A0}rpm"
     }
     static func time(_ date: Date?) -> String {
         date?.formatted(
@@ -301,11 +309,15 @@ struct HistoryCurve: Shape {
     let samples: [CGPoint]
     let top: CGFloat
     let filled: Bool
+    /// Limits of the horizontal axis, when several curves share it. By default, those of the samples.
+    var span: ClosedRange<CGFloat>?
     func path(in rect: CGRect) -> Path {
-        guard let first = samples.first, let last = samples.last, last.x > first.x, top > 0 else { return Path() }
+        guard samples.count > 1, let start = span?.lowerBound ?? samples.first?.x,
+            let end = span?.upperBound ?? samples.last?.x, end > start, top > 0
+        else { return Path() }
         let points = samples.map {
             CGPoint(
-                x: rect.minX + rect.width * ($0.x - first.x) / (last.x - first.x),
+                x: rect.minX + rect.width * ($0.x - start) / (end - start),
                 y: rect.maxY - rect.height * $0.y / top)
         }
         let slopes = zip(points, points.dropFirst()).map { a, b in b.x > a.x ? (b.y - a.y) / (b.x - a.x) : 0 }
@@ -326,8 +338,8 @@ struct HistoryCurve: Shape {
                 control2: CGPoint(x: b.x - third, y: b.y - third * tangent(i + 1)))
         }
         if filled {
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: points[points.count - 1].x, y: rect.maxY))
+            path.addLine(to: CGPoint(x: points[0].x, y: rect.maxY))
             path.closeSubpath()
         }
         return path

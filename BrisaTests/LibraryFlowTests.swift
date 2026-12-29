@@ -168,6 +168,9 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertEqual(curve.boundingRect.maxY, 100, accuracy: 0.001)
         XCTAssertEqual(curve.boundingRect.width, 150, accuracy: 0.001)
         XCTAssertTrue(HistoryCurve(samples: [samples[0]], top: 100, filled: true).path(in: rect).isEmpty)
+        // On a shared axis the curve keeps its own place instead of stretching.
+        let shared = HistoryCurve(samples: samples, top: 100, filled: false, span: 0...30).path(in: rect)
+        XCTAssertEqual(shared.boundingRect.width, 75, accuracy: 0.001)
         XCTAssertTrue(HistoryCurve(samples: [], top: 100, filled: true).path(in: rect).isEmpty)
     }
 
@@ -195,6 +198,10 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertEqual(Fmt.count(12_345), "12.345")
         XCTAssertEqual(Fmt.bytes(1_500_000), "1,5 MB")
         XCTAssertEqual(Fmt.path("/Users/a/Downloads", home: "/Users/a"), "~/Downloads")
+        XCTAssertEqual(Fmt.temperature(61.4), "61\u{00A0}°C")
+        XCTAssertEqual(Fmt.temperature(100, fahrenheit: true), "212\u{00A0}°F")
+        XCTAssertEqual(Fmt.rpm(1849.6), "1.850\u{00A0}rpm")
+        XCTAssertEqual(Fmt.rpm(0), "Parada")
         XCTAssertEqual(Fmt.path("/Users/ab/Downloads", home: "/Users/a"), "/Users/ab/Downloads")
     }
 

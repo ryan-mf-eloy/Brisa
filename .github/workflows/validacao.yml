@@ -30,7 +30,7 @@ jobs:
         run: |
           # Um nome inexistente não gera erro de compilação: o ícone some da tela.
           grep -rhoE '(systemName|systemImage|symbol|icon): "[^"]+"|"[a-z0-9]+(\.[a-z0-9]+)+"' Brisa --include='*.swift' \
-            | sed -E 's/^[a-zA-Z]+: //; s/"//g' | grep -v '^brisa\.' | sort -u > "$RUNNER_TEMP/simbolos.txt"
+            | sed -E 's/^[a-zA-Z]+: //; s/"//g' | grep -vE '^(brisa|hw)\.' | sort -u > "$RUNNER_TEMP/simbolos.txt"
           printf '%s\n' circle square doc shippingbox externaldrive macwindow gearshape >> "$RUNNER_TEMP/simbolos.txt"
           cat > "$RUNNER_TEMP/simbolos.swift" <<'FIM'
           import AppKit

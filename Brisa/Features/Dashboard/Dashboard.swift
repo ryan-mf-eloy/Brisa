@@ -5,6 +5,8 @@ struct Dashboard: View {
     @Environment(Monitor.self) private var monitor
     @Environment(LibraryModel.self) private var library
     @Environment(Router.self) private var router
+    @Environment(HeatMonitor.self) private var heat
+    @AppStorage("fahrenheit") private var fahrenheit = false
 
     var body: some View {
         GeometryReader { geo in
@@ -30,6 +32,24 @@ struct Dashboard: View {
             Text("Meu Mac").font(.system(size: 14, weight: .semibold)).accessibilityIdentifier("metrics-heading")
             Text(Self.machine).secondaryText().lineLimit(1)
             Spacer(minLength: 12)
+            temperature
+        }
+    }
+
+    /// Only when there is something to say: a value, or a condition that is not normal.
+    @ViewBuilder private var temperature: some View {
+        if let reading = heat.reading, heat.main != nil || reading.state != .nominal {
+            let value = heat.main.flatMap(reading.hottest).map { Fmt.temperature($0, fahrenheit: fahrenheit) }
+            let state = reading.state == .nominal ? nil : "temperatura " + reading.state.name.lowercased()
+            Button {
+                router.go(.temperature)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "thermometer.medium").foregroundStyle(reading.state.color)
+                    Text([value, state].compactMap(\.self).joined(separator: " · ")).monospacedDigit()
+                }
+            }.buttonStyle(ActionStyle(quiet: true)).padding(.trailing, -10)
+                .accessibilityLabel("Temperatura" + (value.map { ", " + $0 } ?? "") + (state.map { ", " + $0 } ?? ""))
         }
     }
 
@@ -277,7 +297,7 @@ struct VolumeStats: View {
 }
 
 /// One quiet panel per subject: name, figure, a line of context and a small drawing at the bottom.
-private struct Tile<Content: View>: View {
+struct Tile<Content: View>: View {
     let title, value, caption: String
     var info: String?
     let action: () -> Void
