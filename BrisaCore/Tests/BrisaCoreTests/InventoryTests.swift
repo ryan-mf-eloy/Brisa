@@ -66,6 +66,51 @@ final class InventoryTests: XCTestCase {
         XCTAssertEqual(none.count, 0)
     }
 
+    /// The advice of the list and the one of each item have to agree, and nothing may be counted twice.
+    func testAdviceSeparatesWhatCanGoFromWhatMayHurt() async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        let caches = f.home + "/Library/Caches"
+        for origin in ["org.example.app", "com.apple.example"] {
+            try f.fm.createDirectory(atPath: caches + "/" + origin, withIntermediateDirectories: true)
+            try Data(repeating: 1, count: 30_000).write(to: URL(fileURLWithPath: caches + "/" + origin + "/data"))
+        }
+        try f.file("app.dmg", text: "installer")
+        try f.file("empty.txt")
+        try f.file("photo.jpg", text: "mine")
+        try f.file("secret.key", text: "key")
+        for name in ["app.dmg", "photo.jpg", "secret.key"] {
+            try f.fm.setAttributes(
+                [.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: f.folder + "/" + name)
+        }
+        let db = try FileIndex()
+        _ = try await db.scan(Scope(home: f.home, roots: [f.folder, caches]))
+        let tiers = try await db.tiers(Query())
+        let expected: [Tier: [String]] = [
+            .recommended: ["data"], .check: ["app.dmg", "empty.txt"], .high: ["photo.jpg"],
+            .protected: ["data", "secret.key"],
+        ]
+        for tier in Tier.allCases {
+            var query = Query()
+            query.tier = tier
+            query.order = .name
+            let page = try await db.candidates(query)
+            XCTAssertEqual(page.items.map(\.name).sorted(), expected[tier], tier.label)
+            XCTAssertTrue(page.items.allSatisfy { $0.tier == tier && $0.canSelect == (tier != .protected) })
+            XCTAssertEqual(tiers[tier]?[.all]?.count, page.count)
+            XCTAssertEqual(tiers[tier]?[.all]?.bytes, page.bytes)
+        }
+        XCTAssertEqual(tiers[.recommended]?[.cache]?.eligible, 1)
+        XCTAssertEqual(tiers[.check]?[.installer]?.count, 1)
+        XCTAssertEqual(tiers[.check]?[.empty]?.count, 1)
+        XCTAssertEqual(tiers[.high]?[.old]?.count, 1)
+        XCTAssertEqual(tiers[.protected]?[.all]?.eligible, 0)
+        var recommended = Query()
+        recommended.tier = .recommended
+        let groups = try await db.cacheGroups(recommended)
+        XCTAssertEqual(groups.map(\.origin), ["org.example.app"])
+    }
+
     func testLinksAndReplacement() async throws {
         let f = try Fixture()
         defer { f.clean() }

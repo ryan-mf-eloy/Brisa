@@ -20,6 +20,9 @@ public enum SensorPart: Int, CaseIterable, Sendable, Comparable {
     }
     /// Sensors inside the silicon read a few degrees while their block is off.
     var floor: Double { self <= .chip ? 10 : 0 }
+    /// The silicon has dozens of sensors a few millimeters apart. One of them can be 20 °C above the rest for a moment,
+    /// so the part as a whole is the average. The other parts have one or two sensors, and the hottest one speaks.
+    public var averaged: Bool { self <= .chip }
 }
 
 public struct SensorLabel: Sendable, Hashable, Identifiable {
@@ -39,6 +42,21 @@ public struct Sensor: Sendable, Hashable, Identifiable {
     public init(label: SensorLabel, celsius: Double) {
         self.label = label
         self.celsius = celsius
+    }
+}
+
+extension [Sensor] {
+    public func hottest(_ part: SensorPart) -> Double? {
+        filter { $0.label.part == part }.map(\.celsius).max()
+    }
+    /// The number that stands for a part. On Intel, the sensors around the processor are cooler than the cores and say
+    /// little about them, so only the cores count when there are any.
+    public func typical(_ part: SensorPart) -> Double? {
+        let all = filter { $0.label.part == part }
+        guard part.averaged else { return all.map(\.celsius).max() }
+        let cores = all.filter { $0.label.name.hasPrefix("Core ") }
+        let values = (cores.isEmpty ? all : cores).map(\.celsius)
+        return values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
     }
 }
 
@@ -240,7 +258,7 @@ public enum SensorCatalog {
 public struct HeatLog: Sendable {
     public struct Point: Sendable, Identifiable {
         public let id: Date
-        /// Hottest sensor of each part.
+        /// The number that stands for each part, as in the rest of the interface.
         public let values: [SensorPart: Double]
     }
     public static let window: TimeInterval = 600
@@ -256,7 +274,7 @@ public struct HeatLog: Sendable {
         if since == nil { since = date }
         for sensor in sensors { widen(sensor.id, sensor.celsius) }
         for fan in fans { widen("fan:\(fan.id)", fan.rpm) }
-        let values = Dictionary(sensors.map { ($0.label.part, $0.celsius) }, uniquingKeysWith: max)
+        let values = SensorPart.allCases.reduce(into: [SensorPart: Double]()) { $0[$1] = sensors.typical($1) }
         if let last = points.last, date.timeIntervalSince(last.id) > Self.gap || date <= last.id { points.removeAll() }
         guard !values.isEmpty else { return }
         points.append(Point(id: date, values: values))

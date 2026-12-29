@@ -124,7 +124,7 @@ private struct HeatSummary: View {
 
     private func hero(_ size: CGSize) -> some View {
         let tracks = shown.map { part in
-            let value = reading.hottest(part)
+            let value = reading.typical(part)
             return WindTrack(
                 id: part == .storage ? "Disk" : part.name, value: value.map { $0 / TemperatureView.limit },
                 text: text(value), color: part.color, action: { router.everySensor = true })
@@ -145,11 +145,11 @@ private struct HeatSummary: View {
                 }.buttonStyle(.plain).help("Refresh").accessibilityLabel("Refresh readings")
             }
             VStack(alignment: .leading, spacing: 0) {
-                RollingFigure(text(reading.hottest(main)), size: large ? 66 : 54)
+                RollingFigure(text(reading.typical(main)), size: large ? 66 : 54)
                 HStack(spacing: 2) {
                     Text(detail).secondaryText(15).lineLimit(1)
                     InfoTip(
-                        "The figure is the hottest sensor. Peaks are common in heavy work, and macOS controls speed and fans by itself. The best sign that heat is a problem is the heat level below. The lines go from 0 to \(Fmt.temperature(TemperatureView.limit, fahrenheit: fahrenheit))."
+                        "The figure is the average of the sensors in the part. The hottest point is one spot of the chip: it jumps in heavy work, and 100 °C there is common on recent Macs. macOS controls speed and fans by itself, so the best sign of a problem is the heat level below. The lines go from 0 to \(Fmt.temperature(TemperatureView.limit, fahrenheit: fahrenheit))."
                     )
                 }.padding(.leading, 2)
                 level.padding(.top, large ? 24 : 14)
@@ -185,8 +185,8 @@ private struct HeatSummary: View {
 
     private var detail: String {
         let count = reading.sensors.count { $0.label.part == main }
-        guard count > 1, let average = reading.average(main) else { return main.name }
-        return "\(main.name) · average \(text(average))"
+        guard count > 1, main.averaged, let hottest = reading.hottest(main) else { return main.name }
+        return "\(main.name) average · hottest point \(text(hottest))"
     }
 
     private func fanCaption(_ limits: String?) -> String {

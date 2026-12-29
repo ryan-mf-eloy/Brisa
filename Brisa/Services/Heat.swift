@@ -13,13 +13,8 @@ struct HeatReading: Identifiable, Sendable {
     /// Temperature values without a known meaning. They are counted, never shown as if they had a name.
     let unknown: Int
     var sample = false
-    func hottest(_ part: SensorPart) -> Double? {
-        sensors.filter { $0.label.part == part }.map(\.celsius).max()
-    }
-    func average(_ part: SensorPart) -> Double? {
-        let values = sensors.filter { $0.label.part == part }.map(\.celsius)
-        return values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
-    }
+    func hottest(_ part: SensorPart) -> Double? { sensors.hottest(part) }
+    func typical(_ part: SensorPart) -> Double? { sensors.typical(part) }
     var parts: [SensorPart] { Set(sensors.map(\.label.part)).sorted() }
 }
 
@@ -136,11 +131,11 @@ final class HeatMonitor {
         #endif
     }
 
-    /// Temperatures follow the window, like every other reading: nothing is collected while it is hidden.
-    func run(while visible: Bool) async {
+    /// Temperatures follow what is on screen, like every other reading: nothing is collected while nobody sees it.
+    func run(while visible: Bool, every seconds: Double = 3) async {
         while visible && !Task.isCancelled {
             await update()
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(for: .seconds(seconds))
         }
     }
 

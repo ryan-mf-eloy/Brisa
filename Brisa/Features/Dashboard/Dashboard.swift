@@ -42,7 +42,7 @@ struct Dashboard: View {
     private var warmth: String? {
         guard let reading = heat.reading else { return nil }
         var parts = [String]()
-        if let main = heat.main, let value = reading.hottest(main) {
+        if let main = heat.main, let value = reading.typical(main) {
             parts.append(Fmt.temperature(value, fahrenheit: fahrenheit))
         }
         if reading.state != .nominal { parts.append(reading.state.name.lowercased() + " heat") }
