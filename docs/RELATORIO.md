@@ -54,13 +54,17 @@ A interface foi redesenhada sobre a mesma identidade: tema escuro, paleta e marc
 |---|---|---|
 | Compilação Debug e Release do app | macOS 15.8, Xcode 16.4 | Aprovada. A versão original não compilava |
 | App em Release aberto por 20 segundos | macOS 15.8 | Continua aberto |
-| App, Lixeira real e métricas comparadas ao sistema | macOS 15.8 | 39 testes, 0 falhas |
+| App, Lixeira real, métricas comparadas ao sistema e geometria do medidor | macOS 15.8 | 40 testes, 0 falhas |
 | Interface: telas, limpeza, desfazer, teclado, cancelamento e erro | macOS 15.8 | 5 testes, 0 falhas |
 | Núcleo em Debug e Release | macOS 15.8 | 28 testes em cada, 0 falhas |
 | Núcleo em Debug | Ubuntu 24.04, Swift 6 | 28 testes, 0 falhas |
 | Análise de 302 mil itens sintéticos | Ubuntu 24.04 | 13 s de leitura. Cada consulta em até 0,35 s |
 
-As linhas de macOS valem para Apple Silicon e Intel, ambos em máquinas virtuais. Execução completa mais recente: [52449721201](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52449721201), no commit `64055d6`.
+As linhas de macOS valem para Apple Silicon e Intel, ambos em máquinas virtuais, e reúnem mais de uma execução:
+
+- [52449721201](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52449721201), no commit `64055d6`, antes do novo visual: completa e aprovada nos dois, com 39 testes do app.
+- [52452804502](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52452804502), no commit `6b8c7b3`, com o novo visual: completa e aprovada no Apple Silicon. No Intel, app e interface passaram, e um envio novo cancelou o restante.
+- [52455020605](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52455020605), no commit `5483366`, com os ajustes finais: em andamento quando este texto foi escrito.
 
 As telas estão na [revisão visual](../design-qa.md).
 
@@ -84,6 +88,6 @@ Todos os testes de limpeza usam arquivos criados por eles em pastas temporárias
 - Comparação com a imagem de referência, que não está no repositório.
 - Remoção de um aplicativo instalado, inclusive o pedido de Gerenciamento de Apps.
 - Análise profunda de um disco em uso.
-- VoiceOver com uma pessoa usuária e consumo de energia no Instruments.
+- VoiceOver com uma pessoa usuária, fluidez das animações e consumo de energia no Instruments.
 
 O [roteiro de testes](TESTES.md) traz os passos para conferir cada ponto em um Mac.
