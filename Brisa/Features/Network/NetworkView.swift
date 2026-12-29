@@ -6,39 +6,31 @@ struct NetworkView: View {
     @State private var timeout = false
     @State private var attempt = 0
     @Environment(Monitor.self) private var monitor
-    private func label(_ state: RouteState) -> String {
-        switch state {
-        case .available: "Rota disponível"
-        case .offline: "Sem conexão"
-        case .requiresConnection: "Requer conexão"
-        case .unknown: "Estado indisponível"
-        }
-    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            PageHeader(title: "Diagnóstico de rede") {
-                Button("Ajustes de Rede") {
+            PageHeader(title: "Network") {
+                Button("Network Settings") {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.Network-Settings.extension") {
                         NSWorkspace.shared.open(url)
                     }
                 }.buttonStyle(ActionStyle())
             }
             if let route = network.route {
-                status(route)
+                RouteStatus(route: route)
             } else if timeout {
                 EmptyPane(
-                    symbol: "network", title: "Sem resposta do macOS",
-                    text: "O sistema ainda não informou uma rota. Não é possível concluir se existe conexão.",
+                    symbol: "network", title: "No answer from macOS", text: "It has not reported a route yet.",
                     tint: Ink.gold
                 ) {
-                    Button("Tentar novamente") {
+                    Button("Try again") {
                         network.stop()
                         network.start()
                         attempt += 1
                     }.buttonStyle(ActionStyle(primary: true))
                 }
             } else {
-                ProgressView("Consultando a rota padrão…").controlSize(.small)
+                ProgressView("Looking for the route…").controlSize(.small)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }.padding(.horizontal, 32).padding(.bottom, 28)
@@ -52,49 +44,102 @@ struct NetworkView: View {
             }
             .onDisappear { network.stop() }
     }
+}
 
-    /// Each line completes its turn when the current route supports it.
-    private func status(_ route: Route) -> some View {
-        let available = route.state == .available
-        func track(_ name: String, _ on: Bool) -> WindTrack {
-            let value: Double? = available && on ? 1 : nil
-            return WindTrack(id: name, value: value, text: value == nil ? "não" : "sim", color: Ink.mint)
+/// The way from this Mac to the network, drawn as a way. The wind runs along it only while there is a route.
+private struct RouteStatus: View {
+    let route: Route
+    private var open: Bool { route.state == .available }
+    private var title: String {
+        switch route.state {
+        case .available: "Connected"
+        case .offline: "Offline"
+        case .requiresConnection: "Sign-in needed"
+        case .unknown: "Unknown"
         }
-        let calm = available && !route.costly && !route.restricted && route.dns
+    }
+
+    var body: some View {
         let tips = route.state.guidance(expensive: route.costly, constrained: route.restricted, dns: route.dns)
-        return GeometryReader { geo in
-            let height = min(430, max(260, geo.size.height * 0.62))
-            VStack(alignment: .leading, spacing: 30) {
-                ZStack(alignment: .topLeading) {
-                    WindGauge(
-                        tracks: [track("IPv4", route.ipv4), track("IPv6", route.ipv6), track("DNS", route.dns)]
-                    ) {
-                        Image(systemName: available ? "checkmark" : "exclamationmark")
-                            .font(.system(size: 30, weight: .medium)).foregroundStyle(available ? Ink.mint : Ink.gold)
-                            .accessibilityHidden(true)
-                    }
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(label(route.state)).font(.system(size: 34, weight: .semibold, design: .rounded))
-                            .lineLimit(1).minimumScaleFactor(0.7)
-                        Text(route.interface + " · atualizado às " + Fmt.time(route.time)).secondaryText(14)
-                        if available {
-                            HStack(spacing: 22) {
-                                Fact("Custo elevado", route.costly ? "Sim" : "Não")
-                                Fact("Economia de dados", route.restricted ? "Ativa" : "Inativa")
-                            }.padding(.top, 14)
-                        }
-                    }.padding(.top, 12).frame(width: max(260, geo.size.width - height - 20), alignment: .leading)
-                }.frame(height: height).padding(.top, 18)
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(tips, id: \.self) { text in
-                        Note(text, symbol: "lightbulb", tint: calm ? Ink.mint : Ink.gold)
-                    }
-                    Note(
-                        "Leitura passiva, sem testes externos. Uma rota disponível não comprova acesso à internet, velocidade nem estabilidade.",
-                        symbol: "eye")
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(Face.display(52)).foregroundStyle(open ? Ink.text : Ink.gold)
+                HStack(spacing: 2) {
+                    Text(route.interface + " · " + Fmt.time(route.time)).secondaryText(15).monospacedDigit()
+                    InfoTip(
+                        "Brisa only reads what macOS reports and sends nothing. A route does not prove that the internet answers, or how fast it is."
+                    )
                 }
-                Spacer(minLength: 0)
+            }.padding(.top, 14).entrance()
+            Spacer(minLength: 16)
+            HStack(spacing: 0) {
+                node("laptopcomputer", "This Mac", true)
+                WindLink(open: open)
+                node(route.symbol, route.interface, open)
+                WindLink(open: open)
+                node("globe", "Network", open)
+            }.frame(maxWidth: 820).frame(maxWidth: .infinity).entrance(1)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("This Mac, \(route.interface), \(open ? "route available" : "no route")")
+            Spacer(minLength: 16)
+            if !tips.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(tips, id: \.self) { Note($0, symbol: "lightbulb", tint: Ink.gold) }
+                }.padding(.bottom, 18).entrance(2)
+            }
+            HStack(spacing: 14) {
+                trait("IPv4", open && route.ipv4, "Yes", "No").entrance(2)
+                trait("IPv6", open && route.ipv6, "Yes", "No").entrance(3)
+                trait("DNS", open && route.dns, "Yes", "No").entrance(4)
+                trait("Metered", route.costly, "Yes", "No", good: false).entrance(5)
+                trait("Low Data Mode", route.restricted, "On", "Off", good: false).entrance(6)
             }
         }
+    }
+
+    private func node(_ symbol: String, _ text: String, _ lit: Bool) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: symbol).font(.system(size: 30, weight: .regular))
+                .foregroundStyle(lit ? Ink.background : Ink.muted).frame(width: 88, height: 88)
+                .background(lit ? Ink.mint : Ink.track, in: Circle())
+            Text(text).font(Face.text(14, .bold)).foregroundStyle(lit ? Ink.text : Ink.muted).lineLimit(1)
+        }.frame(width: 120)
+    }
+
+    /// `good` says whether the light color fits a "yes". A metered network is a warning, not a feature.
+    private func trait(_ name: String, _ on: Bool, _ yes: String, _ no: String, good: Bool = true) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(name).secondaryText(13).lineLimit(1)
+                Spacer(minLength: 0)
+                Circle().fill(on ? (good ? Ink.mint : Ink.gold) : Ink.raised).frame(width: 9, height: 9)
+            }
+            Text(on ? yes : no).font(Face.display(22)).foregroundStyle(on ? Ink.text : Ink.muted)
+        }.padding(16).frame(maxWidth: .infinity).card().accessibilityElement(children: .combine)
+    }
+}
+
+/// Three short lines of wind between two points.
+private struct WindLink: View {
+    let open: Bool
+    @Environment(\.still) private var still
+    var body: some View {
+        GeometryReader { geo in
+            TimelineView(.animation(minimumInterval: 1 / 30, paused: still || !open)) { clock in
+                let time = clock.date.timeIntervalSinceReferenceDate
+                VStack(spacing: 9) {
+                    ForEach(0..<3, id: \.self) { index in
+                        let phase = (time / 1.9 + Double(index) * 0.31).truncatingRemainder(dividingBy: 1)
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Ink.track)
+                            if open {
+                                Capsule().fill(Ink.mint).frame(width: geo.size.width * 0.34)
+                                    .offset(x: still ? geo.size.width * 0.33 : geo.size.width * (1.34 * phase - 0.34))
+                            }
+                        }.frame(height: 6).clipShape(Capsule())
+                    }
+                }.frame(maxHeight: .infinity)
+            }
+        }.frame(height: 88).padding(.bottom, 29).padding(.horizontal, 4).accessibilityHidden(true)
     }
 }

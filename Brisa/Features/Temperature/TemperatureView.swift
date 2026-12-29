@@ -37,15 +37,15 @@ struct TemperatureView: View {
     var body: some View {
         @Bindable var router = router
         VStack(alignment: .leading, spacing: 0) {
-            PageHeader(title: "Temperatura") {
+            PageHeader(title: "Temperature") {
                 if heat.reading?.sample == true {
-                    Text("Dados de teste").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.gold)
+                    Chip("Test data", symbol: "testtube.2", tint: Ink.gold).accessibilityIdentifier("test-data")
                 }
                 if heat.main != nil {
-                    if router.everySensor { SearchField(placeholder: "Buscar sensor") }
-                    Segmented(label: "Unidade", options: [(false, "°C"), (true, "°F")], selection: $fahrenheit)
+                    if router.everySensor { SearchField(placeholder: "Search sensors") }
+                    Segmented(label: "Unit", options: [(false, "°C"), (true, "°F")], selection: $fahrenheit)
                     Segmented(
-                        label: "Exibição", options: [(false, "Resumo"), (true, "Sensores")],
+                        label: "View", options: [(false, "Summary"), (true, "Sensors")],
                         selection: $router.everySensor)
                 }
             }
@@ -60,7 +60,7 @@ struct TemperatureView: View {
                     blind(reading)
                 }
             } else {
-                ProgressView("Lendo sensores…").controlSize(.small)
+                ProgressView("Reading sensors…").controlSize(.small)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -71,9 +71,8 @@ struct TemperatureView: View {
     /// No sensor answered, as in a virtual machine. The condition still comes from macOS.
     private func blind(_ reading: HeatReading) -> some View {
         EmptyPane(
-            symbol: "thermometer.medium", title: "Condição térmica " + reading.state.name.lowercased(),
-            text: reading.state.guidance
-                + " Este Mac não informou a temperatura de nenhum sensor conhecido, o que acontece em algumas máquinas virtuais.",
+            symbol: "thermometer.medium", title: "Heat: " + reading.state.name.lowercased(),
+            text: "macOS says so. This Mac does not report the temperature of any known sensor.",
             tint: reading.state.color
         ) {
             if reading.state >= .serious { heavy }
@@ -81,7 +80,7 @@ struct TemperatureView: View {
     }
 
     private var heavy: some View {
-        Button("Ver uso da CPU") {
+        Button("See what is running") {
             router.processByCPU = true
             router.go(.processes)
         }.buttonStyle(ActionStyle(primary: true))
@@ -96,6 +95,8 @@ private struct HeatSummary: View {
     let reading: HeatReading
     let main: SensorPart
     let fahrenheit: Bool
+    @State private var pulse = 0
+    @Environment(\.still) private var still
 
     var body: some View {
         GeometryReader { geo in
@@ -103,8 +104,8 @@ private struct HeatSummary: View {
             VStack(alignment: .leading, spacing: 28) {
                 hero(CGSize(width: geo.size.width, height: gauge)).frame(height: gauge).padding(.top, 14)
                 HStack(spacing: 16) {
-                    HeatHistory(points: heat.log.points, parts: shown, fahrenheit: fahrenheit)
-                    fans.frame(width: max(220, geo.size.width * 0.31))
+                    HeatHistory(points: heat.log.points, parts: shown, fahrenheit: fahrenheit).entrance(1)
+                    fans.frame(width: max(220, geo.size.width * 0.31)).entrance(2)
                 }.frame(maxHeight: 240)
             }
         }
@@ -125,70 +126,82 @@ private struct HeatSummary: View {
         let tracks = shown.map { part in
             let value = reading.hottest(part)
             return WindTrack(
-                id: part == .storage ? "Disco" : part.name, value: value.map { $0 / TemperatureView.limit },
+                id: part == .storage ? "Disk" : part.name, value: value.map { $0 / TemperatureView.limit },
                 text: text(value), color: part.color, action: { router.everySensor = true })
         }
         let large = size.height > 340
         return ZStack(alignment: .topLeading) {
-            WindGauge(tracks: tracks, lead: 188) {
-                VStack(spacing: 2) {
-                    Text("condição").secondaryText(11)
-                    Text(reading.state.name).font(.system(size: 14, weight: .semibold, design: .rounded))
-                }.accessibilityElement(children: .combine)
+            WindGauge(tracks: tracks, lead: 188, pulse: pulse) {
+                Button {
+                    pulse += 1
+                    Task { await heat.update() }
+                } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Ink.muted).rotationEffect(.degrees(Double(pulse) * 360))
+                            .animation(still ? nil : .smooth(duration: 0.9), value: pulse)
+                        Text(Fmt.time(reading.id)).font(Face.display(15)).monospacedDigit()
+                    }.frame(width: 96, height: 48).contentShape(Rectangle())
+                }.buttonStyle(.plain).help("Refresh").accessibilityLabel("Refresh readings")
             }
             VStack(alignment: .leading, spacing: 0) {
-                Figure(text(reading.hottest(main)), size: large ? 62 : 50)
+                RollingFigure(text(reading.hottest(main)), size: large ? 66 : 54)
                 HStack(spacing: 2) {
-                    Text(detail).secondaryText(14).lineLimit(1)
+                    Text(detail).secondaryText(15).lineLimit(1)
                     InfoTip(
-                        "O número é o do sensor mais quente. O macOS controla a velocidade e as ventoinhas sozinho, e picos durante um trabalho pesado são comuns. O melhor sinal de que o calor atrapalha é a condição térmica. As linhas vão de 0 a \(Fmt.temperature(TemperatureView.limit, fahrenheit: fahrenheit))."
+                        "The figure is the hottest sensor. Peaks are common in heavy work, and macOS controls speed and fans by itself. The best sign that heat is a problem is the heat level below. The lines go from 0 to \(Fmt.temperature(TemperatureView.limit, fahrenheit: fahrenheit))."
                     )
                 }.padding(.leading, 2)
-                HStack(spacing: 16) {
-                    if reading.state >= .serious {
-                        Button("Ver uso da CPU") {
-                            router.processByCPU = true
-                            router.go(.processes)
-                        }.buttonStyle(ActionStyle(primary: true))
-                    }
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 7) {
-                            Circle().fill(reading.state.color).frame(width: 8, height: 8)
-                            Text("Condição térmica " + reading.state.name.lowercased())
-                                .font(.system(size: 13, weight: .semibold))
-                        }
-                        Text(guidance).secondaryText(12).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                    }.accessibilityElement(children: .combine)
-                }.padding(.top, large ? 26 : 16)
+                level.padding(.top, large ? 24 : 14)
             }
             .frame(width: max(240, size.width - size.height - 20), alignment: .leading)
-            .padding(.top, large ? 14 : 2)
+            .padding(.top, large ? 10 : 0)
+        }
+    }
+
+    /// The four levels of macOS, with the current one lit.
+    private var level: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 8) {
+                Text("Heat").secondaryText(13)
+                Text(reading.state.name).font(Face.text(14, .bold)).foregroundStyle(reading.state.color)
+                if let limit = reading.speedLimit, limit < 100 {
+                    Chip("CPU limited to \(limit)%", symbol: "tortoise.fill", tint: Ink.gold)
+                }
+            }.frame(height: 28)
+            Meter(level: reading.state.rawValue + 1, of: HeatState.allCases.count, color: reading.state.color)
+                .frame(width: 230).help(reading.state.guidance)
+            if reading.state == .fair {
+                Text(reading.state.guidance).secondaryText(13).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            }
+            if reading.state >= .serious {
+                Button("See what is running") {
+                    router.processByCPU = true
+                    router.go(.processes)
+                }.buttonStyle(ActionStyle(primary: true)).padding(.top, 2)
+            }
         }
     }
 
     private var detail: String {
         let count = reading.sensors.count { $0.label.part == main }
         guard count > 1, let average = reading.average(main) else { return main.name }
-        return "\(main.name), no ponto mais quente · média \(text(average))"
-    }
-    private var guidance: String {
-        guard let limit = reading.speedLimit, limit < 100 else { return reading.state.guidance }
-        return "Velocidade do processador limitada a \(limit)% agora."
+        return "\(main.name) · average \(text(average))"
     }
 
     private func fanCaption(_ limits: String?) -> String {
-        if reading.fans.isEmpty { return "Nenhuma ventoinha informada" }
-        let rank = reading.fans.count > 1 ? "a mais rápida de \(reading.fans.count)" : nil
+        if reading.fans.isEmpty { return "No fans reported" }
+        let rank = reading.fans.count > 1 ? "fastest of \(reading.fans.count)" : nil
         return [rank, limits].compactMap { $0 }.joined(separator: " · ")
     }
 
     private var fans: some View {
         let fastest = reading.fans.max { $0.rpm < $1.rpm }
-        let limits = fastest?.limits.map { "de \(Fmt.count(Int($0.lowerBound))) a \(Fmt.rpm($0.upperBound))" }
+        let limits = fastest?.limits.map { "\(Fmt.count(Int($0.lowerBound))) to \(Fmt.rpm($0.upperBound))" }
         return Tile(
-            title: "Ventoinhas", value: fastest.map { Fmt.rpm($0.rpm) } ?? "—",
+            title: "Fans", value: fastest.map { Fmt.rpm($0.rpm) } ?? "—",
             caption: fanCaption(limits),
-            info: "O Brisa só lê a velocidade. Quem controla as ventoinhas é o macOS. Alguns MacBooks não têm ventoinha.",
+            info: "Brisa only reads the speed. macOS controls the fans. Some MacBooks have none.",
             action: { router.everySensor = true }
         ) {
             VStack(spacing: 8) {
@@ -220,7 +233,8 @@ private struct HeatHistory: View {
         let moment = pointed.flatMap(nearest)
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 14) {
-                Text(moment.map { "Às " + Fmt.time($0.id) } ?? title).secondaryText().monospacedDigit()
+                Text(moment.map { Fmt.time($0.id) } ?? title).font(Face.text(14, .medium)).foregroundStyle(Ink.muted)
+                    .monospacedDigit()
                 Spacer(minLength: 8)
                 ForEach(parts, id: \.self) { part in
                     HStack(spacing: 6) {
@@ -236,15 +250,15 @@ private struct HeatHistory: View {
 
     private func legend(_ part: SensorPart, _ moment: HeatLog.Point?) -> String {
         if let value = moment?.values[part] { return Fmt.temperature(value, fahrenheit: fahrenheit) }
-        return part == .storage ? "Disco" : part.name
+        return part == .storage ? "Disk" : part.name
     }
     private var waiting: some View {
-        Text("Coletando amostras").secondaryText(12).frame(maxWidth: .infinity, maxHeight: .infinity)
+        Text("Collecting samples").secondaryText(12).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     private var title: String {
-        guard let first = points.first, let last = points.last, last.id > first.id else { return "Histórico" }
+        guard let first = points.first, let last = points.last, last.id > first.id else { return "History" }
         let seconds = Int(last.id.timeIntervalSince(first.id).rounded())
-        return "Últimos " + (seconds < 60 ? "\(seconds) s" : "\(Int((Double(seconds) / 60).rounded())) min")
+        return "Last " + (seconds < 60 ? "\(seconds) s" : "\(Int((Double(seconds) / 60).rounded())) min")
     }
 
     private var start: CGFloat { CGFloat(points.first?.id.timeIntervalSinceReferenceDate ?? 0) }
@@ -305,7 +319,7 @@ private struct HeatHistory: View {
                 Text(Fmt.temperature(low, fahrenheit: fahrenheit))
             }.secondaryText(11).monospacedDigit()
         }
-        .accessibilityElement(children: .ignore).accessibilityLabel("Histórico de temperatura")
+        .accessibilityElement(children: .ignore).accessibilityLabel("Temperature history")
         .accessibilityValue(
             parts.compactMap { part in
                 points.last?.values[part].map { part.name + " " + Fmt.temperature($0, fahrenheit: fahrenheit) }
@@ -340,12 +354,11 @@ private struct SensorList: View {
             HStack(spacing: 0) {
                 Text("Sensor")
                 Spacer()
-                ForEach(["Agora", "Mínima", "Máxima"], id: \.self) { Text($0).frame(width: 84, alignment: .trailing) }
+                ForEach(["Now", "Low", "High"], id: \.self) { Text($0).frame(width: 84, alignment: .trailing) }
             }.secondaryText(12).padding(.horizontal, 12).padding(.top, 14)
             if sensors.isEmpty {
                 EmptyPane(
-                    symbol: "magnifyingglass", title: "Nenhum sensor encontrado",
-                    text: "A busca considera o nome, o código e a parte do Mac.")
+                    symbol: "magnifyingglass", title: "Nothing found", text: "Search by name, code or part of the Mac.")
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 3) {
@@ -362,7 +375,7 @@ private struct SensorList: View {
                             }
                         }
                         if !fans.isEmpty {
-                            heading("Ventoinhas", Ink.text)
+                            heading("Fans", Ink.text)
                             ForEach(fans) { fan in
                                 row(
                                     fan.name, "", fan.rpm, log.extremes["fan:\(fan.id)"],
@@ -380,7 +393,7 @@ private struct SensorList: View {
     private func heading(_ title: String, _ color: Color) -> some View {
         HStack(spacing: 8) {
             Circle().fill(color).frame(width: 8, height: 8)
-            Text(title).font(.system(size: 13, weight: .semibold, design: .rounded))
+            Text(title).font(Face.display(16))
         }.padding(.leading, 12).padding(.top, 14).padding(.bottom, 2).accessibilityAddTraits(.isHeader)
     }
 
@@ -388,40 +401,41 @@ private struct SensorList: View {
         _ name: String, _ key: String, _ now: Double, _ range: ClosedRange<Double>?, share: Double?, color: Color,
         format: @escaping (Double) -> String
     ) -> some View {
-        let spoken = range.map { ", mínima \(format($0.lowerBound)), máxima \(format($0.upperBound))" } ?? ""
+        let spoken = range.map { ", low \(format($0.lowerBound)), high \(format($0.upperBound))" } ?? ""
         return HStack(spacing: 0) {
-            Text(name).lineLimit(1)
+            Text(name).font(Face.text(14, .medium)).lineLimit(1)
             Text(key).secondaryText(11).lineLimit(1).padding(.leading, 8)
             Spacer(minLength: 8)
-            Text(format(now)).fontWeight(.semibold).frame(width: 84, alignment: .trailing)
+            Text(format(now)).font(Face.text(14, .bold)).frame(width: 84, alignment: .trailing)
             Text(range.map { format($0.lowerBound) } ?? "—").foregroundStyle(Ink.muted)
                 .frame(width: 84, alignment: .trailing)
             Text(range.map { format($0.upperBound) } ?? "—").foregroundStyle(Ink.muted)
                 .frame(width: 84, alignment: .trailing)
         }.monospacedDigit().padding(.horizontal, 12).frame(height: 32).rowSurface(share: share, color: color)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(key.isEmpty ? name : name + ", código " + key).accessibilityValue(format(now) + spoken)
+            .accessibilityLabel(key.isEmpty ? name : name + ", code " + key).accessibilityValue(format(now) + spoken)
             .accessibilityIdentifier("sensor-" + (key.isEmpty ? name : key))
     }
 
     private var footer: some View {
         HStack(spacing: 4) {
-            Text("\(Fmt.count(reading.sensors.count)) sensores · mínima e máxima desde \(Fmt.time(log.since))")
+            Text("\(Fmt.count(reading.sensors.count)) sensors · since \(Fmt.time(log.since))")
                 .secondaryText(12).monospacedDigit().lineLimit(1)
             InfoTip(
-                "A Apple não documenta os sensores. Os nomes seguem descrições públicas, e cada modelo de Mac tem um conjunto diferente. O código ao lado é o do próprio hardware. \(Fmt.count(reading.unknown)) valores sem descrição conhecida ficaram de fora. A leitura pausa quando a janela está oculta."
+                "Apple does not document its sensors. The names follow public descriptions, and the code beside each one comes from the hardware. \(Fmt.count(reading.unknown)) values without a known meaning were left out. Readings pause while the window is hidden."
             )
             Spacer(minLength: 8)
-            Button("Zerar mínimas e máximas") { heat.resetExtremes() }.buttonStyle(ActionStyle(quiet: true))
-            Button(copied ? "Copiado" : "Copiar leituras") { copy() }.buttonStyle(ActionStyle())
+            Button("Reset low and high") { heat.resetExtremes() }.buttonStyle(ActionStyle(quiet: true))
+            Button(copied ? "Copied" : "Copy readings") { copy() }.buttonStyle(ActionStyle())
+                .accessibilityIdentifier("copy-readings")
         }
     }
 
     /// A plain table for a spreadsheet or a message.
     private func copy() {
         var lines = [
-            "Brisa · \(Fmt.date(reading.id)) \(Fmt.time(reading.id)) · condição térmica \(reading.state.name.lowercased())",
-            "Parte\tSensor\tCódigo\tAgora\tMínima\tMáxima",
+            "Brisa · \(Fmt.date(reading.id)) \(Fmt.time(reading.id)) · heat \(reading.state.name.lowercased())",
+            "Part\tSensor\tCode\tNow\tLow\tHigh",
         ]
         func add(_ part: String, _ name: String, _ key: String, _ now: Double, _ id: String, _ format: (Double) -> String) {
             let range = log.extremes[id]
@@ -436,7 +450,7 @@ private struct SensorList: View {
                 Fmt.temperature($0, fahrenheit: fahrenheit)
             }
         }
-        for fan in reading.fans { add("Ventoinhas", fan.name, "", fan.rpm, "fan:\(fan.id)", Fmt.rpm) }
+        for fan in reading.fans { add("Fans", fan.name, "", fan.rpm, "fan:\(fan.id)", Fmt.rpm) }
         NSPasteboard.general.clearContents()
         copied = NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
         Task {

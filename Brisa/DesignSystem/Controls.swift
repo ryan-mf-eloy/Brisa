@@ -23,7 +23,7 @@ struct SearchField: View {
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
             TextField("", text: $router.search, prompt: Text(verbatim: "")).textFieldStyle(.plain)
-                .font(.system(size: 13)).focused($searching).accessibilityLabel(placeholder)
+                .font(Face.text(13)).focused($searching).accessibilityLabel(placeholder)
                 .background(alignment: .leading) {
                     // The system draws its own placeholder too dark for this background.
                     if router.search.isEmpty {
@@ -35,7 +35,7 @@ struct SearchField: View {
                     router.search = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(Ink.muted)
-                }.buttonStyle(.plain).accessibilityLabel("Limpar busca")
+                }.buttonStyle(.plain).accessibilityLabel("Clear search")
             }
         }
         .padding(.horizontal, 13).frame(minWidth: 130, maxWidth: 220).frame(height: 34)
@@ -57,7 +57,7 @@ struct Segmented<Value: Hashable>: View {
     let options: [(value: Value, title: String)]
     @Binding var selection: Value
     @Namespace private var space
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.still) private var still
     var body: some View {
         HStack(spacing: 2) {
             ForEach(options.indices, id: \.self) { index in
@@ -66,7 +66,7 @@ struct Segmented<Value: Hashable>: View {
                 Button {
                     withAnimation(still ? nil : .snappy(duration: 0.22)) { selection = option.value }
                 } label: {
-                    Text(option.title).font(.system(size: 12, weight: .semibold))
+                    Text(option.title).font(Face.text(12, .bold))
                         .foregroundStyle(active ? Ink.text : Ink.muted)
                         .padding(.horizontal, 13).frame(height: 28)
                         .background {
@@ -112,7 +112,7 @@ struct InfoTip: View {
             Image(systemName: "info.circle").font(.system(size: 13)).foregroundStyle(Ink.muted)
                 .frame(width: 24, height: 24).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).help(text).accessibilityLabel("Entenda estes números").accessibilityHint(text)
+        .buttonStyle(.plain).help(text).accessibilityLabel("About these numbers").accessibilityHint(text)
         .popover(isPresented: $open, arrowEdge: .bottom) {
             Text(text).secondaryText().lineSpacing(2).fixedSize(horizontal: false, vertical: true)
                 .frame(width: 270, alignment: .leading).padding(16).background(Ink.panel)
@@ -134,7 +134,7 @@ struct Fact: View {
         HStack(spacing: 6) {
             if let tint { Circle().fill(tint).frame(width: 8, height: 8) }
             Text(title).secondaryText()
-            Text(value).font(.system(size: 13, weight: .semibold)).monospacedDigit()
+            Text(value).font(Face.text(13, .bold)).monospacedDigit()
         }.lineLimit(1).fixedSize().accessibilityElement(children: .combine)
     }
 }
@@ -149,7 +149,7 @@ struct MarkToggle: ToggleStyle {
                 MarkBox(value: configuration.isOn ? .on : .off)
                 configuration.label
             }.contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityValue(configuration.isOn ? "marcado" : "desmarcado")
+        }.buttonStyle(.plain).accessibilityValue(configuration.isOn ? "on" : "off")
             .accessibilityAddTraits(.isToggle)
     }
 }
@@ -182,15 +182,101 @@ extension View {
     func rowSurface(active: Bool = false, share: Double? = nil, color: Color = Ink.raised) -> some View {
         modifier(RowSurface(active: active, share: share, color: color))
     }
-    /// A short entrance when the screen changes.
-    func entrance() -> some View { modifier(Entrance()) }
 }
 
-private struct Entrance: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var still
-    @State private var shown = false
-    func body(content: Content) -> some View {
-        content.opacity(shown || still ? 1 : 0).offset(y: shown || still ? 0 : 8)
-            .onAppear { withAnimation(still ? nil : .smooth(duration: 0.28)) { shown = true } }
+/// A short fact that needs no sentence: a symbol and two or three words.
+struct Chip: View {
+    let symbol: String
+    let text: String
+    var tint = Ink.muted
+    init(_ text: String, symbol: String, tint: Color = Ink.muted) {
+        self.text = text
+        self.symbol = symbol
+        self.tint = tint
+    }
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(tint)
+            Text(text).font(Face.text(12, .medium)).foregroundStyle(Ink.muted)
+        }
+        .lineLimit(1).fixedSize().padding(.horizontal, 11).frame(height: 28).background(Ink.track, in: Capsule())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// How much, in a few blocks. Used for risk and heat, always with a word beside it.
+struct Meter: View {
+    let level: Int
+    let of: Int
+    let color: Color
+    @Environment(\.still) private var still
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<of, id: \.self) { index in
+                Capsule().fill(index < level ? color : Ink.raised).frame(height: 6)
+                    .animation(still ? nil : Motion.flow.delay(Double(index) * 0.06), value: level)
+            }
+        }.accessibilityHidden(true)
+    }
+}
+
+/// A choice big enough to explain itself: a symbol, a name and a few words.
+struct ChoiceCard: View {
+    let symbol, title, text: String
+    let active: Bool
+    let choose: () -> Void
+    @State private var hovering = false
+    @Environment(\.still) private var still
+    var body: some View {
+        Button(action: choose) {
+            HStack(spacing: 14) {
+                Image(systemName: symbol).font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(active ? Ink.background : Ink.muted)
+                    .frame(width: 46, height: 46)
+                    .background(active ? Ink.pink : Ink.track, in: Circle())
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(Face.display(17))
+                    Text(text).secondaryText(12)
+                }.lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(14).background(Ink.text.opacity(hovering && !active ? 0.03 : 0)).card()
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(Ink.pink, lineWidth: 2).opacity(active ? 1 : 0)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { hovering = $0 }
+        .animation(still ? nil : Motion.touch, value: active)
+        .accessibilityLabel(title + ", " + text).accessibilityAddTraits(active ? .isSelected : [])
+    }
+}
+
+/// What happens next, as a path with the current step lit.
+struct Steps: View {
+    struct Step {
+        let symbol, text: String
+        init(_ symbol: String, _ text: String) {
+            self.symbol = symbol
+            self.text = text
+        }
+    }
+    let steps: [Step]
+    var current = 0
+    var body: some View {
+        HStack(spacing: 10) {
+            ForEach(steps.indices, id: \.self) { index in
+                if index > 0 { Capsule().fill(Ink.raised).frame(height: 2).frame(maxWidth: 44) }
+                HStack(spacing: 8) {
+                    Image(systemName: steps[index].symbol).font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(index == current ? Ink.background : Ink.muted).frame(width: 28, height: 28)
+                        .background(index == current ? Ink.pink : Ink.track, in: Circle())
+                    Text(steps[index].text).font(Face.text(12, index == current ? .bold : .regular))
+                        .foregroundStyle(index == current ? Ink.text : Ink.muted)
+                }.lineLimit(1).fixedSize()
+            }
+            Spacer(minLength: 0)
+        }.accessibilityElement(children: .combine)
     }
 }

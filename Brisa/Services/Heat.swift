@@ -172,7 +172,7 @@ final class HeatMonitor {
     struct SampleHeat: HeatProviding {
         let hot: Bool
         static var requested: (any HeatProviding)? {
-            ProcessInfo.processInfo.environment["BRISA_TEST_SENSORS"].map { SampleHeat(hot: $0 == "quente") }
+            ProcessInfo.processInfo.environment["BRISA_TEST_SENSORS"].map { SampleHeat(hot: $0 == "hot") }
         }
         func read() async -> HeatReading {
             let labels = SensorCatalog.labels(

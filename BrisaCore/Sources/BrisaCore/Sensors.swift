@@ -7,15 +7,15 @@ public enum SensorPart: Int, CaseIterable, Sendable, Comparable {
     public static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
     public var name: String {
         switch self {
-        case .cpu: "Processador"
-        case .gpu: "Gráficos"
+        case .cpu: "Processor"
+        case .gpu: "Graphics"
         case .chip: "Chip"
-        case .memory: "Memória"
-        case .storage: "Armazenamento"
-        case .battery: "Bateria"
-        case .power: "Placa e energia"
-        case .wireless: "Rede sem fio"
-        case .enclosure: "Ar e gabinete"
+        case .memory: "Memory"
+        case .storage: "Storage"
+        case .battery: "Battery"
+        case .power: "Board and power"
+        case .wireless: "Wireless"
+        case .enclosure: "Air and case"
         }
     }
     /// Sensors inside the silicon read a few degrees while their block is off.
@@ -47,7 +47,7 @@ public struct Fan: Sendable, Hashable, Identifiable {
     public let rpm: Double
     /// Speeds declared by the hardware, when it does.
     public let limits: ClosedRange<Double>?
-    public var name: String { "Ventoinha \(id + 1)" }
+    public var name: String { "Fan \(id + 1)" }
     public init(id: Int, rpm: Double, limits: ClosedRange<Double>?) {
         self.id = id
         self.rpm = rpm
@@ -71,17 +71,17 @@ public enum HeatState: Int, Sendable, CaseIterable, Comparable {
     public var name: String {
         switch self {
         case .nominal: "Normal"
-        case .fair: "Elevada"
-        case .serious: "Alta"
-        case .critical: "Crítica"
+        case .fair: "Elevated"
+        case .serious: "High"
+        case .critical: "Critical"
         }
     }
     public var guidance: String {
         switch self {
-        case .nominal: "O macOS considera o calor dentro do normal."
-        case .fair: "Um pouco acima do normal. As ventoinhas podem ficar mais audíveis."
-        case .serious: "O macOS pode reduzir o desempenho para esfriar o Mac."
-        case .critical: "O macOS está reduzindo o desempenho. Deixe o Mac esfriar."
+        case .nominal: "Heat is within the normal range."
+        case .fair: "A little above normal. The fans may get louder."
+        case .serious: "macOS may slow down to cool the Mac."
+        case .critical: "macOS is slowing down. Let the Mac cool."
         }
     }
 }
@@ -169,21 +169,21 @@ public enum SensorCatalog {
     }
 
     private static func silicon(_ key: String, _ chip: String) -> (String, SensorPart)? {
-        if key == "TCHP" { return ("Regulador de carga", .power) }
-        if key == "TW0P" { return ("Wi-Fi e Bluetooth", .wireless) }
-        if key.hasPrefix("TH0") { return ("Memória flash", .storage) }
-        if key.hasPrefix("TB"), key.hasSuffix("T") { return ("Bateria", .battery) }
-        if key.hasPrefix("Ts"), key.hasSuffix("P") { return ("Apoio das mãos", .enclosure) }
+        if key == "TCHP" { return ("Charge regulator", .power) }
+        if key == "TW0P" { return ("Wi-Fi and Bluetooth", .wireless) }
+        if key.hasPrefix("TH0") { return ("Flash storage", .storage) }
+        if key.hasPrefix("TB"), key.hasSuffix("T") { return ("Battery", .battery) }
+        if key.hasPrefix("Ts"), key.hasSuffix("P") { return ("Palm rest", .enclosure) }
         switch key.prefix(2) {
-        case "Tp", "Te", "Ts": return ("Processador", .cpu)
-        case "Tg": return ("Gráficos", .gpu)
+        case "Tp", "Te", "Ts": return ("Processor", .cpu)
+        case "Tg": return ("Graphics", .gpu)
         case "Tf":
             if chip.contains("M3") {
-                if key.hasPrefix("Tf0") || key.hasPrefix("Tf4") { return ("Processador", .cpu) }
-                if key.hasPrefix("Tf1") || key.hasPrefix("Tf2") { return ("Gráficos", .gpu) }
+                if key.hasPrefix("Tf0") || key.hasPrefix("Tf4") { return ("Processor", .cpu) }
+                if key.hasPrefix("Tf1") || key.hasPrefix("Tf2") { return ("Graphics", .gpu) }
             }
             return ("Chip", .chip)
-        case "Tm": return ("Memória", .memory)
+        case "Tm": return ("Memory", .memory)
         default: return nil
         }
     }
@@ -192,46 +192,46 @@ public enum SensorCatalog {
         let c = Array(key)
         guard c.count == 4 else { return nil }
         switch key {
-        case "TCGC", "TCGc": return ("Gráficos integrados", .gpu)
-        case "TCXC", "TCXc": return ("Processador, interior", .cpu)
-        case "TCSA", "TCSc": return ("Agente do sistema", .chip)
-        case "TPCD": return ("Controlador da placa", .power)
-        case "TW0P": return ("Wi-Fi e Bluetooth", .wireless)
-        case "Tm0P": return ("Controlador de memória", .memory)
+        case "TCGC", "TCGc": return ("Integrated graphics", .gpu)
+        case "TCXC", "TCXc": return ("Processor die", .cpu)
+        case "TCSA", "TCSc": return ("System agent", .chip)
+        case "TPCD": return ("Platform controller", .power)
+        case "TW0P": return ("Wi-Fi and Bluetooth", .wireless)
+        case "Tm0P": return ("Memory controller", .memory)
         default: break
         }
         guard c[2].isNumber else { return nil }
         switch (key.prefix(2), c[3]) {
-        case ("TC", "C"), ("TC", "c"): return ("Núcleo", .cpu)
-        case ("TC", "P"): return ("Processador, proximidade", .cpu)
-        case ("TC", "D"), ("TC", "E"), ("TC", "F"): return ("Processador, interior", .cpu)
-        case ("TC", "H"): return ("Processador, dissipador", .cpu)
-        case ("TG", "P"): return ("Gráficos, proximidade", .gpu)
-        case ("TG", "D"): return ("Gráficos, interior", .gpu)
-        case ("TG", "H"): return ("Gráficos, dissipador", .gpu)
-        case ("TN", "P"), ("TN", "D"), ("TN", "H"): return ("Ponte norte", .chip)
-        case ("TM", "P"), ("TM", "S"): return ("Memória", .memory)
-        case ("TH", _): return ("Armazenamento", .storage)
-        case ("TB", "T"): return ("Bateria", .battery)
-        case ("TA", "P"): return ("Ar ambiente", .enclosure)
-        case ("Th", "H"): return ("Dissipador", .enclosure)
-        case ("Ts", "P"): return ("Apoio das mãos", .enclosure)
-        case ("Tp", "P"), ("Tp", "C"): return ("Fonte de alimentação", .power)
+        case ("TC", "C"), ("TC", "c"): return ("Core", .cpu)
+        case ("TC", "P"): return ("Processor proximity", .cpu)
+        case ("TC", "D"), ("TC", "E"), ("TC", "F"): return ("Processor die", .cpu)
+        case ("TC", "H"): return ("Processor heatsink", .cpu)
+        case ("TG", "P"): return ("Graphics proximity", .gpu)
+        case ("TG", "D"): return ("Graphics die", .gpu)
+        case ("TG", "H"): return ("Graphics heatsink", .gpu)
+        case ("TN", "P"), ("TN", "D"), ("TN", "H"): return ("Northbridge", .chip)
+        case ("TM", "P"), ("TM", "S"): return ("Memory", .memory)
+        case ("TH", _): return ("Storage", .storage)
+        case ("TB", "T"): return ("Battery", .battery)
+        case ("TA", "P"): return ("Ambient air", .enclosure)
+        case ("Th", "H"): return ("Heatsink", .enclosure)
+        case ("Ts", "P"): return ("Palm rest", .enclosure)
+        case ("Tp", "P"), ("Tp", "C"): return ("Power supply", .power)
         default: return nil
         }
     }
 
     private static func event(_ name: String) -> (String, SensorPart)? {
-        if name.hasPrefix("pACC MTR") || name.hasPrefix("eACC MTR") { return ("Processador", .cpu) }
-        if name.hasPrefix("GPU MTR") { return ("Gráficos", .gpu) }
-        if name.hasPrefix("ANE MTR") { return ("Motor neural", .chip) }
-        if name.hasPrefix("ISP MTR") { return ("Processador de imagem", .chip) }
+        if name.hasPrefix("pACC MTR") || name.hasPrefix("eACC MTR") { return ("Processor", .cpu) }
+        if name.hasPrefix("GPU MTR") { return ("Graphics", .gpu) }
+        if name.hasPrefix("ANE MTR") { return ("Neural engine", .chip) }
+        if name.hasPrefix("ISP MTR") { return ("Image processor", .chip) }
         if name.hasPrefix("SOC MTR") || name.hasPrefix("PMGR SOC") { return ("Chip", .chip) }
-        if name.hasPrefix("NAND") { return ("Memória flash", .storage) }
-        if name.hasPrefix("gas gauge battery") { return ("Bateria", .battery) }
+        if name.hasPrefix("NAND") { return ("Flash storage", .storage) }
+        if name.hasPrefix("gas gauge battery") { return ("Battery", .battery) }
         // The calibration channel, "PMU tcal", is a constant and stays out.
         if name.hasPrefix("PMU") && name.contains("tdie") { return ("Chip", .chip) }
-        if name.hasPrefix("PMU") && name.contains("tdev") { return ("Placa", .power) }
+        if name.hasPrefix("PMU") && name.contains("tdev") { return ("Board", .power) }
         return nil
     }
 }

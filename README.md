@@ -1,214 +1,232 @@
 <div align="center">
 
-<img src="Brisa/Resources/Assets.xcassets/AppIcon.appiconset/icon-256.png" width="112" alt="Ícone do Brisa">
+<img src="Brisa/Resources/Assets.xcassets/AppIcon.appiconset/icon-256.png" width="112" alt="Brisa icon">
 
 # Brisa
 
-**Veja como está o seu Mac, descubra o que ocupa espaço e limpe com calma.**
+**See how your Mac is doing, find what takes up space and clean up calmly.**
 
-[![Validação](https://github.com/ryan-mf-eloy/Brisa/actions/workflows/validacao.yml/badge.svg?branch=main)](https://github.com/ryan-mf-eloy/Brisa/actions/workflows/validacao.yml)
-![macOS 14 ou posterior](https://img.shields.io/badge/macOS-14%2B-18181C?logo=apple)
+[![Validation](https://github.com/ryan-mf-eloy/Brisa/actions/workflows/validation.yml/badge.svg?branch=main)](https://github.com/ryan-mf-eloy/Brisa/actions/workflows/validation.yml)
+![macOS 14 or later](https://img.shields.io/badge/macOS-14%2B-18181C?logo=apple)
 ![Swift 6](https://img.shields.io/badge/Swift-6-FD8E78?logo=swift&logoColor=white)
-[![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-49CFB2)](LICENSE)
+[![MIT license](https://img.shields.io/badge/license-MIT-49CFB2)](LICENSE)
 
-[Telas](#telas) · [Instalação](#instalação) · [Como usar](#como-usar) · [Segurança](#segurança-da-limpeza) · [Testes](#testes) · [Documentação](#documentação)
+[Screens](#screens) · [Install](#install) · [How to use](#how-to-use) · [Safety](#safety) · [Tests](#tests) · [Documents](#documents)
 
-<img src="docs/imagens/visao-geral.png" width="860" alt="Visão geral do Brisa, com espaço livre, medidor de CPU, memória e disco, histórico do processador, memória em uso e cache em disco">
+<img src="docs/images/overview.png" width="860" alt="Brisa overview with free space, a gauge for CPU, memory and disk, processor history, memory in use and cache">
 
 </div>
 
-O Brisa é um aplicativo nativo para macOS, em português brasileiro. Acompanha CPU, memória, temperatura, disco e rede, mostra o que ocupa espaço e ajuda a revisar o que pode sair. Feito em Swift 6, SwiftUI e AppKit.
+Brisa is a native macOS app. It follows CPU, memory, temperature, disk and network, shows what takes up space and helps you review what can go. Made with Swift 6, SwiftUI and AppKit.
 
-- **Nada é apagado sozinho.** Nada começa marcado, você confere cada item e tudo vai para a Lixeira.
-- **Dá para voltar atrás.** O resultado da limpeza devolve um item, ou todos, ao local original.
-- **Só dados reais.** Quando o macOS não informa um valor, a tela diz isso. O que é estimado aparece como estimativa.
-- **Privado.** Sem conta, telemetria, servidor ou bibliotecas de terceiros.
+- **Nothing is deleted by itself.** Nothing starts selected, you check each item, and everything goes to the Trash.
+- **You can go back.** The result of a cleanup puts one item, or all of them, back in place.
+- **Real data only.** When macOS does not report a value, the screen says so. Estimates are shown as estimates.
+- **Private.** No account, telemetry, server or third-party libraries.
 
 > [!NOTE]
-> O projeto é distribuído como código-fonte, sem instalador assinado ou notarizado. Os testes automáticos rodam no macOS 15, em Apple Silicon e Intel virtuais. Comece com arquivos descartáveis e veja [o que ainda não foi validado](docs/RELATORIO.md#o-que-não-foi-possível-validar).
+> Brisa is distributed as source code, without a signed or notarized installer. The automatic tests run on macOS 15, on virtual Apple Silicon and Intel machines. Start with disposable files and see [what could not be validated](docs/REPORT.md#what-could-not-be-validated).
 
-## Telas
+## Screens
 
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/imagens/armazenamento.png" alt="Armazenamento, com gráfico radial e lista de pastas">
-<br><b>Armazenamento</b><br>Análise rápida de pastas escolhidas ou profunda do disco. O gráfico e a lista andam juntos, até o arquivo.
+<img src="docs/images/scan.png" alt="Storage before a scan, with cards for Quick scan and Deep scan">
+<br><b>Choose what to scan</b><br><b>Quick scan</b> reads only the folders you pick. <b>Deep scan</b> reads the whole internal disk.
 </td>
 <td width="50%" valign="top">
-<img src="docs/imagens/limpeza.png" alt="Limpeza, com cache agrupado por aplicativo">
-<br><b>Limpeza</b><br>Cache por app, instaladores, itens vazios, antigos e grandes, com caminho, tamanho, motivo e risco.
+<img src="docs/images/scanning.png" alt="A scan in progress, with lines of wind and leaves around a lens">
+<br><b>Watch it work</b><br>The wind of the logo carries what it finds. Cancel at any time.
 </td>
 </tr>
 <tr>
 <td valign="top">
-<img src="docs/imagens/confirmacao.png" alt="Confirmação do envio à Lixeira">
-<br><b>Confirmação</b><br>A última conferência mostra tudo o que será enviado e aceita retirar itens.
+<img src="docs/images/storage.png" alt="Storage with a folder chart and a list">
+<br><b>See what takes up space</b><br>The chart and the list move together, down to the file.
 </td>
 <td valign="top">
-<img src="docs/imagens/resultado.png" alt="Resultado da limpeza, com opção de devolver itens">
-<br><b>Resultado</b><br>O que foi para a Lixeira, o que ficou e por quê, com a opção de desfazer.
-</td>
-</tr>
-<tr>
-<td valign="top">
-<img src="docs/imagens/temperatura.png" alt="Resumo de temperatura, com histórico e ventoinhas">
-<br><b>Temperatura</b><br>Ponto mais quente, histórico, ventoinhas e condição térmica informada pelo macOS.
-</td>
-<td valign="top">
-<img src="docs/imagens/sensores.png" alt="Lista de sensores, com valor atual, mínima e máxima">
-<br><b>Sensores</b><br>Todos os sensores reconhecidos, com mínima e máxima da sessão, em °C ou °F.
+<img src="docs/images/cleanup.png" alt="Cleanup with categories, cache grouped by app and the risk of the selected app">
+<br><b>Select what can go</b><br>Cache by app, installers, and empty, old or large items, with size, place and a risk meter.
 </td>
 </tr>
 <tr>
 <td valign="top">
-<img src="docs/imagens/processos.png" alt="Lista de processos por memória">
-<br><b>Processos</b><br>Quem usa mais CPU ou memória, com pedido de encerramento normal para apps.
+<img src="docs/images/confirm.png" alt="Confirmation with the steps ahead and the items that go">
+<br><b>Check once more</b><br>Everything that goes, what happens next, and a last chance to keep an item.
 </td>
 <td valign="top">
-<img src="docs/imagens/rede.png" alt="Diagnóstico de rede">
-<br><b>Rede</b><br>Leitura passiva da rota atual, sem testes externos.
+<img src="docs/images/result.png" alt="Result of a cleanup, with Undo and a Restore button beside each item">
+<br><b>Change your mind</b><br><b>Undo</b> brings everything back. <b>Restore</b> brings back one item.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<img src="docs/images/temperature.png" alt="Temperature summary with the gauge, the heat level, history and fans">
+<br><b>Temperature</b><br>Hottest point, history, fans and the heat level macOS reports.
+</td>
+<td valign="top">
+<img src="docs/images/sensors.png" alt="List of sensors with current, low and high values">
+<br><b>Sensors</b><br>Every known sensor with its low and high, in °C or °F.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<img src="docs/images/processes.png" alt="List of processes by memory, with the details of one of them">
+<br><b>Processes</b><br>Who uses more CPU or memory, and a normal request to quit.
+</td>
+<td valign="top">
+<img src="docs/images/network.png" alt="Network route drawn from this Mac to the network">
+<br><b>Network</b><br>The way from your Mac to the network, read passively.
 </td>
 </tr>
 </table>
 
-<sub>Capturas do app em execução no macOS 15, em máquinas de teste. As leituras são dessas máquinas, e os arquivos foram criados para o teste.</sub>
+<sub>Screenshots of the app running on macOS 15, on test machines. The readings are from those machines, and the files were made for the test.</sub>
 
-## Requisitos
+## Requirements
 
-| Item | Versão |
+| Item | Version |
 |---|---|
-| Sistema | macOS 14 Sonoma ou posterior |
-| Processador | Apple Silicon ou Intel |
-| Para compilar | Xcode 16 ou posterior |
+| System | macOS 14 Sonoma or later |
+| Processor | Apple Silicon or Intel |
+| To build | Xcode 16 or later |
 
-## Instalação
+## Install
 
-Clone o repositório:
+Clone the repository:
 
 ```bash
 git clone https://github.com/ryan-mf-eloy/Brisa.git
 ```
 
-Abra o projeto:
+Open the project:
 
 ```bash
 open Brisa/Brisa.xcodeproj
 ```
 
-No Xcode, escolha o esquema **Brisa**, o destino **My Mac** e pressione **⌘R**. Se o Xcode pedir uma identidade de assinatura, escolha **Sign to Run Locally**.
+In Xcode, choose the **Brisa** scheme and **My Mac**, then press **⌘R**. If Xcode asks for a signing identity, choose **Sign to Run Locally**.
 
 <details>
-<summary>Compilar pelo Terminal</summary>
+<summary>Build from the Terminal</summary>
 
-Dentro da pasta do projeto, compile:
+In the project folder, build:
 
 ```bash
 xcodebuild -project Brisa.xcodeproj -scheme Brisa -configuration Release \
   -destination 'platform=macOS' -derivedDataPath ./DerivedData build
 ```
 
-Depois, abra o aplicativo:
+Then open the app:
 
 ```bash
 open ./DerivedData/Build/Products/Release/Brisa.app
 ```
 
-Se o `xcodebuild` não for encontrado, selecione o Xcode completo em **Xcode → Settings → Locations → Command Line Tools**.
+If `xcodebuild` is not found, choose the full Xcode in **Xcode → Settings → Locations → Command Line Tools**.
 
 </details>
 
-## Como usar
+## How to use
 
-1. **Visão geral** mostra o espaço livre e sugere o próximo passo.
-2. Em **Armazenamento**, marque as pastas e inicie a análise. Ela só lê. Você pode cancelar quando quiser.
-3. Abra as pastas pelo gráfico ou pela lista para entender o que ocupa espaço.
-4. Em **Limpeza**, filtre e marque o que não precisa mais.
-5. Clique em **Revisar limpeza**, confira a lista e confirme o envio à Lixeira.
-6. Mudou de ideia? Use **Desfazer envio** no resultado.
+1. **Overview** shows the free space and suggests the next step.
+2. In **Storage**, choose **Quick scan** or **Deep scan** and press **Start scan**. It only reads, and you can cancel at any time.
+3. Open folders in the chart or in the list to see what takes up space. **Review files** takes you to the next step.
+4. In **Cleanup**, pick a category, select what you no longer need and press **Review cleanup**.
+5. Check the list, clear what you want to keep and press **Move**.
+6. Changed your mind? Press **Undo**, or **Restore** beside one item.
 
-Para o primeiro teste, desmarque as pastas sugeridas e adicione uma pasta descartável dentro de Downloads.
+The **ⓘ** button beside a number explains what it means and its limits.
 
-### Atalhos
+For a first test, clear the suggested folders and add a disposable one inside Downloads.
 
-| Atalho | Ação |
+### Shortcuts
+
+| Keys | Action |
 |---|---|
-| **⌘1** a **⌘6** | Visão geral, Processos, Temperatura, Armazenamento, Limpeza e Rede |
-| **⌘F** | Buscar na tela atual |
-| **⌘R** | Atualizar as leituras |
-| **⌘[** | Voltar |
-| **↑ ↓**, **espaço**, **retorno** | Na lista da Limpeza: mover, marcar e abrir um app |
+| **⌘1** to **⌘6** | Overview, Processes, Temperature, Storage, Cleanup and Network |
+| **⌘F** | Find in the current screen |
+| **⌘R** | Refresh the readings |
+| **⌘[** | Back |
+| **↑ ↓**, **space**, **return** | In the Cleanup list: move, select and open an app |
 
-### O que cada número quer dizer
+### What the numbers mean
 
-| Leitura | Como interpretar |
+| Reading | How to read it |
 |---|---|
-| CPU | Precisa de duas leituras para o primeiro valor. Por processo, é medida por núcleo e pode passar de 100% |
-| Memória | Estimativa, pode divergir do Monitor de Atividade. A pressão informada pelo macOS é o melhor sinal de falta de memória |
-| Temperatura | Valor do sensor mais quente. Os sensores mudam conforme o modelo e não são documentados pela Apple. O aviso de calor vem só da condição térmica do macOS |
-| Espaço liberável | O que o macOS pode recuperar sozinho. O Finder já o soma ao espaço disponível |
-| Tamanho dos itens | Espaço ocupado no disco, estimado. Clones, compressão e snapshots podem alterar o total |
+| CPU | Needs two readings for the first value. For a process it is per core and can pass 100% |
+| Memory | An estimate that can differ from Activity Monitor. The pressure macOS reports is the best sign of a lack of memory |
+| Temperature | The hottest sensor. Sensors change with the model and are not documented by Apple. The warning comes only from the heat level of macOS |
+| Reclaimable | What macOS can free by itself. The Finder already counts it as available |
+| Size of the items | Estimated space on disk. Clones, compression and snapshots can change the total |
 
-## Segurança da limpeza
+### Sounds and motion
 
-- **Protegidos de verdade.** Itens do sistema, credenciais, downloads em andamento, projetos com controle de versão, bibliotecas de mídia e arquivos sincronizados com a nuvem não podem ser marcados.
-- **Conferência dupla.** Cada item é verificado de novo no momento do envio. Se mudou, fica onde está.
-- **Sem atalhos perigosos.** O Brisa não segue links, não cruza para outros volumes, não apaga em definitivo e não esvazia a Lixeira.
-- **Aplicativos à parte.** A remoção de um app exige confirmação própria e não inclui arquivos associados.
-- **Só leitura fora da limpeza.** O Brisa não controla ventoinhas, não muda ajustes e nunca força o encerramento de um app.
+Short, soft sounds follow the actions. Turn them off with the speaker at the bottom of the sidebar or with **Go → Interface Sounds**. Brisa also respects **System Settings → Sound → Play user interface sound effects**. Motion stops when **Reduce Motion** is on.
 
-O espaço só é liberado quando você esvazia a Lixeira. O **Desfazer envio** vale enquanto o resultado estiver aberto. Depois disso, use **Colocar de Volta** na própria Lixeira.
+## Safety
 
-### Permissões
+- **Protected for real.** System items, credentials, downloads in progress, version-controlled projects, media libraries and files synced with the cloud cannot be selected.
+- **Checked twice.** Each item is checked again at the moment it moves. If it changed, it stays.
+- **No dangerous shortcuts.** Brisa does not follow links, cross to other volumes, delete permanently or empty the Trash.
+- **Apps are separate.** Removing an app has its own confirmation and does not include its files.
+- **Read only elsewhere.** Brisa does not control fans, change settings or force an app to quit.
 
-O Brisa não pede senha de administrador e não precisa de Acesso Total ao Disco. Durante uma análise, o macOS pode perguntar sobre pastas como Downloads ou Documentos. Se você negar, a análise continua nas demais e mostra o que ficou de fora. Para rever a escolha, abra **Ajustes do Sistema → Privacidade e Segurança → Arquivos e Pastas**.
+Space is freed only when you empty the Trash. **Undo** works while the result is open. After that, use **Put Back** in the Trash itself.
 
-O app roda com Hardened Runtime e fora do App Sandbox, porque precisa ler processos e pastas escolhidas por você. A lista de arquivos fica em um banco temporário, descartado ao fechar.
+### Permissions
 
-## Testes
+Brisa does not ask for an administrator password and does not need Full Disk Access. During a scan, macOS may ask about folders such as Downloads or Documents. If you say no, the scan goes on with the others and shows what was skipped. To change your mind, open **System Settings → Privacy & Security → Files and Folders**.
 
-Regras de análise, proteção, limpeza e sensores:
+The app uses the Hardened Runtime and runs outside the App Sandbox, because it reads processes and the folders you choose. The list of files lives in a temporary database, discarded when the app closes.
+
+## Tests
+
+Rules for scanning, protection, cleanup and sensors:
 
 ```bash
 swift test --package-path BrisaCore
 ```
 
-App completo, com métricas reais, Lixeira real e interface:
+The whole app, with real metrics, the real Trash and the interface:
 
 ```bash
 xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' test
 ```
 
-Os testes usam apenas arquivos temporários criados por eles. Os de interface precisam de uma sessão gráfica e da autorização de automação do macOS. Para pular essa parte, acrescente `-only-testing:BrisaTests`.
+The tests use only temporary files they create. The interface tests need a graphic session and the permission of macOS to control the Mac. To skip them, add `-only-testing:BrisaTests`.
 
-A cada envio, o [fluxo de validação](.github/workflows/validacao.yml) compila e testa tudo no macOS 15, em Apple Silicon e Intel, e guarda as capturas de cada tela. O pacote `BrisaCore` também roda no Linux com Swift 6 e SQLite 3.
+At each push, the [validation workflow](.github/workflows/validation.yml) builds and tests everything on macOS 15, on Apple Silicon and Intel, and keeps a picture of each screen. The `BrisaCore` package also runs on Linux with Swift 6 and SQLite 3.
 
-## Estrutura
+## Structure
 
 ```text
 Brisa/
-├── App/            Janela, navegação e atalhos
-├── DesignSystem/   Cores, tipografia, medidor de vento e controles
-├── Features/       Uma pasta por tela
-└── Services/       Leituras do sistema, sensores e estado da análise
-BrisaCore/          Análise, proteção, Lixeira e fórmulas, sem interface
-BrisaTests/         App e integração com o macOS
-BrisaUITests/       Navegação, limpeza completa e capturas
-docs/               Especificação, arquitetura, testes e relatório
+├── App/            Window, navigation, shortcuts and sounds for events
+├── DesignSystem/   Colors, type, wind gauge, motion and controls
+├── Features/       One folder per screen
+├── Resources/      Icon, fonts and sounds
+└── Services/       System readings, sensors, sound and scan state
+BrisaCore/          Scanning, protection, Trash and formulas, without interface
+BrisaTests/         App and macOS integration
+BrisaUITests/       Navigation, a complete cleanup and screenshots
+Tools/              Scripts for the interface sounds and the screenshots
+docs/               Specification, architecture, tests and report
 ```
 
-## Documentação
+## Documents
 
-| Documento | Conteúdo |
+| Document | Content |
 |---|---|
-| [Relatório](docs/RELATORIO.md) | O que mudou, resultados dos testes e pendências |
-| [Diagnóstico](docs/DIAGNOSTICO.md) | Problemas encontrados na versão original, com evidências |
-| [Especificação](docs/ESPECIFICACAO.md) | Fluxos, requisitos e regras para candidatos à limpeza |
-| [Arquitetura](docs/ARQUITETURA.md) | Fronteiras do código, fontes de dados e permissões |
-| [Linguagem visual](docs/DESIGN_SYSTEM.md) | Princípios, medidas, cores e componentes |
-| [Revisão visual](design-qa.md) | Telas conferidas, correções e contraste |
-| [Roteiro de testes](docs/TESTES.md) | Passos para validar em um Mac físico |
+| [Report](docs/REPORT.md) | What changed, test results and pending items |
+| [Audit](docs/AUDIT.md) | Problems found in the original version, with evidence |
+| [Specification](docs/SPECIFICATION.md) | Flows, requirements and rules for cleanup candidates |
+| [Architecture](docs/ARCHITECTURE.md) | Boundaries of the code, data sources and permissions |
+| [Visual language](docs/DESIGN_SYSTEM.md) | Principles, type, colors, motion and sound |
+| [Visual review](docs/VISUAL_REVIEW.md) | Screens checked, corrections and contrast |
+| [Validation steps](docs/TESTING.md) | How to validate on a physical Mac |
 
-## Licença
+## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The bundled fonts, [Outfit](Brisa/Resources/Fonts/Outfit-OFL.txt) and [Figtree](Brisa/Resources/Fonts/Figtree-OFL.txt), use the SIL Open Font License.

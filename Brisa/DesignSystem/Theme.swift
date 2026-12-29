@@ -1,4 +1,5 @@
 import BrisaCore
+import CoreText
 import SwiftUI
 
 extension Color {
@@ -27,14 +28,35 @@ enum Ink {
     static let colors = [violet, mint, coral, sky, pink, gold]
 }
 
+/// Two families bundled with the app. Outfit, round like the logo, is for titles and figures. Figtree is for reading.
+/// Each size has one job, so that the eye finds the figure first, then the title, then the details.
+enum Face {
+    enum Weight: String { case regular = "Regular", medium = "Medium", bold = "SemiBold" }
+    static func display(_ size: CGFloat, _ weight: Weight = .bold) -> Font {
+        .custom("Outfit-" + (weight == .bold ? "SemiBold" : "Medium"), fixedSize: size)
+    }
+    static func text(_ size: CGFloat = 13, _ weight: Weight = .regular) -> Font {
+        .custom("Figtree-" + weight.rawValue, fixedSize: size)
+    }
+    /// Only for this process. Nothing is installed on the Mac.
+    static func register(_ folder: URL? = Bundle.main.url(forResource: "Fonts", withExtension: nil)) -> Int {
+        guard let folder,
+            let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        else { return 0 }
+        return files.filter { $0.pathExtension == "ttf" }
+            .count { CTFontManagerRegisterFontsForURL($0 as CFURL, .process, nil) }
+    }
+}
+
 enum Fmt {
-    // The interface is in Portuguese. Numbers and dates follow it whatever the region of the Mac.
-    static let locale = Locale(identifier: "pt_BR")
+    // The interface is in English. Numbers and dates follow it whatever the region of the Mac.
+    static let locale = Locale(identifier: "en_US")
+    private static let clock = Locale(identifier: "en_GB")
     static func bytes(_ value: Int64) -> String {
         value.formatted(ByteCountFormatStyle(style: .file, spellsOutZero: false, locale: locale))
     }
     static func count(_ value: Int) -> String { value.formatted(.number.locale(locale)) }
-    static func items(_ value: Int) -> String { value == 1 ? "1 item" : count(value) + " itens" }
+    static func items(_ value: Int) -> String { value == 1 ? "1 item" : count(value) + " items" }
     static func percent(_ value: Double) -> String {
         value.formatted(.number.precision(.fractionLength(0)).locale(locale)) + "%"
     }
@@ -46,14 +68,11 @@ enum Fmt {
     static func rpm(_ value: Double) -> String { count(Int(value.rounded())) + "\u{00A0}rpm" }
     static func time(_ date: Date?) -> String {
         date?.formatted(
-            Date.FormatStyle(locale: locale).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).second(.twoDigits))
-            ?? "Aguardando leitura"
+            Date.FormatStyle(locale: clock).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).second(.twoDigits))
+            ?? "—"
     }
     static func date(_ date: Date?) -> String {
-        date?.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale)) ?? "Sem data"
-    }
-    static func day(_ date: Date?) -> String {
-        date?.formatted(Date.FormatStyle(locale: locale).day(.twoDigits).month(.twoDigits).year()) ?? "Sem data"
+        date?.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale)) ?? "No date"
     }
     /// Home folder as a tilde, as people write it. The full path stays in the tooltip and in the confirmation.
     static func path(_ path: String, home: String) -> String {
@@ -74,12 +93,10 @@ extension View {
     func card(_ radius: CGFloat = 20) -> some View {
         background(Ink.panel, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
-    func secondaryText(_ size: CGFloat = 13) -> some View {
-        font(.system(size: size)).foregroundStyle(Ink.muted)
-    }
-    // Titles and figures use the rounded face, which follows the round ends of the logo.
-    func pageTitle() -> some View { font(.system(size: 25, weight: .semibold, design: .rounded)) }
-    func sectionTitle() -> some View { font(.system(size: 17, weight: .semibold, design: .rounded)) }
+    func secondaryText(_ size: CGFloat = 13) -> some View { font(Face.text(size)).foregroundStyle(Ink.muted) }
+    func strongText(_ size: CGFloat = 13) -> some View { font(Face.text(size, .bold)) }
+    func pageTitle() -> some View { font(Face.display(27)) }
+    func sectionTitle() -> some View { font(Face.display(18)) }
 }
 
 struct ActionStyle: ButtonStyle {
@@ -87,28 +104,35 @@ struct ActionStyle: ButtonStyle {
     /// Without a background, for actions that should not compete with the others.
     var quiet = false
     func makeBody(configuration: Configuration) -> some View {
-        Face(primary: primary, quiet: quiet, configuration: configuration)
+        Surface(primary: primary, quiet: quiet, configuration: configuration)
     }
 }
 
-private struct Face: View {
+private struct Surface: View {
     let primary, quiet: Bool
     let configuration: ButtonStyleConfiguration
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.still) private var still
     @State private var hovering = false
     private var fill: Color {
         if primary { return Ink.pink }
         return quiet ? Color.clear : Ink.track
     }
+    private var scale: CGFloat {
+        guard enabled && !still else { return 1 }
+        return configuration.isPressed ? 0.95 : hovering && primary ? 1.025 : 1
+    }
     var body: some View {
-        configuration.label.font(.system(size: 13, weight: .semibold))
-            .lineLimit(1).fixedSize().padding(.horizontal, quiet ? 10 : 16).frame(minHeight: 34)
+        configuration.label.font(Face.text(13, .bold))
+            .lineLimit(1).fixedSize().padding(.horizontal, quiet ? 10 : 17).frame(minHeight: 34)
             .foregroundStyle(primary ? Ink.background : quiet && !hovering ? Ink.muted : Ink.text)
             .background(fill, in: Capsule())
             .overlay(Capsule().fill(Ink.text.opacity(hovering && enabled ? (primary ? 0.16 : 0.07) : 0)))
-            .opacity(enabled ? (configuration.isPressed ? 0.65 : 1) : 0.4)
+            .opacity(enabled ? 1 : 0.4)
+            .scaleEffect(scale)
             .contentShape(Capsule()).onHover { hovering = $0 }
-            .animation(.easeOut(duration: 0.12), value: hovering)
+            .animation(still ? nil : .spring(duration: 0.28, bounce: 0.4), value: configuration.isPressed)
+            .animation(.easeOut(duration: 0.14), value: hovering)
     }
 }
 
@@ -122,10 +146,9 @@ struct Figure: View {
     }
     var body: some View {
         let cut = text.lastIndex(where: \.isWhitespace) ?? text.endIndex
-        (Text(text[..<cut]).font(.system(size: size, weight: .semibold, design: .rounded))
-            + Text(text[cut...]).font(.system(size: size * 0.56, weight: .semibold, design: .rounded))
-            .foregroundStyle(Ink.muted))
-            .lineLimit(1).minimumScaleFactor(0.6)
+        (Text(text[..<cut]).font(Face.display(size))
+            + Text(text[cut...]).font(Face.display(size * 0.5, .medium)).foregroundStyle(Ink.muted))
+            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
     }
 }
 
@@ -140,6 +163,7 @@ struct TileIcon: View {
     }
 }
 
+/// A message that needs attention. Explanations use `InfoTip` instead.
 struct Note: View {
     let text: String
     var symbol = "info.circle"
@@ -164,17 +188,17 @@ struct PageBar: View {
     let count: Int
     let change: (Int) -> Void
     private var range: String {
-        guard count > 0 else { return "Nenhum item" }
+        guard count > 0 else { return "No items" }
         let last = min(offset + Self.size, count)
-        return "\(Fmt.count(offset + 1))–\(Fmt.count(last)) de \(Fmt.count(count))"
+        return "\(Fmt.count(offset + 1))–\(Fmt.count(last)) of \(Fmt.count(count))"
     }
     var body: some View {
         HStack {
             Text(range).secondaryText(12).monospacedDigit()
             Spacer()
-            Button("Página anterior", systemImage: "chevron.left") { change(max(0, offset - Self.size)) }
+            Button("Previous page", systemImage: "chevron.left") { change(max(0, offset - Self.size)) }
                 .disabled(offset == 0)
-            Button("Próxima página", systemImage: "chevron.right") { change(offset + Self.size) }
+            Button("Next page", systemImage: "chevron.right") { change(offset + Self.size) }
                 .disabled(offset + Self.size >= count)
         }.labelStyle(.iconOnly).padding(.horizontal, 12).frame(height: 40)
     }
@@ -190,8 +214,8 @@ struct EmptyPane<Actions: View>: View {
     var body: some View {
         VStack(spacing: 14) {
             WindRest(symbol: symbol, tint: tint).frame(width: 230, height: 116).padding(.bottom, 10)
-            Text(title).sectionTitle().multilineTextAlignment(.center)
-            Text(text).secondaryText().multilineTextAlignment(.center).frame(maxWidth: 420)
+            Text(title).font(Face.display(21)).multilineTextAlignment(.center)
+            Text(text).secondaryText(14).multilineTextAlignment(.center).frame(maxWidth: 360)
                 .fixedSize(horizontal: false, vertical: true)
             actions().padding(.top, 4)
         }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -213,9 +237,9 @@ struct Mark: View {
     @Environment(\.isEnabled) private var enabled
     private var spoken: String {
         switch value {
-        case .off: "desmarcado"
-        case .mixed: "parcialmente marcado"
-        case .on: "marcado"
+        case .off: "off"
+        case .mixed: "mixed"
+        case .on: "on"
         }
     }
     var body: some View {
@@ -225,41 +249,63 @@ struct Mark: View {
     }
 }
 
+/// The check is drawn by hand, stroke by stroke, and the box answers with a small bounce.
 struct MarkBox: View {
     let value: Mark.Value
+    @Environment(\.still) private var still
     var body: some View {
-        RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(value == .off ? Color.clear : Ink.pink)
-            .overlay {
-                if value == .off {
-                    RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                        .strokeBorder(Ink.muted.opacity(0.65), lineWidth: 1.5)
-                } else {
-                    Image(systemName: value == .on ? "checkmark" : "minus").font(.system(size: 10, weight: .heavy))
-                        .foregroundStyle(Ink.background)
-                }
-            }.frame(width: 17, height: 17)
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        ZStack {
+            shape.strokeBorder(Ink.muted.opacity(0.65), lineWidth: 1.5).opacity(value == .off ? 1 : 0)
+            shape.fill(Ink.pink).scaleEffect(value == .off ? 0.3 : 1).opacity(value == .off ? 0 : 1)
+            CheckLine().trim(from: 0, to: value == .on ? 1 : 0)
+                .stroke(Ink.background, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                .padding(4.5)
+            Capsule().fill(Ink.background).frame(width: value == .mixed ? 8 : 0, height: 2.2)
+        }
+        .frame(width: 18, height: 18)
+        .animation(still ? nil : .spring(duration: 0.32, bounce: 0.45), value: value)
     }
 }
 
-struct RiskBadge: View {
-    let item: Entry
-    private var symbol: String {
-        switch item.risk {
-        case .protected: "lock.fill"
-        case .moderate: "exclamationmark.circle"
-        case .high: "exclamationmark.triangle.fill"
-        }
+struct CheckLine: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY + rect.height * 0.55))
+        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.36, y: rect.minY + rect.height * 0.9))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + rect.height * 0.12))
+        return path
     }
-    private var tint: Color {
-        switch item.risk {
+}
+
+extension Entry {
+    /// Items that were not fully read count as protected, whatever their type.
+    var shownRisk: Risk { incomplete ? .protected : risk }
+}
+
+extension Risk {
+    var color: Color {
+        switch self {
         case .protected: Ink.muted
         case .moderate: Ink.gold
         case .high: Ink.coral
         }
     }
+    var symbol: String {
+        switch self {
+        case .protected: "lock.fill"
+        case .moderate: "exclamationmark.circle"
+        case .high: "exclamationmark.triangle.fill"
+        }
+    }
+}
+
+struct RiskBadge: View {
+    let item: Entry
     var body: some View {
-        Label(item.incomplete && item.risk != .protected ? "Protegido" : item.risk.label, systemImage: symbol)
-            .font(.system(size: 12, weight: .medium)).foregroundStyle(tint).lineLimit(1).fixedSize()
+        let risk = item.shownRisk
+        Label(risk.label, systemImage: risk.symbol).font(Face.text(12, .medium)).foregroundStyle(risk.color)
+            .lineLimit(1).fixedSize()
     }
 }
 

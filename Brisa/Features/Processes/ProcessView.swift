@@ -4,13 +4,13 @@ import SwiftUI
 struct ProcessView: View {
     @Environment(Monitor.self) private var monitor
     @Environment(Router.self) private var router
-    @State private var group = "Todos"
+    @State private var group = "All"
     @State private var target: ProcessRow?
     @State private var key: ProcessRow.Key?
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.still) private var still
     private var filtered: [ProcessRow] {
         monitor.rows.filter { row in
-            (group == "Todos" || group == row.group)
+            (group == "All" || group == row.group)
                 && (router.search.isEmpty || row.name.localizedCaseInsensitiveContains(router.search)
                     || "\(row.id.pid)".contains(router.search))
         }.sorted { a, b in
@@ -22,29 +22,28 @@ struct ProcessView: View {
         @Bindable var router = router
         let rows = filtered
         VStack(alignment: .leading, spacing: 18) {
-            PageHeader(title: "Memória e processos") {
-                SearchField(placeholder: "Buscar nome ou PID")
-                PillMenu(label: "Grupo", title: group) {
-                    Picker("Grupo", selection: $group) {
-                        ForEach(["Todos", "Aplicativos", "Segundo plano", "Sistema / outros"], id: \.self) { Text($0) }
+            PageHeader(title: "Processes") {
+                SearchField(placeholder: "Search name or PID")
+                PillMenu(label: "Group", title: group) {
+                    Picker("Group", selection: $group) {
+                        ForEach(["All", "Apps", "Background", "System"], id: \.self) { Text($0) }
                     }.pickerStyle(.inline)
                 }
                 Segmented(
-                    label: "Ordenar por", options: [(false, "Memória"), (true, "CPU")],
+                    label: "Sort by", options: [(false, "Memory"), (true, "CPU")],
                     selection: $router.processByCPU)
             }
             HStack(spacing: 24) {
                 Fact("CPU", monitor.reading?.cpu.map(Fmt.percent) ?? "—", tint: Ink.coral)
-                Fact("Memória", monitor.reading?.ram.map(Fmt.bytes) ?? "—", tint: Ink.violet)
+                Fact("Memory", monitor.reading?.ram.map(Fmt.bytes) ?? "—", tint: Ink.violet)
                 Fact(
-                    "Pressão", monitor.pressure ?? "Indisponível",
+                    "Pressure", monitor.pressure ?? "Unknown",
                     tint: monitor.pressure == nil ? Ink.muted : monitor.pressure == "Normal" ? Ink.mint : Ink.gold)
-                Fact("Visíveis", Fmt.count(rows.count))
                 InfoTip(
-                    "A CPU é medida por núcleo e pode superar 100%. A memória residente pode ser compartilhada entre processos. O destaque aparece após três leituras acima de 70% de um núcleo ou de ⅛ da RAM. \(Fmt.count(monitor.unavailable)) processos não puderam ser lidos ou já terminaram. Os grupos são estimados."
+                    "\(Fmt.count(rows.count)) processes shown, \(Fmt.count(monitor.unavailable)) could not be read. CPU is per core and can pass 100%. Memory can be shared between processes. The flame marks high use in three readings in a row."
                 )
                 Spacer(minLength: 0)
-                Button("Monitor de Atividade") {
+                Button("Activity Monitor") {
                     NSWorkspace.shared.open(
                         URL(fileURLWithPath: "/System/Applications/Utilities/Activity Monitor.app"))
                 }.buttonStyle(ActionStyle(quiet: true)).padding(.trailing, -10)
@@ -53,10 +52,10 @@ struct ProcessView: View {
             HStack(alignment: .top, spacing: 24) {
                 VStack(spacing: 4) {
                     HStack(spacing: 0) {
-                        Text("Processo")
+                        Text("Name")
                         Spacer()
                         Text("CPU").frame(width: 78, alignment: .trailing)
-                        Text("Residente").frame(width: 100, alignment: .trailing)
+                        Text("Memory").frame(width: 100, alignment: .trailing)
                     }.secondaryText(12).padding(.horizontal, 12)
                     if rows.isEmpty { nothing } else { list(rows) }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -67,35 +66,34 @@ struct ProcessView: View {
             }
         }.padding(.horizontal, 32).padding(.bottom, 24)
             .alert(
-                "Pedir encerramento de \(target?.name ?? "")?",
+                "Quit \(target?.name ?? "")?",
                 isPresented: Binding(
                     get: { target != nil }, set: { if !$0 { target = nil } }
                 ), presenting: target
             ) { row in
-                Button("Cancelar", role: .cancel) {}
-                Button("Pedir encerramento") { Task { await monitor.quit(row) } }
+                Button("Cancel", role: .cancel) {}
+                Button("Quit") { Task { await monitor.quit(row) } }
             } message: { _ in
                 Text(
-                    "Salve seu trabalho antes de continuar. O aplicativo poderá solicitar confirmação ou recusar o pedido."
+                    "Save your work first. The app may ask you to confirm."
                 )
             }
     }
 
     @ViewBuilder private var nothing: some View {
         if monitor.processesAt == nil {
-            ProgressView("Lendo processos…").controlSize(.small)
+            ProgressView("Reading processes…").controlSize(.small)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if monitor.rows.isEmpty {
             EmptyPane(
-                symbol: "cpu", title: "Processos indisponíveis",
-                text: "O macOS não informou os processos. Tente atualizar a leitura.", tint: Ink.coral)
+                symbol: "cpu", title: "No processes to show",
+                text: "macOS did not report them. Try to refresh.", tint: Ink.coral)
         } else {
             EmptyPane(
-                symbol: "magnifyingglass", title: "Nenhum processo encontrado",
-                text: "Confira a busca e o grupo escolhido."
+                symbol: "magnifyingglass", title: "Nothing found", text: "Check the search and the group."
             ) {
-                Button("Mostrar todos") {
-                    group = "Todos"
+                Button("Show all") {
+                    group = "All"
                     router.search = ""
                 }.buttonStyle(ActionStyle())
             }
@@ -114,16 +112,17 @@ struct ProcessView: View {
                     } label: {
                         HStack(spacing: 0) {
                             icon(row).frame(width: 24, height: 24).padding(.trailing, 11)
-                            Text(row.name).lineLimit(1).fontWeight(.medium)
-                            Text(String(row.id.pid)).secondaryText(11).padding(.leading, 8)
+                            Text(row.name).font(Face.text(14, .medium)).lineLimit(1)
                             if row.consecutive >= 3 {
-                                Label("Consumo alto", systemImage: "flame").font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(Ink.gold).lineLimit(1).fixedSize().padding(.leading, 10)
+                                Image(systemName: "flame.fill").font(.system(size: 11)).foregroundStyle(Ink.gold)
+                                    .padding(.leading, 8).help("High use").accessibilityLabel("High use")
                             }
                             Spacer(minLength: 8)
-                            Text(row.cpu.map(Fmt.percent) ?? "—").frame(width: 78, alignment: .trailing)
+                            Text(row.cpu.map(Fmt.percent) ?? "—").font(Face.text(13, byCPU ? .bold : .regular))
+                                .frame(width: 78, alignment: .trailing)
                                 .foregroundStyle(byCPU ? Ink.text : Ink.muted)
-                            Text(Fmt.bytes(row.bytes)).frame(width: 100, alignment: .trailing)
+                            Text(Fmt.bytes(row.bytes)).font(Face.text(13, byCPU ? .regular : .bold))
+                                .frame(width: 100, alignment: .trailing)
                                 .foregroundStyle(byCPU ? Ink.muted : Ink.text)
                         }.monospacedDigit().padding(.horizontal, 12).frame(height: 38)
                             .rowSurface(
@@ -133,12 +132,12 @@ struct ProcessView: View {
                             .contentShape(Rectangle())
                     }.buttonStyle(.plain)
                 }
-            }
+            }.animation(still || rows.count > 400 ? nil : Motion.flow, value: rows.map(\.id))
         }
     }
 
     @ViewBuilder private func icon(_ row: ProcessRow) -> some View {
-        if row.group == "Aplicativos", let identifier = row.appID, let image = AppInfo.find(identifier).icon {
+        if row.group == "Apps", let identifier = row.appID, let image = AppInfo.find(identifier).icon {
             Image(nsImage: image).resizable().accessibilityHidden(true)
         } else {
             Image(systemName: "gearshape").font(.system(size: 14)).foregroundStyle(Ink.muted)
@@ -157,30 +156,27 @@ struct ProcessView: View {
                     } label: {
                         Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.muted)
                             .frame(width: 24, height: 24).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityLabel("Fechar detalhes")
+                    }.buttonStyle(.plain).accessibilityLabel("Close details")
                 }
                 if let row {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(row.name).sectionTitle().fixedSize(horizontal: false, vertical: true)
                         Text(row.group + " · PID " + String(row.id.pid)).secondaryText(12).textSelection(.enabled)
                     }
-                    Stat(title: "CPU", value: row.cpu.map(Fmt.percent) ?? "—", tint: Ink.coral)
-                    Stat(title: "Memória residente", value: Fmt.bytes(row.bytes), tint: Ink.violet)
+                    Stat(title: "CPU", value: row.cpu.map(Fmt.percent) ?? "—", tint: Ink.coral, size: 30)
+                    Stat(title: "Memory", value: Fmt.bytes(row.bytes), tint: Ink.violet, size: 30)
                     if row.consecutive >= 3 {
-                        Note("Consumo elevado em leituras seguidas.", symbol: "flame", tint: Ink.gold)
+                        Chip("High use", symbol: "flame.fill", tint: Ink.gold)
                     }
                     if row.mayQuit {
-                        Text("Feche apenas apps que você reconhece.").secondaryText(12)
-                        Button("Pedir encerramento…") { target = row }.buttonStyle(ActionStyle(primary: true))
-                        Button("Mostrar aplicativo") { _ = monitor.application(row)?.activate(options: []) }
+                        Button("Quit…") { target = row }.buttonStyle(ActionStyle(primary: true))
+                        Button("Show app") { _ = monitor.application(row)?.activate(options: []) }
                             .buttonStyle(ActionStyle())
                     } else {
-                        Note(
-                            "Somente leitura. O Brisa protege processos do sistema, serviços e apps sem identificação segura.",
-                            symbol: "lock")
+                        Chip("View only", symbol: "lock.fill")
                     }
                 } else {
-                    Text("O processo foi encerrado ou saiu deste filtro.").secondaryText()
+                    Text("It ended or left this filter.").secondaryText()
                 }
             }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
         }.scrollIndicators(.never)

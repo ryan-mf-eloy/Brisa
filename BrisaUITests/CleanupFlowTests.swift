@@ -11,53 +11,53 @@ final class CleanupFlowTests: XCTestCase {
         let app = launch(home)
         XCTAssertTrue(app.staticTexts["metrics-heading"].waitForExistence(timeout: 10))
         XCTAssertTrue(
-            app.descendants(matching: .any)["Histórico de CPU da sessão"].firstMatch.waitForExistence(timeout: 20))
+            app.descendants(matching: .any)["Processor history"].firstMatch.waitForExistence(timeout: 20))
         sleep(4)
-        capture(app, "01-visao-geral")
-        app.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -900)
-        sleep(1)
-        capture(app, "01-visao-geral-rolagem")
+        capture(app, "01-overview")
         app.buttons["nav-internaldrive"].click()
         XCTAssertTrue(app.buttons["start-scan"].waitForExistence(timeout: 5))
-        capture(app, "02-armazenamento-inicio")
-        // Only the description of the deep analysis. It is never started here.
-        app.buttons["Análise profunda"].click()
         sleep(1)
-        capture(app, "02-armazenamento-profunda")
-        app.buttons["Análise rápida"].click()
+        capture(app, "02-storage-start")
+        // Only the description of the deep analysis. It is never started here.
+        app.buttons["scan-deep"].click()
+        sleep(1)
+        capture(app, "02-storage-deep")
+        app.buttons["scan-quick"].click()
         app.buttons["nav-trash"].click()
-        XCTAssertTrue(app.buttons["Ir para Armazenamento"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["go-storage"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["review-selection"].exists)
-        capture(app, "03-limpeza-vazia")
+        sleep(1)
+        capture(app, "03-cleanup-empty")
         app.buttons["nav-network"].click()
+        burst(app, "04-network-arriving", count: 3)
         sleep(2)
-        capture(app, "04-rede")
+        capture(app, "04-network")
         app.buttons["nav-thermometer.medium"].click()
-        XCTAssertTrue(app.staticTexts["Temperatura"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Temperature"].waitForExistence(timeout: 5))
         sleep(2)
-        XCTAssertFalse(app.staticTexts["Dados de teste"].exists)
-        capture(app, "08-temperatura-desta-maquina")
+        XCTAssertFalse(testData(app).exists)
+        capture(app, "08-temperature-real")
         // Only machines that report sensors have the list.
-        if app.buttons["Sensores"].exists {
-            app.buttons["Sensores"].click()
+        if app.buttons["Sensors"].exists {
+            app.buttons["Sensors"].click()
             sleep(1)
-            capture(app, "09-sensores-desta-maquina")
-            app.buttons["Resumo"].click()
+            capture(app, "09-sensors-real")
+            app.buttons["Summary"].click()
         }
         app.buttons["nav-cpu"].click()
         sleep(4)
-        capture(app, "05-processos")
+        capture(app, "05-processes")
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'xcodebuild'")).firstMatch
         if row.exists && row.isHittable {
             row.click()
             sleep(1)
-            capture(app, "05-processos-detalhe")
+            capture(app, "05-processes-detail")
         }
         shrink(app)
-        capture(app, "06-processos-minimo")
+        capture(app, "06-processes-small")
         app.buttons["nav-square.grid.2x2"].click()
         sleep(1)
-        capture(app, "07-visao-geral-minimo")
+        capture(app, "07-overview-small")
         app.terminate()
     }
 
@@ -67,39 +67,39 @@ final class CleanupFlowTests: XCTestCase {
         let home = try temporaryHome()
         var app = launch(home, sensors: "normal")
         app.buttons["nav-thermometer.medium"].click()
-        XCTAssertTrue(app.staticTexts["Dados de teste"].waitForExistence(timeout: 5))
+        XCTAssertTrue(testData(app).waitForExistence(timeout: 5))
         XCTAssertTrue(
-            app.descendants(matching: .any)["Histórico de temperatura"].firstMatch.waitForExistence(timeout: 10))
+            app.descendants(matching: .any)["Temperature history"].firstMatch.waitForExistence(timeout: 10))
         sleep(12)
-        capture(app, "30-temperatura-resumo")
-        app.buttons["Sensores"].click()
-        XCTAssertTrue(app.buttons["Copiar leituras"].waitForExistence(timeout: 5))
+        capture(app, "30-temperature-summary")
+        app.buttons["Sensors"].click()
+        XCTAssertTrue(app.buttons["copy-readings"].waitForExistence(timeout: 5))
         sleep(1)
-        capture(app, "31-temperatura-sensores")
+        capture(app, "31-temperature-sensors")
         app.typeKey("f", modifierFlags: .command)
-        app.typeText("bateria")
+        app.typeText("battery")
         // By identifier: a search by value reads every element of the app, menus included, and may time out.
         let window = app.windows.firstMatch
         XCTAssertTrue(window.descendants(matching: .any)["sensor-TB0T"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertFalse(window.descendants(matching: .any)["sensor-Tp01"].firstMatch.exists)
-        capture(app, "32-temperatura-busca")
-        app.buttons["Limpar busca"].click()
+        capture(app, "32-temperature-search")
+        app.buttons["Clear search"].click()
         app.buttons["°F"].click()
-        app.buttons["Resumo"].click()
+        app.buttons["Summary"].click()
         shrink(app)
-        capture(app, "33-temperatura-minimo-fahrenheit")
+        capture(app, "33-temperature-small-fahrenheit")
         app.buttons["°C"].click()
         app.terminate()
 
-        app = launch(home, sensors: "quente")
+        app = launch(home, sensors: "hot")
         sleep(5)
-        capture(app, "34-visao-geral-quente")
+        capture(app, "34-overview-hot")
         app.buttons["nav-thermometer.medium"].click()
-        XCTAssertTrue(app.buttons["Ver uso da CPU"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["See what is running"].waitForExistence(timeout: 5))
         sleep(4)
-        capture(app, "35-temperatura-quente")
-        app.buttons["Ver uso da CPU"].click()
-        XCTAssertTrue(app.staticTexts["Memória e processos"].waitForExistence(timeout: 5))
+        capture(app, "35-temperature-hot")
+        app.buttons["See what is running"].click()
+        XCTAssertTrue(app.staticTexts["Processes"].waitForExistence(timeout: 5))
         app.terminate()
     }
 
@@ -111,77 +111,88 @@ final class CleanupFlowTests: XCTestCase {
         app.buttons["next-step"].click()
         XCTAssertTrue(app.buttons["start-scan"].waitForExistence(timeout: 5))
         app.buttons["start-scan"].click()
-        XCTAssertTrue(app.buttons["Revisar arquivos"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["review-files"].waitForExistence(timeout: 30))
         sleep(1)
-        capture(app, "10-explorador")
+        capture(app, "10-explorer")
+        let folder = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Caches'")).firstMatch
+        if folder.exists {
+            folder.click()
+            burst(app, "10-explorer-opening")
+            app.buttons["Up"].click()
+            sleep(1)
+        }
         app.buttons["nav-square.grid.2x2"].click()
-        sleep(1)
-        capture(app, "11-visao-geral-com-analise")
+        sleep(2)
+        capture(app, "11-overview-scanned")
         app.buttons["next-step"].click()
         XCTAssertTrue(app.buttons["review-selection"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["review-selection"].isEnabled)
         sleep(1)
-        capture(app, "12-limpeza-todos")
-        XCTAssertTrue(app.buttons["category-all"].label.contains("17 itens"))
+        capture(app, "12-cleanup-all")
+        XCTAssertTrue(app.buttons["category-all"].label.contains("17 items"))
         app.buttons["filters"].click()
-        XCTAssertTrue(app.checkBoxes["Ocultar protegidos"].waitForExistence(timeout: 5))
-        app.checkBoxes["Ocultar protegidos"].click()
+        XCTAssertTrue(app.checkBoxes["Hide protected"].waitForExistence(timeout: 5))
+        app.checkBoxes["Hide protected"].click()
         sleep(1)
-        capture(app, "12-limpeza-filtros")
-        XCTAssertTrue(app.buttons["category-all"].label.contains("13 itens"))
+        capture(app, "12-cleanup-filters")
+        XCTAssertTrue(app.buttons["category-all"].label.contains("13 items"))
         app.typeKey(.escape, modifierFlags: [])
-        app.buttons["Limpar filtros"].click()
+        app.buttons["clear-filters"].click()
         sleep(1)
-        XCTAssertTrue(app.buttons["category-all"].label.contains("17 itens"))
+        XCTAssertTrue(app.buttons["category-all"].label.contains("17 items"))
 
         app.buttons["category-cache"].click()
-        let mark = app.checkBoxes["Selecionar cache de org.exemplo.navegador"]
+        let mark = app.checkBoxes["Select cache of org.example.browser"]
         XCTAssertTrue(mark.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.checkBoxes["Selecionar cache de com.apple.exemplo"].isEnabled)
+        XCTAssertFalse(app.checkBoxes["Select cache of com.apple.example"].isEnabled)
         mark.click()
         sleep(1)
-        capture(app, "13-limpeza-cache-por-app")
+        capture(app, "13-cleanup-cache")
 
         // Keyboard: down to the next app, space marks and unmarks it, return opens its files.
         let summary = app.staticTexts["selection-summary"]
         func selected(_ count: Int) -> Bool { ((summary.value as? String) ?? summary.label).hasPrefix("\(count) ") }
         XCTAssertTrue(selected(4))
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'org.exemplo.navegador'")).firstMatch.click()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'org.example.browser'")).firstMatch.click()
         app.typeKey(.downArrow, modifierFlags: [])
         app.typeKey(.space, modifierFlags: [])
         XCTAssertTrue(selected(6))
         app.typeKey(.space, modifierFlags: [])
         XCTAssertTrue(selected(4))
         app.typeKey(.return, modifierFlags: [])
-        XCTAssertTrue(app.buttons["Voltar para todos os apps"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Back to all apps"].waitForExistence(timeout: 5))
         sleep(1)
-        capture(app, "13-limpeza-arquivos-do-app")
+        capture(app, "13-cleanup-app-files")
 
         app.buttons["category-installer"].click()
         sleep(1)
-        app.buttons["Marcar todos os elegíveis"].click()
+        app.buttons["select-all"].click()
         sleep(1)
-        capture(app, "14-limpeza-instaladores")
+        capture(app, "14-cleanup-installers")
         shrink(app)
-        capture(app, "15-limpeza-minimo")
+        capture(app, "15-cleanup-small")
 
         XCTAssertTrue(app.buttons["review-selection"].isEnabled)
         app.buttons["review-selection"].click()
         XCTAssertTrue(app.buttons["confirm-trash"].waitForExistence(timeout: 5))
-        app.checkBoxes["Incluir Editor 2.pkg"].click()
-        capture(app, "16-confirmacao")
+        app.checkBoxes["Include Editor 2.pkg"].click()
+        sleep(1)
+        capture(app, "16-confirm")
         app.buttons["confirm-trash"].click()
+        burst(app, "16-moving", count: 12)
         XCTAssertTrue(app.buttons["undo-trash"].waitForExistence(timeout: 30))
-        capture(app, "17-relatorio")
+        sleep(2)
+        capture(app, "17-result")
         XCTAssertFalse(exists("Downloads/Editor 1.dmg"))
         XCTAssertTrue(exists("Downloads/Editor 2.pkg"))
-        XCTAssertFalse(exists("Library/Caches/org.exemplo.navegador/dado-0"))
-        XCTAssertTrue(exists("Library/Caches/com.apple.exemplo/dado-0"))
+        XCTAssertFalse(exists("Library/Caches/org.example.browser/data-0"))
+        XCTAssertTrue(exists("Library/Caches/com.apple.example/data-0"))
         app.buttons["undo-trash"].click()
         XCTAssertTrue(app.buttons["undo-trash"].waitForNonExistence(timeout: 30))
-        capture(app, "18-desfeito")
+        sleep(2)
+        capture(app, "18-undone")
         XCTAssertTrue(exists("Downloads/Editor 1.dmg"))
-        XCTAssertTrue(exists("Library/Caches/org.exemplo.navegador/dado-0"))
+        XCTAssertTrue(exists("Library/Caches/org.example.browser/data-0"))
         app.terminate()
     }
 
@@ -189,7 +200,7 @@ final class CleanupFlowTests: XCTestCase {
     func testAnalysisCanBeFollowedAndCancelled() throws {
         let home = try temporaryHome()
         for group in 0..<60 {
-            let folder = home.path + "/Downloads/Lote \(group)"
+            let folder = home.path + "/Downloads/Batch \(group)"
             try fm.createDirectory(atPath: folder, withIntermediateDirectories: true)
             for i in 0..<1000 { fm.createFile(atPath: "\(folder)/\(i)", contents: nil) }
         }
@@ -197,30 +208,32 @@ final class CleanupFlowTests: XCTestCase {
         app.buttons["nav-internaldrive"].click()
         XCTAssertTrue(app.buttons["start-scan"].waitForExistence(timeout: 5))
         app.buttons["start-scan"].click()
-        let cancel = app.buttons["Cancelar análise"]
-        guard cancel.waitForExistence(timeout: 2) else { throw XCTSkip("A análise terminou antes da captura") }
-        capture(app, "22-analise-em-andamento")
-        guard cancel.exists else { throw XCTSkip("A análise terminou antes do cancelamento") }
+        let cancel = app.buttons["cancel-scan"]
+        guard cancel.waitForExistence(timeout: 2) else { throw XCTSkip("The scan ended before the picture") }
+        burst(app, "22-scan-running", count: 4)
+        guard cancel.exists else { throw XCTSkip("The scan ended before it was cancelled") }
         cancel.click()
-        XCTAssertTrue(app.buttons["Nova análise"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["Revisar arquivos"].isEnabled)
-        capture(app, "23-analise-cancelada")
+        XCTAssertTrue(app.buttons["new-scan"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["review-files"].isEnabled)
+        sleep(1)
+        capture(app, "23-scan-cancelled")
         app.buttons["nav-trash"].click()
-        XCTAssertTrue(app.staticTexts["Análise cancelada"].waitForExistence(timeout: 5))
-        capture(app, "24-limpeza-cancelada")
+        XCTAssertTrue(app.staticTexts["Scan cancelled"].waitForExistence(timeout: 5))
+        sleep(1)
+        capture(app, "24-cleanup-cancelled")
         app.terminate()
     }
 
     func testMissingFoldersShowAnError() throws {
-        let app = launch(try temporaryHome())
+        let app = launch(try temporaryHome(), motion: false)
         app.buttons["nav-internaldrive"].click()
         XCTAssertTrue(app.buttons["start-scan"].waitForExistence(timeout: 5))
         app.buttons["start-scan"].click()
         sleep(2)
-        capture(app, "20-analise-sem-acesso")
+        capture(app, "20-scan-failed")
         app.buttons["nav-trash"].click()
-        XCTAssertTrue(app.buttons["Analisar novamente"].waitForExistence(timeout: 5))
-        capture(app, "21-limpeza-erro")
+        XCTAssertTrue(app.buttons["scan-again"].waitForExistence(timeout: 5))
+        capture(app, "21-cleanup-error")
         app.terminate()
     }
 
@@ -237,14 +250,21 @@ final class CleanupFlowTests: XCTestCase {
         return home
     }
 
-    private func launch(_ home: URL, sensors: String? = nil) -> XCUIApplication {
+    /// With motion, as most people use it. One test keeps the setting of the machine.
+    private func launch(_ home: URL, sensors: String? = nil, motion: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["BRISA_TEST_HOME"] = home.path
         app.launchEnvironment["BRISA_TEST_SENSORS"] = sensors
+        app.launchEnvironment["BRISA_TEST_MOTION"] = motion ? "1" : nil
         app.launchArguments = ["-ApplePersistenceIgnoreState", "YES"]
         app.launch()
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 15))
         return app
+    }
+
+    /// The label that marks invented values, whatever the kind of element macOS gives it.
+    private func testData(_ app: XCUIApplication) -> XCUIElement {
+        app.windows.firstMatch.descendants(matching: .any)["test-data"].firstMatch
     }
 
     private func shrink(_ app: XCUIApplication) {
@@ -261,6 +281,11 @@ final class CleanupFlowTests: XCTestCase {
         add(shot)
     }
 
+    /// A few pictures in a row, to see the movement.
+    private func burst(_ app: XCUIApplication, _ name: String, count: Int = 5) {
+        for index in 0..<count { capture(app, "\(name)-\(index)") }
+    }
+
     private func seed(_ home: URL) throws {
         func write(_ path: String, _ megabytes: Int, days: Double = 5) throws {
             let url = home.appendingPathComponent(path)
@@ -270,19 +295,19 @@ final class CleanupFlowTests: XCTestCase {
                 [.modificationDate: Date(timeIntervalSinceNow: -days * 86400)], ofItemAtPath: url.path)
         }
         let caches = [
-            "org.exemplo.navegador": [48, 21, 9, 4], "br.exemplo.musica": [30, 12], "com.exemplo.editor.app": [6, 3],
-            "com.apple.exemplo": [15],
+            "org.example.browser": [48, 21, 9, 4], "com.example.music": [30, 12], "com.example.editor.app": [6, 3],
+            "com.apple.example": [15],
         ]
         for (origin, sizes) in caches {
-            for (i, size) in sizes.enumerated() { try write("Library/Caches/\(origin)/dado-\(i)", size) }
+            for (i, size) in sizes.enumerated() { try write("Library/Caches/\(origin)/data-\(i)", size) }
         }
         try write("Downloads/Editor 1.dmg", 64, days: 40)
         try write("Downloads/Editor 2.pkg", 25, days: 320)
-        try write("Downloads/Gravação da reunião.mov", 90, days: 400)
-        try write("Downloads/Relatório anual.pdf", 3, days: 700)
-        try write("Downloads/Certificado.p12", 1, days: 900)
-        try write("Downloads/Projeto/Fontes/dados.csv", 8, days: 500)
-        for folder in ["Downloads/Projeto/.git", "Downloads/Pasta vazia"] {
+        try write("Downloads/Meeting recording.mov", 90, days: 400)
+        try write("Downloads/Annual report.pdf", 3, days: 700)
+        try write("Downloads/Certificate.p12", 1, days: 900)
+        try write("Downloads/Project/Sources/data.csv", 8, days: 500)
+        for folder in ["Downloads/Project/.git", "Downloads/Empty folder"] {
             try fm.createDirectory(at: home.appendingPathComponent(folder), withIntermediateDirectories: true)
         }
     }

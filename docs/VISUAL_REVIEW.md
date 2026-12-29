@@ -1,0 +1,78 @@
+# Visual review
+
+**Result: approved on the screens captured, with the pending items below**
+
+The pictures come from the app itself, running on macOS 15.8 and driven by the interface tests. Each run of the [Validation](../.github/workflows/validation.yml) workflow keeps all of them. The readings are from the test machine. The files are temporary and created by the tests. The rules are in the [visual language](DESIGN_SYSTEM.md).
+
+## Conditions
+
+- Dark theme, scale 1×.
+- Default window of 1200 × 800 pt on Intel. On Apple Silicon the display of the machine limits it to 1024 × 681 pt.
+- The smallest window was captured at 960 × 668 pt, with the title bar.
+- Motion on, except in one test that keeps Reduce Motion as the test machine has it.
+
+## Measures checked in the pictures
+
+| Element | Expected | Measured |
+|---|---|---|
+| Start of the content, after the sidebar and the margin | 92 + 32 pt | 124 pt |
+| Buttons, search and menus | 34 pt high | 34 pt |
+| Gauge of the overview | Reaches the right margin without touching the panels | Yes, in the three window sizes |
+| Overview | No scrolling from the smallest window | Yes |
+
+## Screens and states seen
+
+| Screen | States |
+|---|---|
+| Overview | Before and after a scan, smallest window and high heat |
+| Processes | List with real data, details of a process and smallest window |
+| Temperature | With real data: summary and sensors on Intel, and a machine without sensors on Apple Silicon. With test data, marked on the screen: search, smallest window in °F and high heat |
+| Storage | Quick scan, deep scan before starting, scan running, cancelled, failed, explorer and a folder opening |
+| Cleanup | Before a scan, everything, filters, cache by app, files of an app, installers, smallest window, cancelled scan and error |
+| Confirmation, move and result | Item cleared in the confirmation, items moving, items in the Trash and items restored |
+| Network | Route available |
+
+## Corrected during this review
+
+- Long texts repeated in each row of the confirmation. The row keeps name, place, size, date and risk, and the rest is in its help.
+- The two scan types looked like tabs. They are now cards that explain themselves.
+- The network used the gauge for yes-or-no answers. It is now drawn as a way.
+- Identifiers of apps broke in the middle of a word. They now break after a dot.
+- Small labels on a panel had the same color as the panel.
+- With high heat in the smallest window, the button touched the names of the lines.
+- The motion had never been exercised by the tests, because test machines come with Reduce Motion on. With it on purpose, the app quit on the virtual Intel Mac when the selection bar changed the size of its text during an animation. Text and symbols are no longer interpolated.
+- With a small cleanup, the percentage could stop at 60% while the line below said 5 of 5. A figure that runs now always ends in the value it was given.
+
+## Corrected before
+
+- The proportion bar behind each row cut the names. It is now a line under the text.
+- Text beside icons started at different positions, because each symbol has its own width.
+- The filters used system menus with a white background.
+- After an undo, the result still pointed to “0 bytes in the Trash”.
+- The cache card and the empty Cleanup had no icon, because the symbol does not exist on macOS. The validation now checks the names.
+- Risk, folder and limits were below the categories, out of sight in smaller windows.
+- A folder without size left the chart blank. It now shows an empty ring.
+
+## Contrast
+
+Calculated from the palette, without measuring the display. The recommended minimum for common text is 4.5.
+
+| Pair | Contrast |
+|---|---|
+| Main text on background, panel and raised | 16.7 · 15.0 · 10.1 |
+| Secondary text on background, panel and labels | 8.8 · 7.9 · 7.0 |
+| Text of the pink button | 6.1 |
+| Pink on background, in text actions | 6.1 |
+| Coral and gold on panel, in warnings | 7.1 · 9.1 |
+
+The lines of the gauge have from 6.1 to 9.1 of contrast with the background. The empty track is quiet on purpose, at 1.3, and the value always appears as text.
+
+## Pending
+
+- Compare side by side with the reference image given at the start, which is not in the repository.
+- Retina display.
+- Temperature with the sensors of a physical Mac with Apple Silicon.
+- VoiceOver, larger text and Reduce Motion with a person.
+- Smoothness of the motion and the sounds, seen and heard on a Mac.
+
+The window, the local commands, the breeze logo and the system terms are deliberate adaptations of the reference.
