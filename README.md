@@ -191,7 +191,10 @@ In **Security**, choose **Quick scan**, **Full scan** or **Choose…**, or drop 
 | Known malware | The rules of XProtect, which Apple keeps up to date on every Mac, read and applied by Brisa |
 | Apps | Whether they are signed, and whether they changed after that |
 | What opens by itself | The programs macOS starts for you, with a list you can always see |
+| Archives, installers and disk images | The ones you choose, and the ones in Downloads and on the Desktop. Each one opens in a folder of its own, is read and goes away. Nothing inside runs |
 | Items you choose | Also [ClamAV](https://www.clamav.net), if you have it installed |
+
+The same screen shows whether Gatekeeper, System Integrity Protection, FileVault and the Firewall are on.
 
 Nothing leaves the Mac, and nothing moves to the Trash without your click. No scan proves that a Mac is safe: a clean result means that nothing known was found.
 
@@ -205,7 +208,7 @@ In **Network → Speed test**, press **Start**. It uses the test that comes with
 2. Press **Apply** and give your password to macOS. Brisa never sees it.
 3. To open it again, press the **×** beside it and **Apply**.
 
-Sites go to `/etc/hosts`, in a part of its own, and addresses to the firewall of macOS. A site covers its name and `www`, not other names of the same company. iCloud Private Relay, a VPN or a proxy may go around it. Your router, your DNS and this Mac cannot be blocked by mistake.
+Sites go to `/etc/hosts`, in a part of its own, and addresses to the firewall of macOS. A site covers its usual names, like `www` and `m`, and the ones known for popular sites, as `youtu.be` for YouTube. Others go in only if you add them. If a site is still open after you apply, quit the browser and open it again. iCloud Private Relay, a VPN or a proxy may go around it. Your router, your DNS and this Mac cannot be blocked by mistake.
 
 ### Ask an AI
 
@@ -217,7 +220,7 @@ Sites go to `/etc/hosts`, in a part of its own, and addresses to the firewall of
 | **Other apps** | Writes the question with the readings, copies it and opens Claude, ChatGPT or Gemini | The plan you already have |
 | **Connect** | Lets the assistant ask Brisa by itself, in any conversation | The plan you already have |
 
-Anthropic and Google do not let other apps use their plans, so in the chat they need a key, which is billed apart. Keys stay in the Keychain of macOS. **What goes** shows everything that leaves with a question.
+With Codex installed, **Sign in** opens the browser once and the chat uses your ChatGPT plan. Anthropic and Google do not let other apps use their plans, so in the chat they need a key, which is billed apart. Keys stay in the Keychain of macOS. **What goes** shows everything that leaves with a question.
 
 **Connect** is one click for the Claude app, Claude Code, ChatGPT and Codex, Antigravity and Gemini CLI. It adds Brisa to their settings as a local, read-only [MCP](https://modelcontextprotocol.io) tool, keeps a copy of the old file and takes it out with **Disconnect**:
 

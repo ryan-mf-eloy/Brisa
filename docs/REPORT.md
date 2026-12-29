@@ -43,6 +43,8 @@ What changed since `main` at `3981b11`, keeping the architecture, the identity a
 ## Security
 
 - **Quick, full or chosen scan** of apps, folders and files, with the malware rules that Apple keeps on the Mac, the signature of each app and the items that open by themselves. ClamAV joins in for chosen items when it is installed.
+- **Archives, installers and disk images** are opened, read and closed again, without running anything.
+- **Protections of macOS** — Gatekeeper, System Integrity Protection, FileVault and the Firewall show whether they are on.
 - **Honest results.** The screen says how many rules were used, what was not read and that a clean result is not a proof.
 - Nothing leaves the Mac, and nothing moves without a confirmation.
 
@@ -107,8 +109,8 @@ The screens are in the [visual review](VISUAL_REVIEW.md). Every cleanup test use
 - Bulk selection goes up to 50 thousand items at a time. Brisa says when it reaches the limit.
 - Keyboard navigation in the folder chart depends on the keyboard access of macOS. The list has the same information.
 - The app is not signed for distribution or notarized. Build it with Xcode.
-- A site that is blocked covers its name and “www”. iCloud Private Relay, a VPN or a proxy may go around it.
-- The malware scan runs when asked. It does not watch the Mac all the time, does not open archives and leaves out files above 150 MB.
+- A site that is blocked covers its usual names and the ones known for popular sites. Others have to be added. iCloud Private Relay, a VPN or a proxy may go around it.
+- The malware scan runs when asked. It does not watch the Mac all the time, and leaves out programs above 150 MB, archives above 2 GB and the ones with a password. An archive inside another one stays closed.
 - There is a small interval between the last check and the move. Avoid changing the same folder during a cleanup.
 
 ## What could not be validated
@@ -117,11 +119,11 @@ The screens are in the [visual review](VISUAL_REVIEW.md). Every cleanup test use
 - How smooth the motion is. It was seen in sequences of pictures, not on a screen.
 - The sensors of Apple Silicon against another monitor. On a MacBook with two fans they answered and followed the load, in a picture sent by the owner. The names of the codes are not documented by Apple.
 - A VPN turned on, Wi-Fi, and the public address. The test machines use a virtual cable.
-- The chat with real accounts and keys, and the plan of ChatGPT through Codex. The requests and the answers were tested in the format each company documents.
-- The connection inside each assistant. The settings are written as each one documents, and the bridge was tested with the messages of the protocol.
+- The chat with real accounts and keys. The three companies were asked with a wrong key, to read their real refusals, and Codex 0.180 answered a question against a local stand-in for its server.
+- The connection inside the Claude app, ChatGPT and Antigravity, which have a window. Claude Code 2.1, Gemini CLI 0.74 and Codex 0.180 read the settings, and the first two opened Brisa and said that it is connected.
 - The password window of macOS, for blocking. The same script was tested with `sudo` on the real files, and the list was loaded as after a restart, without restarting.
 - Emptying the Trash and removing an app of the administrator through the Finder.
-- Real malware. The rules were tested with samples written for the test and the EICAR file, and with programs of macOS, which gave no false alarm. ClamAV was not installed on the test machines.
+- Real malware. The rules were tested with samples written for the test and the EICAR file, and with programs of macOS, which gave no false alarm. ClamAV 1.5 was tried on Linux, with a signature made for the test.
 - Opening at login, and energy use after hours in the menu bar.
 - macOS permission requests, both allowed and denied. If Brisa is built again without a developer identity, macOS may treat it as another app and ask once more.
 - Reading and restoring from the Trash without Full Disk Access.
