@@ -48,7 +48,7 @@ private final class Walker {
 
     private func error(_ path: String, code: Int32) {
         let denied = code == EACCES || code == EPERM
-        info.issue(path, denied ? "Acesso negado pelo macOS" : String(cString: strerror(code)), denied: denied)
+        info.issue(path, explain(code), denied: denied)
     }
 
     func walk() throws {
@@ -88,8 +88,9 @@ private final class Walker {
             info.visited += 1
             let id = Int64(info.visited)
             let before = info.skipped
-            let bytes = try traverse(fd, root, id, index: true).bytes
-            try add(id, 0, root, meta, .directory, bytes, false, false, .protected, info.skipped != before)
+            let bytes = try traverse(fd, root, id, index: true, project: false).bytes
+            try add(
+                id, 0, root, meta, .directory, bytes, false, false, .protected, info.skipped != before, false)
         }
         info.cancelled = Task.isCancelled
         info.finished = Date()
@@ -101,7 +102,22 @@ private final class Walker {
             || Scope.inside(path, scope.home + "/Library/Mobile Documents")
     }
 
-    private func traverse(_ fd: Int32, _ path: String, _ parent: Int64, index: Bool) throws -> (
+    /// macOS apps keep `Contents`, iPhone and iPad apps keep `Wrapper`.
+    private func bundled(_ fd: Int32, _ name: String) -> Bool {
+        var meta = BrisaStat()
+        for part in ["Contents", "Wrapper"] where br_info(fd, name + "/" + part, &meta) == 0 {
+            if meta.directory != 0 { return true }
+        }
+        return false
+    }
+
+    private func versioned(_ fd: Int32) -> Bool {
+        var meta = BrisaStat()
+        for marker in [".git", ".hg", ".svn"] where br_info(fd, marker, &meta) == 0 { return true }
+        return false
+    }
+
+    private func traverse(_ fd: Int32, _ path: String, _ parent: Int64, index: Bool, project: Bool) throws -> (
         bytes: Int64, empty: Bool
     ) {
         guard let stream = br_stream(fd) else {
@@ -110,6 +126,8 @@ private final class Walker {
         }
         defer { closedir(stream) }
         let initialSkipped = info.skipped
+        // A repository at the home folder usually tracks settings. It must not cover everything the person has.
+        let project = project || (index && path != scope.home && versioned(fd))
         if scope.roots.contains(path) { info.readableRoots += 1 }
         var total: Int64 = 0
         var empty = true
@@ -145,7 +163,7 @@ private final class Walker {
             if meta.directory != 0 || meta.links > 1 {
                 guard try db.firstVisit(device: meta.device, inode: meta.inode) else { continue }
             }
-            total += try visit(fd, name, child, parent, meta, index: index)
+            total += try visit(fd, name, child, parent, meta, index: index, project: project)
         }
         if code != 0 { error(path, code: code) }
         if path == scope.caches {
@@ -157,7 +175,7 @@ private final class Walker {
 
     private func visit(
         _ fd: Int32, _ name: String, _ path: String, _ parent: Int64,
-        _ meta: BrisaStat, index: Bool
+        _ meta: BrisaStat, index: Bool, project: Bool
     ) throws -> Int64 {
         let id = Int64(info.visited)
         var bytes = max(0, meta.allocated)
@@ -165,10 +183,16 @@ private final class Walker {
         var kind = Kind.file
         let before = info.skipped
         if meta.directory != 0 {
-            let ext = (name as NSString).pathExtension.lowercased()
-            kind = ext == "app" ? .application : CleanupPolicy.packages.contains(ext) ? .package : .directory
+            // Many identifiers end in ".app" or ".key". Below the cache root they name plain folders.
+            let plain = path == scope.caches + "/" + name
+            let ext = plain ? "" : (name as NSString).pathExtension.lowercased()
+            if ext == "app" {
+                kind = bundled(fd, name) ? .application : .directory
+            } else {
+                kind = CleanupPolicy.packages.contains(ext) ? .package : .directory
+            }
             #if os(macOS)
-                if index && kind == .directory && !ext.isEmpty
+                if index && kind == .directory && !ext.isEmpty && ext != "app"
                     && (try? URL(fileURLWithPath: path, isDirectory: true).resourceValues(forKeys: [.isPackageKey])
                         .isPackage) == true
                 {
@@ -182,7 +206,8 @@ private final class Walker {
                 defer { close(next) }
                 var actual = BrisaStat()
                 if br_info(next, nil, &actual) == 0, actual.device == meta.device, actual.inode == meta.inode {
-                    (bytes, empty) = try traverse(next, path, id, index: index && kind == .directory)
+                    (bytes, empty) = try traverse(
+                        next, path, id, index: index && kind == .directory, project: project)
                 } else {
                     info.issue(path, "Pasta alterada durante a leitura")
                 }
@@ -196,24 +221,28 @@ private final class Walker {
         let incomplete = info.skipped != before || Task.isCancelled
         let cache = path.hasPrefix(scope.caches + "/") && kind != .directory
         var risk = CleanupPolicy.risk(
-            path, meta, kind: kind, empty: empty, cache: cache, scope: scope, writable: !incomplete)
+            path, meta, kind: kind, empty: empty, cache: cache, scope: scope, writable: !incomplete,
+            project: project)
         if risk != .protected && (br_writable(fd, name) == 0 || !allowed(path, kind)) { risk = .protected }
         try add(
             id, parent, path, meta, kind, bytes, empty && (kind == .file || kind == .directory), cache, risk,
-            incomplete)
+            incomplete, project)
         return bytes
     }
 
     private func add(
         _ id: Int64, _ parent: Int64, _ path: String, _ meta: BrisaStat, _ kind: Kind,
-        _ bytes: Int64, _ empty: Bool, _ cache: Bool, _ risk: Risk, _ incomplete: Bool
+        _ bytes: Int64, _ empty: Bool, _ cache: Bool, _ risk: Risk, _ incomplete: Bool, _ project: Bool
     ) throws {
+        let origin =
+            cache ? path.dropFirst(scope.caches.count + 1).split(separator: "/").first.map(String.init) ?? "" : ""
         let installer =
             kind == .file && CleanupPolicy.installers.contains((path as NSString).pathExtension.lowercased())
         try db.insert(
             Entry(
                 id: id, parent: parent, path: path, kind: kind, bytes: bytes, logical: meta.bytes,
                 risk: risk, cache: cache, empty: empty, installer: installer, incomplete: incomplete,
+                project: project, origin: origin,
                 device: meta.device, inode: meta.inode, modified: meta.modified, changed: meta.changed,
                 owner: meta.owner, links: meta.links))
     }

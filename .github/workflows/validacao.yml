@@ -1,0 +1,91 @@
+name: Validação
+
+# Compila e testa o Brisa em macOS real. Só usa arquivos temporários criados pelos próprios testes.
+# Um trabalho por processador: os executores macOS são disputados, e cada trabalho espera na fila.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validacao-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS · ${{ matrix.maquina }}
+    strategy:
+      fail-fast: false
+      matrix:
+        maquina: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.maquina }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: sw_vers && xcodebuild -version && swift --version && system_profiler SPDisplaysDataType
+      - name: Símbolos da interface
+        run: |
+          # Um nome inexistente não gera erro de compilação: o ícone some da tela.
+          grep -rhoE '(systemName|systemImage|symbol|icon): "[^"]+"|"[a-z0-9]+(\.[a-z0-9]+)+"' Brisa --include='*.swift' \
+            | sed -E 's/^[a-zA-Z]+: //; s/"//g' | grep -vE '^(brisa|hw)\.' | sort -u > "$RUNNER_TEMP/simbolos.txt"
+          printf '%s\n' circle square doc shippingbox externaldrive macwindow gearshape >> "$RUNNER_TEMP/simbolos.txt"
+          cat > "$RUNNER_TEMP/simbolos.swift" <<'FIM'
+          import AppKit
+          var missing = [String]()
+          while let name = readLine() {
+              if NSImage(systemSymbolName: name, accessibilityDescription: nil) == nil { missing.append(name) }
+          }
+          print(missing.isEmpty ? "Todos existem" : "error: símbolos inexistentes: \(missing)")
+          exit(missing.isEmpty ? 0 : 1)
+          FIM
+          swift "$RUNNER_TEMP/simbolos.swift" < "$RUNNER_TEMP/simbolos.txt"
+      - name: App e integração com o macOS
+        run: |
+          set -o pipefail
+          xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' \
+            -derivedDataPath DerivedData -resultBundlePath BrisaTests.xcresult \
+            -only-testing:BrisaTests test | tee aplicativo.log | grep -E 'error:|Test Case|Executed|\*\* '
+      - name: Interface
+        if: success() || failure()
+        run: |
+          set -o pipefail
+          xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' \
+            -derivedDataPath DerivedData -resultBundlePath Interface.xcresult \
+            -only-testing:BrisaUITests test | tee interface.log | grep -E 'error:|Test Case|Executed|\*\* '
+      - name: Extrair capturas
+        if: success() || failure()
+        run: |
+          xcrun xcresulttool export attachments --path Interface.xcresult --output-path capturas || true
+          # Se o app fechar sozinho, o relatório do sistema diz onde.
+          mkdir -p falhas
+          cp ~/Library/Logs/DiagnosticReports/Brisa* falhas/ 2>/dev/null || true
+          ls falhas
+      - if: success() || failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: capturas-${{ matrix.maquina }}
+          path: |
+            capturas
+            falhas
+            *.log
+      - name: Núcleo em Debug e Release
+        if: success() || failure()
+        run: |
+          swift test --package-path BrisaCore
+          swift test --package-path BrisaCore -c release -Xswiftc -enable-testing
+      - name: App em Release
+        if: success() || failure()
+        run: |
+          set -o pipefail
+          xcodebuild -project Brisa.xcodeproj -scheme Brisa -configuration Release \
+            -destination 'platform=macOS' -derivedDataPath DerivedData build | grep -E 'error:|warning:|\*\* '
+      - name: App em Release abre e continua aberto
+        if: success() || failure()
+        run: |
+          DerivedData/Build/Products/Release/Brisa.app/Contents/MacOS/Brisa > release.log 2>&1 &
+          APP=$!
+          sleep 20
+          if kill -0 "$APP"; then kill "$APP"; echo "Aberto após 20 segundos"; else cat release.log; exit 1; fi

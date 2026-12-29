@@ -4,7 +4,12 @@
 #include <sys/proc_info.h>
 #include <sys/sysctl.h>
 #include <libproc.h>
+#include <dlfcn.h>
 #include <string.h>
+#include <IOKit/IOKitLib.h>
+#include <IOKit/hidsystem/IOHIDEventSystemClient.h>
+#include <IOKit/hidsystem/IOHIDServiceClient.h>
+#include <IOKit/pwr_mgt/IOPMLib.h>
 
 HostSample br_host(void) {
     HostSample sample = {0};
@@ -54,4 +59,157 @@ int br_process(int32_t pid, ProcessSample *out, char *name, int capacity) {
         strlcpy(name, info.pbsd.pbi_name[0] ? info.pbsd.pbi_name : info.pbsd.pbi_comm, capacity);
     }
     return 1;
+}
+
+// The controller answers one structure per call. The layout comes from Apple's own open source (IOKitUser).
+enum { ControllerCall = 2, ReadValue = 5, ReadKeyAt = 8, ReadInfo = 9 };
+
+typedef struct {
+    uint32_t key;
+    struct { uint8_t major, minor, build, reserved; uint16_t release; } version;
+    struct { uint16_t version, length; uint32_t cpu, gpu, memory; } limits;
+    struct { uint32_t size, type; uint8_t attributes; } info;
+    uint8_t result, status, command;
+    uint32_t index;
+    uint8_t bytes[32];
+} ControllerMessage;
+_Static_assert(sizeof(ControllerMessage) == 80, "The controller expects 80 bytes");
+
+static uint32_t code(const char *text) {
+    return (uint32_t)(uint8_t)text[0] << 24 | (uint32_t)(uint8_t)text[1] << 16 | (uint32_t)(uint8_t)text[2] << 8 |
+           (uint8_t)text[3];
+}
+
+static void letters(uint32_t code, char *out) {
+    for (int i = 0; i < 4; i++) out[i] = (char)(code >> (24 - 8 * i) & 255);
+    out[4] = 0;
+}
+
+static int ask(io_connect_t connection, ControllerMessage *message) {
+    ControllerMessage answer = {0};
+    size_t size = sizeof(answer);
+    kern_return_t status =
+        IOConnectCallStructMethod(connection, ControllerCall, message, sizeof(*message), &answer, &size);
+    if (status != KERN_SUCCESS || size != sizeof(answer) || answer.result != 0) return 0;
+    *message = answer;
+    return 1;
+}
+
+int br_controller_read(uint32_t connection, const char *key, ControllerSample *out) {
+    if (!connection || strlen(key) != 4) return 0;
+    ControllerMessage message = {.key = code(key), .command = ReadInfo};
+    if (!ask(connection, &message)) return 0;
+    uint32_t size = message.info.size, type = message.info.type;
+    if (size == 0 || size > sizeof(message.bytes)) return 0;
+    message = (ControllerMessage){.key = code(key), .command = ReadValue};
+    message.info.size = size;
+    if (!ask(connection, &message)) return 0;
+    letters(type, out->type);
+    out->size = size;
+    memcpy(out->bytes, message.bytes, sizeof(out->bytes));
+    return 1;
+}
+
+int br_controller_count(uint32_t connection) {
+    ControllerSample sample;
+    if (!br_controller_read(connection, "#KEY", &sample) || sample.size != 4) return 0;
+    uint32_t count = code((const char *)sample.bytes);
+    return count < 20000 ? (int)count : 0;
+}
+
+int br_controller_key(uint32_t connection, int index, char *key) {
+    ControllerMessage message = {.index = (uint32_t)index, .command = ReadKeyAt};
+    if (!ask(connection, &message)) return 0;
+    letters(message.key, key);
+    return 1;
+}
+
+uint32_t br_controller_open(void) {
+    io_iterator_t services = 0;
+    if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("AppleSMC"), &services) != KERN_SUCCESS)
+        return 0;
+    io_connect_t found = 0;
+    io_service_t service;
+    while ((service = IOIteratorNext(services))) {
+        io_connect_t connection = 0;
+        // More than one service can have this class. The right one answers how many keys it has.
+        if (!found && IOServiceOpen(service, mach_task_self(), 0, &connection) == KERN_SUCCESS) {
+            if (br_controller_count(connection) > 0) found = connection;
+            else IOServiceClose(connection);
+        }
+        IOObjectRelease(service);
+    }
+    IOObjectRelease(services);
+    return found;
+}
+
+void br_controller_close(uint32_t connection) {
+    if (connection) IOServiceClose(connection);
+}
+
+// Apple Silicon also publishes temperatures as input events. These four functions are not in the public headers, so
+// they are looked up while running: if a system does not have them, Brisa goes on without this source.
+typedef IOHIDEventSystemClientRef (*EventClientCreate)(CFAllocatorRef);
+typedef int (*EventClientMatch)(IOHIDEventSystemClientRef, CFDictionaryRef);
+typedef CFTypeRef (*EventCopy)(IOHIDServiceClientRef, int64_t, int32_t, int64_t);
+typedef double (*EventValue)(CFTypeRef, int32_t);
+enum { VendorPage = 0xff00, TemperatureUsage = 5, TemperatureEvent = 15 };
+
+void *br_heat_open(void) {
+    EventClientCreate create = (EventClientCreate)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientCreate");
+    EventClientMatch match = (EventClientMatch)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientSetMatching");
+    if (!create || !match) return NULL;
+    IOHIDEventSystemClientRef client = create(kCFAllocatorDefault);
+    if (!client) return NULL;
+    int page = VendorPage, usage = TemperatureUsage;
+    CFNumberRef numbers[2] = {
+        CFNumberCreate(NULL, kCFNumberIntType, &page), CFNumberCreate(NULL, kCFNumberIntType, &usage)};
+    CFStringRef names[2] = {CFSTR("PrimaryUsagePage"), CFSTR("PrimaryUsage")};
+    CFDictionaryRef filter = CFDictionaryCreate(
+        NULL, (const void **)names, (const void **)numbers, 2, &kCFTypeDictionaryKeyCallBacks,
+        &kCFTypeDictionaryValueCallBacks);
+    match(client, filter);
+    CFRelease(filter);
+    CFRelease(numbers[0]);
+    CFRelease(numbers[1]);
+    return (void *)client;
+}
+
+void br_heat_close(void *client) {
+    if (client) CFRelease(client);
+}
+
+int br_heat_read(void *client, HeatSample *out, int capacity) {
+    EventCopy copy = (EventCopy)dlsym(RTLD_DEFAULT, "IOHIDServiceClientCopyEvent");
+    EventValue value = (EventValue)dlsym(RTLD_DEFAULT, "IOHIDEventGetFloatValue");
+    if (!client || !copy || !value) return 0;
+    CFArrayRef services = IOHIDEventSystemClientCopyServices((IOHIDEventSystemClientRef)client);
+    if (!services) return 0;
+    int found = 0;
+    for (CFIndex i = 0; i < CFArrayGetCount(services) && found < capacity; i++) {
+        IOHIDServiceClientRef service = (IOHIDServiceClientRef)CFArrayGetValueAtIndex(services, i);
+        CFTypeRef name = IOHIDServiceClientCopyProperty(service, CFSTR("Product"));
+        if (!name) continue;
+        CFTypeRef event = NULL;
+        if (CFGetTypeID(name) == CFStringGetTypeID() &&
+            CFStringGetCString(name, out[found].name, sizeof(out[found].name), kCFStringEncodingUTF8))
+            event = copy(service, TemperatureEvent, 0, 0);
+        if (event) {
+            out[found++].celsius = value(event, TemperatureEvent << 16);
+            CFRelease(event);
+        }
+        CFRelease(name);
+    }
+    CFRelease(services);
+    return found;
+}
+
+int br_speed_limit(void) {
+    CFDictionaryRef status = NULL;
+    if (IOPMCopyCPUPowerStatus(&status) != kIOReturnSuccess || !status) return -1;
+    int percent = -1;
+    CFTypeRef number = CFDictionaryGetValue(status, CFSTR(kIOPMCPUPowerLimitProcessorSpeedKey));
+    if (number && CFGetTypeID(number) == CFNumberGetTypeID()) CFNumberGetValue(number, kCFNumberIntType, &percent);
+    CFRelease(status);
+    return percent >= 0 && percent <= 100 ? percent : -1;
 }

@@ -18,11 +18,13 @@ public enum Category: String, CaseIterable, Sendable, Identifiable {
     case cache = "Cache em disco"
     case empty = "Vazios"
     case old = "Antigos"
-    case
-        large = "Grandes"
+    case large = "Grandes"
     case installer = "Instaladores"
     case apps = "Aplicativos"
     public var id: Self { self }
+    /// Marking every page at once is offered only where the content is regenerable, empty or an installer.
+    /// Personal files and applications are always chosen page by page.
+    public var allowsBulkSelection: Bool { [.cache, .empty, .installer].contains(self) }
 }
 
 public enum Risk: Int, Sendable, CaseIterable {
@@ -54,6 +56,10 @@ public struct Entry: Identifiable, Sendable, Equatable {
     public let logical: Int64
     public let risk: Risk
     public let cache, empty, installer, incomplete: Bool
+    /// Inside a folder under version control. Shown for reference, never offered for removal.
+    public let project: Bool
+    /// First folder below the cache root, usually the bundle identifier of the owner.
+    public let origin: String
     let device, inode, modified, changed, owner, links: Int64
     public var name: String { path == "/" ? "Macintosh • /" : (path as NSString).lastPathComponent }
     public var date: Date? { modified > 0 ? Date(timeIntervalSince1970: Double(modified) / 1e9) : nil }
@@ -84,8 +90,18 @@ public struct Entry: Identifiable, Sendable, Equatable {
             if kind == .application {
                 return "App aberto, protegido, não gravável ou sem identificação segura. Confira no Finder."
             }
+            if project {
+                return "Faz parte de um projeto com controle de versão. O Brisa não remove itens de projetos."
+            }
+            let ext = (path as NSString).pathExtension.lowercased()
+            if CleanupPolicy.sensitive.contains(ext) {
+                return "Pode guardar chaves ou credenciais. O Brisa não remove este tipo de arquivo."
+            }
+            if CleanupPolicy.partial.contains(ext) {
+                return "Pode ser um download em andamento. Conclua ou cancele no aplicativo de origem."
+            }
             if cache { return "Cache protegido, em uso ou sem origem reconhecida. Confira no Finder." }
-            return "Somente leitura. Verifique o local, o tipo e as permissões deste item."
+            return "Somente leitura. O local, o tipo, as permissões ou a sincronização com a nuvem impedem a remoção."
         }
         if kind == .application {
             return "O app deixará de estar instalado. Os dados associados serão preservados."
@@ -110,7 +126,18 @@ public struct Query: Sendable, Equatable {
     public var text = ""
     public var order = Order.size
     public var location = ""
+    /// Restricts the result to one cache folder, as returned by `FileIndex.cacheGroups`.
+    public var origin = ""
     public init() {}
+    /// Back to the full list. Limits chosen by the user stay, since changing them could drop marked items.
+    public mutating func clearFilters() {
+        category = .all
+        risk = nil
+        eligibleOnly = false
+        text = ""
+        location = ""
+        origin = ""
+    }
 }
 
 public struct ProgressInfo: Sendable {
@@ -133,6 +160,26 @@ public struct ProgressInfo: Sendable {
             issues.append(path + " — " + reason)
         }
     }
+}
+
+/// Plain explanations for system errors. `strerror` is not localized.
+func explain(_ code: Int32) -> String {
+    switch code {
+    case EACCES, EPERM: "Acesso negado pelo macOS"
+    case ENOENT: "Local inexistente"
+    case ELOOP, ENOTDIR: "O caminho passa por um link, que o Brisa não segue"
+    case EMFILE, ENFILE: "Limite de pastas abertas atingido"
+    case ENAMETOOLONG: "Caminho longo demais"
+    case EIO: "Falha de leitura no disco"
+    default: "Erro \(code) do sistema"
+    }
+}
+
+/// Comparison form for search and ordering. Names on disk may be stored decomposed, and people type composed.
+func fold(_ text: String) -> String {
+    if text.utf8.allSatisfy({ $0 < 0x80 }) { return text.lowercased() }
+    return text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        .precomposedStringWithCanonicalMapping
 }
 
 public struct Scope: Sendable {
@@ -176,12 +223,14 @@ public enum CleanupPolicy {
         "containers", "group containers", "mail", "messages", "onedrive", "dropbox", "google drive",
     ]
     static let sensitive: Set<String> = [
-        "key", "pem", "p12", "pfx", "kdbx", "keychain", "keychain-db", "mobileprovision", "cer",
+        "key", "pem", "p12", "pfx", "kdb", "kdbx", "keychain", "keychain-db", "mobileprovision", "cer", "p8",
+        "ppk", "jks", "keystore", "gpg", "pgp", "asc", "ovpn", "agilekeychain", "opvault", "1pux", "wallet",
     ]
+    static let partial: Set<String> = ["crdownload", "part", "partial", "download", "opdownload", "aria2"]
 
     static func risk(
         _ path: String, _ stat: BrisaStat, kind: Kind, empty: Bool, cache: Bool,
-        scope: Scope, writable: Bool
+        scope: Scope, writable: Bool, project: Bool = false
     ) -> Risk {
         guard writable, Scope.valid(path), scope.includes(path), !scope.roots.contains(path),
             stat.owner == Int64(getuid()), stat.offline == 0, stat.regular == 0 || stat.links == 1
@@ -194,15 +243,19 @@ public enum CleanupPolicy {
             else { return .protected }
             return .high
         }
-        guard kind == .file || (kind == .directory && empty),
-            !sensitive.contains((name as NSString).pathExtension)
+        let ext = (name as NSString).pathExtension
+        guard !project, kind == .file || (kind == .directory && empty), !sensitive.contains(ext),
+            !partial.contains(ext)
         else { return .protected }
         let base = cache ? scope.caches : scope.home
         guard path.hasPrefix(base + "/") else { return .protected }
         let parts = path.dropFirst(base.count + 1).lowercased().split(separator: "/").map(String.init)
         guard parts.count >= 2,
             !parts.contains(where: { $0.hasPrefix(".") || reserved.contains($0) }),
-            !parts.dropLast().contains(where: { packages.contains(($0 as NSString).pathExtension) })
+            // The first folder of a cache is an identifier, which may end in ".app" without being a package.
+            !parts.dropFirst(cache ? 1 : 0).dropLast().contains(where: {
+                packages.contains(($0 as NSString).pathExtension)
+            })
         else { return .protected }
         if cache {
             guard parts[0].contains("."), !parts[0].hasPrefix("com.apple."),

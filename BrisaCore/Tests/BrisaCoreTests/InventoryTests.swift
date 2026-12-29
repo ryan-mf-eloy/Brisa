@@ -1,14 +1,21 @@
 import BrisaCore
 import XCTest
 
-private struct Fixture {
+/// `resolvingSymlinksInPath` drops `/private` on macOS and leaves `/var`, which is a link. Brisa refuses links.
+func realTemporaryDirectory() throws -> URL {
+    let path = FileManager.default.temporaryDirectory.path
+    guard let real = realpath(path, nil) else { throw CocoaError(.fileNoSuchFile) }
+    defer { free(real) }
+    return URL(fileURLWithPath: String(cString: real), isDirectory: true)
+}
+
+struct Fixture {
     let home: String
     let folder: String
     let fm = FileManager.default
     var scope: Scope { Scope(home: home, roots: [folder]) }
     init() throws {
-        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(
-            UUID().uuidString)
+        let root = try realTemporaryDirectory().appendingPathComponent(UUID().uuidString)
         home = root.path
         folder = root.appendingPathComponent("Downloads").path
         try fm.createDirectory(atPath: folder, withIntermediateDirectories: true)
@@ -78,7 +85,10 @@ final class InventoryTests: XCTestCase {
         let review = try XCTUnwrap(Review(items: items.items, criteria: Criteria(), scope: f.scope, scan: scan))
         try f.fm.moveItem(atPath: f.folder + "/pasta", toPath: f.home + "/fora")
         try f.fm.createSymbolicLink(atPath: f.folder + "/pasta", withDestinationPath: f.home + "/fora")
-        let service = TrashService(allowed: { _, _ in true }, move: { _ in XCTFail("link seguido") })
+        let service = TrashService(allowed: { _, _ in true }, move: { _ in
+                XCTFail("link seguido")
+                return nil
+            })
         XCTAssertNotNil(service.perform(review, confirmed: true, appsConfirmed: false).first?.failure)
         XCTAssertTrue(f.fm.fileExists(atPath: f.home + "/fora/vazio"))
     }
@@ -104,6 +114,7 @@ final class InventoryTests: XCTestCase {
                 if url.lastPathComponent == "erro" { throw CocoaError(.fileWriteNoPermission) }
                 XCTAssertEqual(url.lastPathComponent, "ok")
                 try FileManager.default.moveItem(at: url, to: destination)
+                return destination
             })
         XCTAssertTrue(service.perform(review, confirmed: false, appsConfirmed: false).isEmpty)
         XCTAssertFalse(f.fm.fileExists(atPath: destination.path))
@@ -152,7 +163,10 @@ final class InventoryTests: XCTestCase {
         XCTAssertEqual(items.filter(\.canSelect).count, 2)
         let app = try XCTUnwrap(items.first { $0.kind == .application })
         let review = try XCTUnwrap(Review(items: [app], criteria: Criteria(), scope: scope, scan: result))
-        let service = TrashService(allowed: { _, _ in false }, move: { _ in XCTFail("app bloqueado") })
+        let service = TrashService(allowed: { _, _ in false }, move: { _ in
+                XCTFail("app bloqueado")
+                return nil
+            })
         XCTAssertTrue(service.perform(review, confirmed: true, appsConfirmed: false).isEmpty)
         XCTAssertNotNil(service.perform(review, confirmed: true, appsConfirmed: true).first?.failure)
     }
@@ -189,8 +203,8 @@ final class InventoryTests: XCTestCase {
         try f.file("Library/Keychains/antigo")
         try f.dir("Demo.app/Contents")
         try f.file("Demo.app/Contents/arquivo")
-        try f.dir(".git")
-        try f.file(".git/config")
+        try f.dir("projeto/.git")
+        try f.file("projeto/.git/config")
         let db = try FileIndex()
         let scan = try await db.scan(f.scope)
         let all = try await db.candidates(Query())

@@ -4,6 +4,8 @@ import Observation
 
 struct Volume: Sendable {
     let total, free: Int64
+    /// Extra space macOS says it can release on demand. The Finder adds it to the free space.
+    var purgeable: Int64 = 0
     var used: Int64 { total - free }
     let readAt = Date()
 }
@@ -39,11 +41,14 @@ struct SystemProbe: SystemMetricsProviding {
     func volume() -> Volume? {
         let url = FileManager.default.homeDirectoryForCurrentUser
         guard
-            let values = try? url.resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityKey]),
+            let values = try? url.resourceValues(forKeys: [
+                .volumeTotalCapacityKey, .volumeAvailableCapacityKey, .volumeAvailableCapacityForImportantUsageKey,
+            ]),
             let total = values.volumeTotalCapacity, let free = values.volumeAvailableCapacity,
             total > 0, (0...total).contains(free)
         else { return nil }
-        return Volume(total: Int64(total), free: Int64(free))
+        let important = min(Int64(total), values.volumeAvailableCapacityForImportantUsage ?? 0)
+        return Volume(total: Int64(total), free: Int64(free), purgeable: max(0, important - Int64(free)))
     }
 }
 
@@ -154,25 +159,42 @@ final class Monitor {
         let pair = await Task.detached(priority: .utility) {
             (probe.read(), volume ? probe.volume() : nil)
         }.value
+        if volume { store(pair.1) }
+        // A manual update right after a sample would measure almost nothing and erase the chart. The same happens
+        // when the system repeats the previous counters. The next sample then covers the whole interval.
+        if hasBaseline, let last = reading,
+            pair.0.id.timeIntervalSince(last.id) < 1 || (last.ticks != nil && pair.0.ticks == last.ticks)
+        {
+            return
+        }
         var next = pair.0
         next.cpu = next.ticks?.percent(since: hasBaseline ? reading?.ticks : nil)
         hasBaseline = true
         reading = next
         history.removeAll { next.id.timeIntervalSince($0.id) > 300 }
         if next.cpu == nil { history.removeAll() } else { history.append(next) }
-        if volume {
-            disk = pair.1
-            diskAttempted = true
-        }
+    }
+
+    private func store(_ volume: Volume?) {
+        disk = volume
+        diskAttempted = true
+    }
+
+    func refreshVolume() async {
+        let probe = system
+        store(await Task.detached(priority: .utility) { probe.volume() }.value)
     }
 
     func pollProcesses(active: Bool) async {
         generation += 1
         previousTime = nil
         guard active else { return }
+        var first = true
         while !Task.isCancelled {
             await refreshProcesses()
-            try? await Task.sleep(for: .seconds(5))
+            // CPU needs two readings. The second comes sooner so that the column does not stay empty.
+            try? await Task.sleep(for: .seconds(first ? 1 : 5))
+            first = false
         }
     }
 
@@ -245,5 +267,8 @@ final class Monitor {
             ? "\(row.name) foi encerrado."
             : "Ainda aberto. O aplicativo pode aguardar confirmação ou ter recusado o pedido."
         await refreshProcesses()
+        let shown = message
+        try? await Task.sleep(for: .seconds(8))
+        if message == shown { message = nil }
     }
 }

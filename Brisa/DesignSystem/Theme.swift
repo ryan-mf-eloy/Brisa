@@ -13,28 +13,51 @@ enum Ink {
     static let background = Color(hex: 0x18181C)
     static let panel = Color(hex: 0x212226)
     static let raised = Color(hex: 0x3B3E46)
-    static let rule = Color(hex: 0x414249)
+    /// Empty part of a gauge or bar.
+    static let track = Color(hex: 0x2A2B31)
     static let text = Color(hex: 0xF8F8FA)
     static let muted = Color(hex: 0xB4B6C0)
     static let pink = Color(hex: 0xFA6195)
     static let coral = Color(hex: 0xFD8E78)
     static let violet = Color(hex: 0xA596FF)
     static let mint = Color(hex: 0x49CFB2)
-    static let colors = [violet, mint, coral, pink, Color(hex: 0x79B8F7), Color(hex: 0xE3BF77)]
+    static let sky = Color(hex: 0x69ABFA)
+    static let gold = Color(hex: 0xE3BF77)
+    /// Neighbors in this order stay distinct also for people with color blindness.
+    static let colors = [violet, mint, coral, sky, pink, gold]
 }
 
 enum Fmt {
+    // The interface is in Portuguese. Numbers and dates follow it whatever the region of the Mac.
+    static let locale = Locale(identifier: "pt_BR")
     static func bytes(_ value: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: value, countStyle: .file)
+        value.formatted(ByteCountFormatStyle(style: .file, spellsOutZero: false, locale: locale))
     }
+    static func count(_ value: Int) -> String { value.formatted(.number.locale(locale)) }
+    static func items(_ value: Int) -> String { value == 1 ? "1 item" : count(value) + " itens" }
     static func percent(_ value: Double) -> String {
-        value.formatted(.number.precision(.fractionLength(0))) + "%"
+        value.formatted(.number.precision(.fractionLength(0)).locale(locale)) + "%"
     }
+    static func temperature(_ celsius: Double, fahrenheit: Bool = false) -> String {
+        let value = fahrenheit ? celsius * 9 / 5 + 32 : celsius
+        return value.formatted(.number.precision(.fractionLength(0)).locale(locale)) + "\u{00A0}°"
+            + (fahrenheit ? "F" : "C")
+    }
+    static func rpm(_ value: Double) -> String { count(Int(value.rounded())) + "\u{00A0}rpm" }
     static func time(_ date: Date?) -> String {
-        date?.formatted(date: .omitted, time: .standard) ?? "Aguardando leitura"
+        date?.formatted(
+            Date.FormatStyle(locale: locale).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).second(.twoDigits))
+            ?? "Aguardando leitura"
     }
     static func date(_ date: Date?) -> String {
-        date?.formatted(date: .abbreviated, time: .omitted) ?? "Sem data"
+        date?.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale)) ?? "Sem data"
+    }
+    static func day(_ date: Date?) -> String {
+        date?.formatted(Date.FormatStyle(locale: locale).day(.twoDigits).month(.twoDigits).year()) ?? "Sem data"
+    }
+    /// Home folder as a tilde, as people write it. The full path stays in the tooltip and in the confirmation.
+    static func path(_ path: String, home: String) -> String {
+        path == home ? "~" : path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
     }
     static func icon(_ item: Entry) -> String {
         if item.installer { return "shippingbox" }
@@ -48,28 +71,61 @@ enum Fmt {
 }
 
 extension View {
-    func card(_ radius: CGFloat = 16) -> some View {
+    func card(_ radius: CGFloat = 20) -> some View {
         background(Ink.panel, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Ink.rule, lineWidth: 1))
     }
     func secondaryText(_ size: CGFloat = 13) -> some View {
         font(.system(size: size)).foregroundStyle(Ink.muted)
     }
-    func pageTitle() -> some View { font(.system(size: 24, weight: .semibold)) }
-    func sectionTitle() -> some View { font(.system(size: 18, weight: .semibold)) }
+    // Titles and figures use the rounded face, which follows the round ends of the logo.
+    func pageTitle() -> some View { font(.system(size: 25, weight: .semibold, design: .rounded)) }
+    func sectionTitle() -> some View { font(.system(size: 17, weight: .semibold, design: .rounded)) }
 }
 
 struct ActionStyle: ButtonStyle {
     var primary = false
-    @Environment(\.isEnabled) private var enabled
+    /// Without a background, for actions that should not compete with the others.
+    var quiet = false
     func makeBody(configuration: Configuration) -> some View {
+        Face(primary: primary, quiet: quiet, configuration: configuration)
+    }
+}
+
+private struct Face: View {
+    let primary, quiet: Bool
+    let configuration: ButtonStyleConfiguration
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
+    private var fill: Color {
+        if primary { return Ink.pink }
+        return quiet ? Color.clear : Ink.track
+    }
+    var body: some View {
         configuration.label.font(.system(size: 13, weight: .semibold))
-            .padding(.horizontal, 14).frame(minHeight: 34)
-            .foregroundStyle(primary ? Ink.background : Ink.text)
-            .background(primary ? Ink.pink : Ink.raised, in: RoundedRectangle(cornerRadius: 10))
+            .lineLimit(1).fixedSize().padding(.horizontal, quiet ? 10 : 16).frame(minHeight: 34)
+            .foregroundStyle(primary ? Ink.background : quiet && !hovering ? Ink.muted : Ink.text)
+            .background(fill, in: Capsule())
+            .overlay(Capsule().fill(Ink.text.opacity(hovering && enabled ? (primary ? 0.16 : 0.07) : 0)))
             .opacity(enabled ? (configuration.isPressed ? 0.65 : 1) : 0.4)
-            .contentShape(Rectangle())
+            .contentShape(Capsule()).onHover { hovering = $0 }
+            .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}
+
+/// A large number with its unit in a lighter tone, read as one text.
+struct Figure: View {
+    let text: String
+    var size: CGFloat = 28
+    init(_ text: String, size: CGFloat = 28) {
+        self.text = text
+        self.size = size
+    }
+    var body: some View {
+        let cut = text.lastIndex(where: \.isWhitespace) ?? text.endIndex
+        (Text(text[..<cut]).font(.system(size: size, weight: .semibold, design: .rounded))
+            + Text(text[cut...]).font(.system(size: size * 0.56, weight: .semibold, design: .rounded))
+            .foregroundStyle(Ink.muted))
+            .lineLimit(1).minimumScaleFactor(0.6)
     }
 }
 
@@ -79,7 +135,7 @@ struct TileIcon: View {
     var body: some View {
         Image(systemName: symbol).font(.system(size: size * 0.43, weight: .medium))
             .frame(width: size, height: size)
-            .background(Ink.raised, in: RoundedRectangle(cornerRadius: size * 0.26))
+            .background(Ink.track, in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
             .accessibilityHidden(true)
     }
 }
@@ -87,48 +143,215 @@ struct TileIcon: View {
 struct Note: View {
     let text: String
     var symbol = "info.circle"
-    var tint = Ink.mint
-    init(_ text: String, symbol: String = "info.circle", tint: Color = Ink.mint) {
+    var tint = Ink.muted
+    init(_ text: String, symbol: String = "info.circle", tint: Color = Ink.muted) {
         self.text = text
         self.symbol = symbol
         self.tint = tint
     }
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 9) {
-            Image(systemName: symbol).foregroundStyle(tint)
+            Image(systemName: symbol).foregroundStyle(tint).frame(width: 18)
             Text(text).secondaryText().fixedSize(horizontal: false, vertical: true)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
+/// Only for lists with more than one page.
 struct PageBar: View {
+    static let size = 100
     let offset: Int
     let count: Int
     let change: (Int) -> Void
+    private var range: String {
+        guard count > 0 else { return "Nenhum item" }
+        let last = min(offset + Self.size, count)
+        return "\(Fmt.count(offset + 1))–\(Fmt.count(last)) de \(Fmt.count(count))"
+    }
     var body: some View {
         HStack {
-            Text(count == 0 ? "Nenhum item" : "\(offset + 1)–\(min(offset+100,count)) de \(count)").secondaryText(
-                12)
+            Text(range).secondaryText(12).monospacedDigit()
             Spacer()
-            if count > 100 {
-                Button("Anterior", systemImage: "chevron.left") { change(max(0, offset - 100)) }.disabled(
-                    offset == 0)
-                Button("Próxima", systemImage: "chevron.right") { change(offset + 100) }.disabled(
-                    offset + 100 >= count)
-            }
-        }.padding(12)
+            Button("Página anterior", systemImage: "chevron.left") { change(max(0, offset - Self.size)) }
+                .disabled(offset == 0)
+            Button("Próxima página", systemImage: "chevron.right") { change(offset + Self.size) }
+                .disabled(offset + Self.size >= count)
+        }.labelStyle(.iconOnly).padding(.horizontal, 12).frame(height: 40)
     }
 }
 
+/// Full-area message for empty, blocked and waiting states. Same position and rhythm on every screen.
+struct EmptyPane<Actions: View>: View {
+    let symbol: String
+    let title: String
+    let text: String
+    var tint = Ink.muted
+    @ViewBuilder let actions: () -> Actions
+    var body: some View {
+        VStack(spacing: 14) {
+            WindRest(symbol: symbol, tint: tint).frame(width: 230, height: 116).padding(.bottom, 10)
+            Text(title).sectionTitle().multilineTextAlignment(.center)
+            Text(text).secondaryText().multilineTextAlignment(.center).frame(maxWidth: 420)
+                .fixedSize(horizontal: false, vertical: true)
+            actions().padding(.top, 4)
+        }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+extension EmptyPane where Actions == EmptyView {
+    init(symbol: String, title: String, text: String, tint: Color = Ink.muted) {
+        self.init(symbol: symbol, title: title, text: text, tint: tint, actions: { EmptyView() })
+    }
+}
+
+/// Checkbox with a mixed state, used for single items and for groups.
+struct Mark: View {
+    enum Value { case off, mixed, on }
+    let label: String
+    let value: Value
+    let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+    private var spoken: String {
+        switch value {
+        case .off: "desmarcado"
+        case .mixed: "parcialmente marcado"
+        case .on: "marcado"
+        }
+    }
+    var body: some View {
+        Button(action: action) {
+            MarkBox(value: value).frame(width: 28, height: 28).contentShape(Rectangle()).opacity(enabled ? 1 : 0.35)
+        }.buttonStyle(.plain).accessibilityLabel(label).accessibilityValue(spoken).accessibilityAddTraits(.isToggle)
+    }
+}
+
+struct MarkBox: View {
+    let value: Mark.Value
+    var body: some View {
+        RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(value == .off ? Color.clear : Ink.pink)
+            .overlay {
+                if value == .off {
+                    RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                        .strokeBorder(Ink.muted.opacity(0.65), lineWidth: 1.5)
+                } else {
+                    Image(systemName: value == .on ? "checkmark" : "minus").font(.system(size: 10, weight: .heavy))
+                        .foregroundStyle(Ink.background)
+                }
+            }.frame(width: 17, height: 17)
+    }
+}
+
+struct RiskBadge: View {
+    let item: Entry
+    private var symbol: String {
+        switch item.risk {
+        case .protected: "lock.fill"
+        case .moderate: "exclamationmark.circle"
+        case .high: "exclamationmark.triangle.fill"
+        }
+    }
+    private var tint: Color {
+        switch item.risk {
+        case .protected: Ink.muted
+        case .moderate: Ink.gold
+        case .high: Ink.coral
+        }
+    }
+    var body: some View {
+        Label(item.incomplete && item.risk != .protected ? "Protegido" : item.risk.label, systemImage: symbol)
+            .font(.system(size: 12, weight: .medium)).foregroundStyle(tint).lineLimit(1).fixedSize()
+    }
+}
+
+/// Label above, figure below. The color stays in the dot and the text keeps its contrast.
 struct Stat: View {
     let title: String
     let value: String
-    var tint = Ink.text
+    var tint: Color?
+    var size: CGFloat = 20
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).secondaryText(12)
-            Text(value).font(.system(size: 18, weight: .semibold)).foregroundStyle(tint)
-                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-        }.frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 7) {
+                if let tint { Circle().fill(tint).frame(width: 8, height: 8) }
+                Text(title).secondaryText(12)
+            }
+            Figure(value, size: size)
+        }.accessibilityElement(children: .combine)
+    }
+}
+
+/// Parts of one whole. A part at zero draws nothing.
+struct BarPlot: View {
+    let values: [Int64]
+    let colors: [Color]
+    var body: some View {
+        GeometryReader { geo in
+            let total = values.reduce(0, +)
+            let active = values.indices.filter { values[$0] > 0 }
+            let width = max(0, geo.size.width - CGFloat(active.count - 1) * 3)
+            HStack(spacing: 3) {
+                ForEach(active, id: \.self) { i in
+                    let part = width * CGFloat(values[i]) / CGFloat(total)
+                    RoundedRectangle(cornerRadius: min(geo.size.height / 2, part / 2)).fill(colors[i])
+                        .frame(width: part)
+                }
+            }
+            if active.isEmpty { Capsule().fill(Ink.track) }
+        }.accessibilityHidden(true)
+    }
+}
+
+/// A curve through the samples that never goes above or below two neighbors, so it shows no value that was not read.
+/// Brisa draws with shapes: Canvas and Swift Charts end the app where Metal does not accept the GPU, as in an Intel VM.
+struct HistoryCurve: Shape {
+    let samples: [CGPoint]
+    let top: CGFloat
+    let filled: Bool
+    /// Limits of the horizontal axis, when several curves share it. By default, those of the samples.
+    var span: ClosedRange<CGFloat>?
+    func path(in rect: CGRect) -> Path {
+        guard samples.count > 1, let start = span?.lowerBound ?? samples.first?.x,
+            let end = span?.upperBound ?? samples.last?.x, end > start, top > 0
+        else { return Path() }
+        let points = samples.map {
+            CGPoint(
+                x: rect.minX + rect.width * ($0.x - start) / (end - start),
+                y: rect.maxY - rect.height * $0.y / top)
+        }
+        let slopes = zip(points, points.dropFirst()).map { a, b in b.x > a.x ? (b.y - a.y) / (b.x - a.x) : 0 }
+        func tangent(_ i: Int) -> CGFloat {
+            guard i > 0 else { return slopes[0] }
+            guard i < slopes.count else { return slopes[slopes.count - 1] }
+            let product = slopes[i - 1] * slopes[i]
+            return product > 0 ? 2 * product / (slopes[i - 1] + slopes[i]) : 0
+        }
+        var path = Path()
+        path.move(to: points[0])
+        for i in slopes.indices {
+            let a = points[i]
+            let b = points[i + 1]
+            let third = (b.x - a.x) / 3
+            path.addCurve(
+                to: b, control1: CGPoint(x: a.x + third, y: a.y + third * tangent(i)),
+                control2: CGPoint(x: b.x - third, y: b.y - third * tangent(i + 1)))
+        }
+        if filled {
+            path.addLine(to: CGPoint(x: points[points.count - 1].x, y: rect.maxY))
+            path.addLine(to: CGPoint(x: points[0].x, y: rect.maxY))
+            path.closeSubpath()
+        }
+        return path
+    }
+}
+
+/// Panes of System Settings where the person can review what Brisa may access.
+enum PrivacyPane: String {
+    case files = "Privacy_FilesAndFolders"
+    case disk = "Privacy_AllFiles"
+    case apps = "Privacy_AppBundles"
+    func open() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + rawValue) {
+            NSWorkspace.shared.open(url)
+        }
     }
 }
