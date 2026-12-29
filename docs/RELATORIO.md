@@ -62,13 +62,13 @@ A interface foi redesenhada sobre a mesma identidade: tema escuro, paleta e marc
 |---|---|---|
 | Compilação Debug e Release do app | macOS 15.8, Xcode 16.4 | Aprovada. A versão original não compilava |
 | App em Release aberto por 20 segundos | macOS 15.8 | Continua aberto |
-| App, Lixeira real, métricas comparadas ao sistema e geometria do medidor | macOS 15.8 | 40 testes, 0 falhas |
-| Interface: telas, limpeza, desfazer, teclado, cancelamento e erro | macOS 15.8 | 5 testes, 0 falhas |
-| Núcleo em Debug e Release | macOS 15.8 | 28 testes em cada, 0 falhas |
-| Núcleo em Debug | Ubuntu 24.04, Swift 6 | 28 testes, 0 falhas |
+| App, Lixeira real, métricas comparadas ao sistema, sensores e geometria do medidor | macOS 15.8 | 42 testes, 0 falhas |
+| Interface: telas, temperatura, limpeza, desfazer, teclado, cancelamento e erro | macOS 15.8 | 6 testes, 0 falhas |
+| Núcleo em Debug e Release | macOS 15.8 | 35 testes em cada, 0 falhas |
+| Núcleo em Debug | Ubuntu 24.04, Swift 6 | 35 testes, 0 falhas |
 | Análise de 302 mil itens sintéticos | Ubuntu 24.04 | 13 s de leitura. Cada consulta em até 0,35 s |
 
-As linhas de macOS valem para Apple Silicon e Intel, ambos em máquinas virtuais. Execução completa mais recente, já com o novo visual: [52455020605](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52455020605), no commit `5483366`.
+As linhas de macOS valem para Apple Silicon e Intel, ambos em máquinas virtuais. Execução completa mais recente, com o novo visual e o monitor de temperatura: [52533386543](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52533386543), no commit `308c3c5`.
 
 As telas estão na [revisão visual](../design-qa.md).
 
