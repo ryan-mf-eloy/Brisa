@@ -2,7 +2,7 @@
 
 **Resultado: aprovada nas telas capturadas, com pendências abaixo**
 
-As capturas vêm do próprio app em execução no macOS 15.8, feitas pelos testes de interface. O artefato de capturas de cada execução do fluxo [Validação](.github/workflows/validacao.yml) guarda todas elas. As métricas são da máquina de teste. Os arquivos são temporários e criados pelos testes.
+As capturas vêm do próprio app em execução no macOS 15.8, feitas pelos testes de interface. O artefato de capturas de cada execução do fluxo [Validação](.github/workflows/validacao.yml) guarda todas elas. As métricas são da máquina de teste. Os arquivos são temporários e criados pelos testes. As regras conferidas estão na [linguagem visual](docs/DESIGN_SYSTEM.md).
 
 ## Condições
 
@@ -14,35 +14,44 @@ As capturas vêm do próprio app em execução no macOS 15.8, feitas pelos teste
 
 | Elemento | Esperado | Medido |
 |---|---|---|
-| Barra lateral | 92 pt | 92 pt |
-| Busca | 324 × 32 pt | 324 × 32 pt |
-| Margem do conteúdo | 24 pt | 24 pt |
-| Cartões de métricas | 3 na mesma linha | 3, também na janela mínima |
+| Início do conteúdo, depois da lateral e da margem | 92 + 32 pt | 124 pt |
+| Botões, busca e menus | 34 pt de altura | 34 pt |
+| Medidor da visão geral | Encosta na margem direita, sem tocar os painéis | Sim, nos três tamanhos de janela |
+| Visão geral | Sem rolagem a partir da janela mínima | Sim |
 
 ## Telas e estados vistos
 
 | Tela | Estados |
 |---|---|
-| Visão geral | Sem análise, com análise, rolagem até o disco e janela mínima |
-| Processos | Lista com dados reais e janela mínima |
-| Armazenamento | Início, em andamento, cancelada, sem leitura e explorador |
+| Visão geral | Sem análise, com análise e janela mínima |
+| Processos | Lista com dados reais, detalhes de um processo e janela mínima |
+| Armazenamento | Análise rápida, análise profunda antes de iniciar, em andamento, cancelada, sem leitura e explorador |
 | Limpeza | Antes da análise, todas as categorias, filtros, cache por app, arquivos de um app, instaladores, janela mínima, análise cancelada e erro |
 | Confirmação e resultado | Item desmarcado na confirmação, itens na Lixeira e itens devolvidos |
 | Rede | Rota disponível |
 
-## Problemas encontrados e corrigidos
+## Corrigido durante o redesenho
+
+- Instaladores aparecia cortado na lista de categorias.
+- A barra de proporção atrás de cada linha cortava os nomes no meio. Agora é um traço sob o texto.
+- O texto ao lado dos ícones começava em posições diferentes, porque cada símbolo tem uma largura.
+- Os filtros de risco e local usavam menus do sistema, com fundo branco e destaque próprio.
+- O botão Ajustes de Rede quase encostava no desenho.
+- O andamento da análise aparecia duas vezes na tela de Armazenamento.
+- Depois de desfazer, o resultado destacava “0 byte na Lixeira”. Agora diz quantos itens voltaram.
+- Uma falha de devolução mostrava também “Na Lixeira”, mesmo quando o item já não estava lá.
+- O texto de orientação da busca, desenhado pelo sistema, ficava escuro demais.
+- A data quebrava em duas linhas nos detalhes da Limpeza.
+- Uma análise cancelada mostrava o horário sem dizer que era o do cancelamento.
+
+## Corrigido antes do redesenho
 
 - O cartão de cache e o estado vazio da Limpeza estavam sem ícone, porque o símbolo usado não existe no macOS. A validação agora confere os nomes.
-- O rótulo Ordenar, em Processos, quebrava em duas linhas.
 - O ícone de risco mudava de posição conforme a largura da data.
-- A mensagem de análise sem leitura dizia “abaixo” em uma tela em que nada aparecia abaixo.
 - O horário mostrava a hora com um dígito.
 - Os filtros de risco, local e limites ficavam abaixo das categorias, fora da vista em janelas menores. Agora abrem no botão Filtros.
 - O resultado da limpeza ainda tinha o título Revisar arquivos.
-- O rodapé dizia que a seleção incluía itens fora do filtro mesmo quando não incluía.
 - Uma pasta sem tamanho deixava o gráfico em branco. Agora mostra o anel vazio.
-- Na janela mínima, o cartão do próximo passo cortava o texto quando o nome do processador era longo.
-- Na janela mínima, o texto do uso de RAM encostava nas marcas do medidor.
 
 ## Contraste
 
@@ -50,11 +59,13 @@ Calculado a partir das cores da paleta, sem medir a tela. O mínimo recomendado 
 
 | Par | Contraste |
 |---|---|
-| Texto principal sobre fundo | 16,7 |
-| Texto secundário sobre fundo, cartão e elevado | 8,8 · 7,9 · 5,3 |
+| Texto principal sobre fundo, painel e elevado | 16,7 · 15,0 · 10,1 |
+| Texto secundário sobre fundo, painel e elevado | 8,8 · 7,9 · 5,3 |
 | Texto do botão rosa | 6,1 |
-| Rosa, violeta e coral sobre cartão | 5,5 · 6,4 · 7,1 |
-| Menta, dourado e azul sobre cartão | 8,2 · 9,1 · 7,6 |
+| Rosa sobre fundo, em ações de texto | 6,1 |
+| Coral e dourado sobre painel, em avisos | 7,1 · 9,1 |
+
+As linhas do medidor têm de 6,1 a 9,1 de contraste com o fundo. O trilho vazio é discreto de propósito, com 1,3, e o valor sempre aparece em texto.
 
 ## Pendente
 
@@ -62,5 +73,6 @@ Calculado a partir das cores da paleta, sem medir a tela. O mínimo recomendado 
 - Tela Retina.
 - Envio à Lixeira em andamento: rápido demais nos testes para ser capturado.
 - VoiceOver, textos ampliados e redução de movimento.
+- Animações: as capturas são estáticas.
 
 A janela, os comandos locais, o logotipo de vento e os termos de sistema são adaptações deliberadas da referência.

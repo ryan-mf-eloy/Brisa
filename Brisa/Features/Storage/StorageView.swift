@@ -198,11 +198,11 @@ struct StorageView: View {
         let info = model.status
         return HStack(spacing: 24) {
             Fact(
-                info.cancelled ? "Cancelada, só leitura" : info.skipped > 0 ? "Cobertura parcial" : "Contabilizado",
+                info.cancelled ? "Parcial, só leitura" : info.skipped > 0 ? "Cobertura parcial" : "Contabilizado",
                 Fmt.bytes(info.bytes), tint: info.cancelled || info.skipped > 0 ? Ink.gold : Ink.violet)
             if let ready = model.overview { Fact("Para revisar", Fmt.bytes(ready.eligibleBytes), tint: Ink.pink) }
             Fact("Examinados", Fmt.items(info.visited))
-            Fact("Concluída às", Fmt.time(info.finished))
+            Fact(info.cancelled ? "Cancelada às" : "Concluída às", Fmt.time(info.finished))
             InfoTip(explanation)
             Spacer(minLength: 0)
         }.frame(height: 24)

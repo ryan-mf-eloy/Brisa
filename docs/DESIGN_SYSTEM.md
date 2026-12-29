@@ -5,7 +5,7 @@ A referência principal continua sendo **faxina_app.webp**, fornecida na convers
 ## Princípios
 
 1. **Um foco por tela.** O espaço livre na visão geral, o gráfico radial no armazenamento, a lista na limpeza, o contador durante uma análise.
-2. **O logo é o medidor.** As linhas de vento que se curvam em círculo aparecem com dados reais ou mostram um trabalho em andamento. Nunca como enfeite.
+2. **O logo é o medidor.** As linhas de vento que se curvam em círculo mostram dados reais ou um trabalho em andamento. Sem leitura, aparecem em repouso, sem cor.
 3. **Separar com espaço e tom.** Sem contornos, sem linhas entre itens e sem cartão dentro de cartão.
 4. **Dizer uma vez só.** O título da tela não se repete em caminho, abas ou cartões.
 5. **Explicar quando a pessoa pede.** Limites de uma medida ficam no botão de informação. Avisos que afetam uma decisão, como risco, proteção e Lixeira, ficam sempre visíveis.
@@ -49,16 +49,17 @@ SF Pro do sistema. Títulos, números grandes e resumos usam a forma arredondada
 |---|---|
 | `WindGauge` | Até três leituras em linhas paralelas. Só a curva representa o valor, de 0 a 270°. O trecho reto liga o rótulo à curva |
 | `WindProgress` | O logo em movimento. Corre enquanto o total é desconhecido e se preenche quando há uma porcentagem |
+| `WindRest` | O medidor em repouso, com o símbolo da situação no centro. Só em telas vazias, de espera ou de erro |
 | `PageHeader` | Título e controles da tela, sempre na mesma posição |
 | `SearchField` | Só aparece onde há uma lista para filtrar. ⌘F leva o foco até ela |
 | `ActionStyle` | Botões. Um só botão rosa por área. A variante `quiet` serve a ações que não competem |
 | `Segmented` e `PillMenu` | Escolha entre visões e menus, no lugar dos controles azuis do sistema |
 | `Figure`, `Stat` e `Fact` | Número grande, número com rótulo e leitura em linha |
-| `rowSurface` | Fundo de linha ao apontar, selecionada e, quando útil, com a proporção em barra |
+| `rowSurface` | Fundo de linha ao apontar, selecionada e, quando útil, com a proporção em um traço de 3 pt sob o texto |
 | `InfoTip` | Explicação sob demanda, também lida pelo VoiceOver |
 | `Mark` e `MarkToggle` | Marcação de item, grupo ou ajuste, com estado parcial |
 | `RiskBadge` | Protegido em cinza, Atenção em dourado, Risco alto em coral, sempre com símbolo e texto |
-| `EmptyPane` | Vazio, bloqueio e espera em tela cheia: símbolo, título, explicação curta e ação |
+| `EmptyPane` | Vazio, bloqueio e espera em tela cheia: medidor em repouso, título, explicação curta e ação |
 | `VolumeStats` | Capacidade do volume. As parcelas sempre somam o total |
 | `Fmt` | Números, tamanhos, datas e caminhos em pt-BR, qualquer que seja o idioma do Mac |
 
@@ -68,7 +69,7 @@ SF Pro do sistema. Títulos, números grandes e resumos usam a forma arredondada
 - **Memória.** Bytes em uso, pressão informada pelo macOS e 24 marcas.
 - **Cache.** Barra com a parte que pode ser revisada em rosa e a protegida em cinza.
 - **Armazenamento.** Arcos concêntricos com ângulo proporcional ao peso e, ao lado, a mesma informação em lista. O [DaisyDisk](https://daisydiskapp.com/img/home/intro-ss2.png) orienta só os arcos e a navegação. Apontar um arco destaca a linha, e apontar a linha destaca o arco.
-- **Processos.** A barra de cada linha compara o processo com o maior da lista, na medida escolhida para ordenar.
+- **Processos.** O traço de cada linha compara o processo com o maior da lista, na medida escolhida para ordenar.
 - **Limpeza.** A [MacPaw](https://macpaw.com/support/cleanmymac/knowledgebase/large-and-old) orienta categorias, filtros, seleção, detalhes e resumo fixo.
 
 Sem séries de exemplo quando um dado faltar: a linha do medidor perde a cor e o texto diz o motivo. Usar hora e escopo em vez de avaliações sem base.

@@ -22,8 +22,14 @@ struct SearchField: View {
         @Bindable var router = router
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
-            TextField(placeholder, text: $router.search, prompt: Text(placeholder).foregroundStyle(Ink.muted))
-                .textFieldStyle(.plain).font(.system(size: 13)).focused($searching)
+            TextField("", text: $router.search, prompt: Text(verbatim: "")).textFieldStyle(.plain)
+                .font(.system(size: 13)).focused($searching).accessibilityLabel(placeholder)
+                .background(alignment: .leading) {
+                    // The system draws its own placeholder too dark for this background.
+                    if router.search.isEmpty {
+                        Text(placeholder).secondaryText().lineLimit(1).accessibilityHidden(true)
+                    }
+                }
             if !router.search.isEmpty {
                 Button {
                     router.search = ""

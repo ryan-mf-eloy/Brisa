@@ -22,10 +22,23 @@ Parte do código em `main` (`3981b11`), preservando arquitetura, identidade visu
 - Avisos de leitura em português. Pastas podem ser arrastadas do Finder e retiradas da lista.
 - Um link escolhido como pasta gera uma explicação, sem ser seguido.
 
+### Novo visual
+
+A interface foi redesenhada sobre a mesma identidade: tema escuro, paleta e marca de vento. As regras estão na [linguagem visual](DESIGN_SYSTEM.md).
+
+- **O logo virou o medidor.** Na visão geral, três linhas de vento se curvam conforme o uso de CPU, memória e disco. Durante a análise e o envio à Lixeira, o mesmo desenho mostra o trabalho em andamento. Em telas vazias, aparece em repouso.
+- **Um foco por tela.** A visão geral destaca o espaço livre e a próxima ação, e cabe sem rolagem também na janela mínima.
+- **Menos elementos.** Saíram a barra de título, a barra superior fixa, as abas e o caminho repetidos, os contornos dos cartões e as linhas divisórias. A busca só aparece onde filtra uma lista.
+- **Explicações sob demanda.** Os limites de cada medida abrem no botão de informação. Avisos de risco, proteção e Lixeira continuam visíveis.
+- **Listas com proporção.** Um traço sob cada linha compara tamanhos de pastas e consumo de processos. No armazenamento, apontar a lista destaca o gráfico, e o contrário também.
+- **Cores com papel fixo.** CPU é coral, memória é violeta, disco é menta e rosa indica ação ou seleção. A ordem das cores do gráfico radial foi verificada para daltonismo.
+- **Controles próprios.** Botões, busca, menus, seletores e caixas de marcação seguem um só desenho. A confirmação continua com caminhos completos.
+- **Movimento curto**, desligado com Reduzir Movimento.
+
 ### Monitoramento e interface
 
-- **Próximo passo** no topo da visão geral: analisar, acompanhar, revisar, continuar a seleção ou ver o resultado.
-- As três métricas ficam na mesma linha também na janela mínima. A barra lateral ganhou nomes.
+- **Próximo passo** na visão geral: analisar, acompanhar, revisar, continuar a seleção ou ver o resultado.
+- As três leituras ficam lado a lado também na janela mínima. A barra lateral ganhou nomes.
 - O volume separa o espaço que o macOS pode liberar sozinho, o que explica a diferença em relação ao Finder.
 - Atualizar duas vezes seguidas ou receber contadores repetidos do macOS não apaga mais o gráfico. A CPU dos processos aparece em cerca de 1 segundo.
 - Números, tamanhos e datas sempre em pt-BR.
