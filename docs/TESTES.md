@@ -6,13 +6,13 @@ Usar Xcode 16+ em macOS 14 ou posterior. Começar em conta de teste com arquivos
 
 Executar `swift test --package-path BrisaCore` e `xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' test`. O primeiro cobre o núcleo. O segundo requer sessão gráfica e autorização de automação para XCUITest. Conferir também a compilação Release.
 
-O fluxo de trabalho [Validação](../.github/workflows/validacao.yml) faz o mesmo em macOS 15 a cada envio ao GitHub e guarda as capturas de tela no artefato `capturas`.
+O fluxo de trabalho [Validação](../.github/workflows/validacao.yml) faz o mesmo em macOS 15, com Apple Silicon e Intel, a cada envio ao GitHub. As capturas de tela ficam nos artefatos `capturas-macos-15` e `capturas-macos-15-intel`.
 
 | Conjunto | O que cobre | Arquivos usados |
 |---|---|---|
 | `InventoryTests`, `CleanupTests`, `MetricsTests` | Análise, proteção, busca, agrupamento, seleção, interrupção, devolução, motivos de falha e fórmulas | Pasta temporária própria e uma Lixeira simulada |
 | `LibraryFlowTests`, `MacIntegrationTests` | Fluxo completo do app, permissões negadas, cancelamento, Lixeira real e comparação de métricas com o sistema | Pasta temporária própria. O item enviado à Lixeira volta por devolução. Nada é apagado da Lixeira |
-| `NavigationTests`, `CleanupFlowTests` | Telas, seleção, confirmação, envio, desfazer e teclado, análise cancelada, erro e capturas na janela padrão e na mínima | Pasta descartável indicada por `BRISA_TEST_HOME`, aceita só em Debug |
+| `NavigationTests`, `CleanupFlowTests` | Telas, seleção, confirmação, envio, desfazer, teclado, análise cancelada, erro e capturas na janela padrão e na mínima | Pasta descartável indicada por `BRISA_TEST_HOME`, aceita só em Debug |
 
 Se um teste da Lixeira for interrompido no meio, pode restar nela um arquivo de teste com nome aleatório ou `Editor 1.dmg`. Ele pode ser apagado.
 

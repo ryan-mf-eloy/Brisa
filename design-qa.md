@@ -2,7 +2,7 @@
 
 **Resultado: aprovada nas telas capturadas, com pendências abaixo**
 
-As capturas vêm do próprio app em execução no macOS 15.8, feitas pelos testes de interface. O artefato `capturas` de cada execução do fluxo [Validação](.github/workflows/validacao.yml) guarda todas elas. As métricas são da máquina de teste. Os arquivos são temporários e criados pelos testes.
+As capturas vêm do próprio app em execução no macOS 15.8, feitas pelos testes de interface. O artefato de capturas de cada execução do fluxo [Validação](.github/workflows/validacao.yml) guarda todas elas. As métricas são da máquina de teste. Os arquivos são temporários e criados pelos testes.
 
 ## Condições
 
