@@ -30,9 +30,10 @@ jobs:
         run: |
           # A wrong name is not a build error: the icon just disappears from the screen.
           grep -rhoE '(systemName|systemImage|symbol|icon): "[^"]+"|"[a-z0-9]+(\.[a-z0-9]+)+"' Brisa --include='*.swift' \
-            | sed -E 's/^[a-zA-Z]+: //; s/"//g' | grep -vE '^(brisa|hw|com)\.' | sort -u > "$RUNNER_TEMP/symbols.txt"
+            | sed -E 's/^[a-zA-Z]+: //; s/"//g' | grep -vE '^(brisa|hw|com|org)\.' | sort -u > "$RUNNER_TEMP/symbols.txt"
           printf '%s\n' circle square doc shippingbox externaldrive macwindow gearshape sparkles globe laptopcomputer \
-            wifi network exclamationmark checkmark archivebox folder display memorychip bolt fanblades >> "$RUNNER_TEMP/symbols.txt"
+            wifi network exclamationmark checkmark archivebox folder display memorychip bolt fanblades \
+            shield number flame questionmark timer speedometer cpu trash internaldrive xmark >> "$RUNNER_TEMP/symbols.txt"
           cat > "$RUNNER_TEMP/symbols.swift" <<'END'
           import AppKit
           var missing = [String]()
@@ -43,19 +44,77 @@ jobs:
           exit(missing.isEmpty ? 0 : 1)
           END
           swift "$RUNNER_TEMP/symbols.swift" < "$RUNNER_TEMP/symbols.txt"
-      - name: App and macOS integration
+      - name: Core in Debug and Release
+        run: |
+          set -o pipefail
+          core() { swift test --package-path BrisaCore "$@" 2>&1 | grep --line-buffered -E 'error:|failed|Executed|Rules:| [KM]B in '; }
+          core
+          core -c release -Xswiftc -enable-testing
+      - name: Blocking on the real files of macOS
+        if: success() || failure()
+        run: |
+          # The same script the app runs with the password of the administrator, here with sudo, and then undone.
+          BRISA_SCRIPTS="$RUNNER_TEMP" swift test --package-path BrisaCore --filter testScriptsForTheSystem
+          set -x
+          reach() { curl -m 8 -so /dev/null "$1" && echo open || echo closed; }
+          cp /etc/hosts "$RUNNER_TEMP/hosts"
+          [ "$(reach https://example.com)$(reach https://1.1.1.1)" = openopen ]
+          sudo sh "$RUNNER_TEMP/apply.sh"
+          [ "$(reach https://example.com)$(reach https://1.1.1.1)$(reach https://www.apple.com)" = closedclosedopen ]
+          plutil -lint /Library/LaunchDaemons/org.brisa.blocker.plist
+          # As after a restart: the firewall is empty and only the saved item loads the list again.
+          sudo pfctl -q -a com.apple/org.brisa.blocker -F rules
+          [ "$(reach https://1.1.1.1)" = open ]
+          sudo launchctl bootstrap system /Library/LaunchDaemons/org.brisa.blocker.plist; sleep 2
+          [ "$(reach https://1.1.1.1)" = closed ]
+          sudo sh "$RUNNER_TEMP/remove.sh"
+          [ "$(reach https://example.com)$(reach https://1.1.1.1)" = openopen ]
+          diff /etc/hosts "$RUNNER_TEMP/hosts" && echo "Everything as it was"
+      - name: App in Debug
+        if: success() || failure()
+        timeout-minutes: 10
         run: |
           set -o pipefail
           xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' \
+            -derivedDataPath DerivedData build-for-testing | grep --line-buffered -E 'error:|\*\* '
+      - name: App and macOS integration
+        if: success() || failure()
+        # A test that never ends says its name instead of holding the machine.
+        timeout-minutes: 12
+        run: |
+          set -o pipefail
+          TEST_RUNNER_BRISA_SCRIPTS="$RUNNER_TEMP" \
+            xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' \
             -derivedDataPath DerivedData -resultBundlePath BrisaTests.xcresult \
-            -only-testing:BrisaTests test | tee app.log | grep -E 'error:|Test Case|Executed|\*\* '
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 60 \
+            -maximum-test-execution-time-allowance 120 \
+            -only-testing:BrisaTests test | tee app.log | grep --line-buffered -E 'error:|Test Case|Executed|\*\* '
+      - name: The Finder moves one file and gives it back
+        if: success() || failure()
+        timeout-minutes: 3
+        run: |
+          # The way of the app for items of the administrator. Nothing in the Trash is erased.
+          FILE="$HOME/Brisa's “odd” test $$.txt"
+          echo test > "$FILE"
+          PLACE=$(osascript "$RUNNER_TEMP/trash.scpt" "$FILE")
+          echo "Now in $PLACE"
+          [ ! -e "$FILE" ] && [ "$(cat "$PLACE")" = test ]
+          [ "$(osascript -e 'tell application "Finder" to return count items of trash')" -ge 1 ]
+          mv "$PLACE" "$FILE" && rm "$FILE" && echo "Moved and back"
+      # The interface takes minutes. What failed before it can be read without waiting.
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-log-${{ matrix.machine }}
+          path: app.log
       - name: Interface
         if: success() || failure()
+        timeout-minutes: 25
         run: |
           set -o pipefail
           xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' \
             -derivedDataPath DerivedData -resultBundlePath Interface.xcresult \
-            -only-testing:BrisaUITests test | tee interface.log | grep -E 'error:|Test Case|Executed|\*\* '
+            -only-testing:BrisaUITests test | tee interface.log | grep --line-buffered -E 'error:|Test Case|Executed|\*\* '
       - name: Extract screenshots
         if: success() || failure()
         run: |
@@ -72,11 +131,6 @@ jobs:
             screenshots
             crashes
             *.log
-      - name: Core in Debug and Release
-        if: success() || failure()
-        run: |
-          swift test --package-path BrisaCore
-          swift test --package-path BrisaCore -c release -Xswiftc -enable-testing
       - name: App in Release
         if: success() || failure()
         run: |
@@ -99,7 +153,7 @@ jobs:
           import json
           lines = [json.loads(line) for line in open('mcp.jsonl')]
           assert [line['id'] for line in lines] == [1, 2, 3], lines
-          assert len(lines[1]['result']['tools']) == 4
+          assert len(lines[1]['result']['tools']) == 5
           assert 'Highest memory' in lines[2]['result']['content'][0]['text']
           print('The assistant bridge answers')"
       - name: App in Release opens and stays open

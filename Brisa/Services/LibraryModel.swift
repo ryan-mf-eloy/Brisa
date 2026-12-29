@@ -6,43 +6,80 @@ import os
 // Values captured on the main actor. No NSWorkspace objects cross into the scanner.
 struct AppPolicy: Sendable {
     let active: Set<String>
+    /// The ones that Brisa may ask to quit. The others go on in the background whatever happens to their cache.
+    let askable: Set<String>
     let paths: Set<String>
+    /// Every folder with an open app somewhere inside.
+    let parents: Set<String>
     let caches: String
     @MainActor init(caches: String) {
         let running = NSWorkspace.shared.runningApplications
         active = Set(running.compactMap { $0.bundleIdentifier?.lowercased() })
-        paths = Set(running.compactMap { $0.bundleURL?.path })
+        askable = Set(running.filter(Self.asks).compactMap { $0.bundleIdentifier?.lowercased() })
+        let paths = Set(running.compactMap { $0.bundleURL?.path })
+        self.paths = paths
+        var parents = Set<String>()
+        for path in paths {
+            var folder = (path as NSString).deletingLastPathComponent
+            while folder.count > 1, parents.insert(folder).inserted { folder = (folder as NSString).deletingLastPathComponent }
+        }
+        self.parents = parents
         self.caches = caches
     }
 
-    func permits(_ path: String, _ kind: Kind) -> Bool {
+    func state(_ path: String, _ kind: Kind) -> ItemState {
         if kind == .application {
             let url = URL(fileURLWithPath: path, isDirectory: true)
-            guard !paths.contains(path), path != Bundle.main.bundleURL.path,
-                !paths.contains(where: { $0.hasPrefix(path + "/") })
-            else { return false }
             for component in ["Contents", "Contents/Info.plist"] {
-                guard
-                    (try? url.appendingPathComponent(component).resourceValues(forKeys: [.isSymbolicLinkKey])
-                        .isSymbolicLink) == false
-                else {
-                    return false
-                }
+                let values = try? url.appendingPathComponent(component).resourceValues(forKeys: [.isSymbolicLinkKey])
+                if values?.isSymbolicLink == true { return .blocked }
             }
-            guard let bundle = Bundle(url: url), let id = bundle.bundleIdentifier?.lowercased(),
-                !id.hasPrefix("com.apple."), id != Bundle.main.bundleIdentifier?.lowercased(),
-                bundle.object(forInfoDictionaryKey: "CFBundlePackageType") as? String == "APPL",
-                !active.contains(id)
-            else { return false }
+            let id = Bundle(url: url)?.bundleIdentifier?.lowercased()
+            if path == Bundle.main.bundleURL.path || (id != nil && id == Bundle.main.bundleIdentifier?.lowercased()) {
+                return .blocked
+            }
+            return paths.contains(path) || parents.contains(path) || id.map(active.contains) == true ? .open : .free
         }
+        if parents.contains(path) { return .open }
         if path.hasPrefix(caches + "/"), let folder = path.dropFirst(caches.count + 1).split(separator: "/").first
         {
             let key = folder.lowercased()
-            return !active.contains(where: { key == $0 || key.hasPrefix($0 + ".") })
+            if askable.contains(where: { Self.owns($0, key) }) { return .open }
+            return active.contains { Self.owns($0, key) } ? .used : .free
         }
-        // Removing a synchronized file here would also remove it from the other devices.
+        // Removing a synchronized file here also removes it from the other devices.
         let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.isUbiquitousItemKey])
-        return values?.isUbiquitousItem != true
+        return values?.isUbiquitousItem == true ? .synced : .free
+    }
+
+    static func owns(_ app: String, _ cache: String) -> Bool { cache == app || cache.hasPrefix(app + ".") }
+
+    /// Apps with a place in the Dock, and menu bar apps that did not come with macOS.
+    @MainActor private static func asks(_ app: NSRunningApplication) -> Bool {
+        let id = app.bundleIdentifier?.lowercased() ?? ""
+        guard app.processIdentifier != ProcessInfo.processInfo.processIdentifier, id != "com.apple.finder" else { return false }
+        return app.activationPolicy == .regular || (app.activationPolicy == .accessory && !id.hasPrefix("com.apple."))
+    }
+
+    /// Open apps that hold something of the list, to be asked to quit. The ones of macOS itself never quit because of a
+    /// cache.
+    /// - Parameter root: the folder of caches, where the first name below is the one of the app.
+    @MainActor static func holders(of items: [Entry], caches root: String) -> [NSRunningApplication] {
+        let bundles = items.filter { $0.kind != .file }.map(\.path)
+        let caches = Set(
+            items.compactMap { item -> String? in
+                guard item.path.hasPrefix(root + "/") else { return nil }
+                return item.path.dropFirst(root.count + 1).split(separator: "/").first?.lowercased()
+            })
+        guard !bundles.isEmpty || !caches.isEmpty else { return [] }
+        return NSWorkspace.shared.runningApplications.filter { app in
+            let id = app.bundleIdentifier?.lowercased() ?? ""
+            let path = app.bundleURL?.path ?? ""
+            let own = app.processIdentifier == ProcessInfo.processInfo.processIdentifier || id == "com.apple.finder"
+            // An app that goes away has to end, even one without a window.
+            if !own && bundles.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) { return true }
+            return asks(app) && !id.isEmpty && caches.contains { owns(id, $0) }
+        }
     }
 }
 
@@ -53,14 +90,14 @@ private final class LivePolicy: Sendable {
     private let last = OSAllocatedUnfairLock<(policy: AppPolicy, time: ContinuousClock.Instant)?>(initialState: nil)
     init(caches: String) { self.caches = caches }
 
-    func permits(_ path: String, _ kind: Kind) -> Bool {
+    func state(_ path: String, _ kind: Kind) -> ItemState {
         if kind != .application, let recent = last.withLock({ $0 }), recent.time.duration(to: .now) < .seconds(1) {
-            return recent.policy.permits(path, kind)
+            return recent.policy.state(path, kind)
         }
         let caches = caches
         let policy = DispatchQueue.main.sync { MainActor.assumeIsolated { AppPolicy(caches: caches) } }
         last.withLock { $0 = (policy, .now) }
-        return policy.permits(path, kind)
+        return policy.state(path, kind)
     }
 }
 
@@ -94,7 +131,7 @@ final class LibraryModel {
     var query = Query() {
         didSet {
             guard query.criteria != oldValue.criteria else { return }
-            let kept = selected.filter { !$0.value.reasons(query.criteria).isEmpty }
+            let kept = selected.filter { picked.contains($0.key) || !$0.value.reasons(query.criteria).isEmpty }
             let dropped = selected.count - kept.count
             guard dropped > 0 else { return }
             selected = kept
@@ -111,6 +148,8 @@ final class LibraryModel {
     private(set) var selectedBytes: Int64 = 0
     /// Marked items by advice, so that the bar says at once how careful the selection is.
     private(set) var selectedTiers = [Tier: Int]()
+    /// Items chosen one by one in the explorer. They need no other reason to go.
+    private(set) var picked = Set<Int64>()
     /// Marked files per cache folder, kept up to date so that large selections stay cheap to draw.
     private(set) var markedOrigins = [String: Int]()
     /// A short message about the selection. Cleared on the next change.
@@ -123,6 +162,12 @@ final class LibraryModel {
     var moveTotal = 0
     var moveName = ""
     var report = [Outcome]()
+    /// After the Trash was emptied from here nothing can come back.
+    private(set) var emptied = false
+    private(set) var emptying = false
+    var emptyProblem: String?
+    /// Items in the Trash, when the Finder may tell.
+    private(set) var bin: Int?
     var scanID = UUID()
     private var task: Task<Void, Never>?
     private var cleanup: Task<[Outcome], Never>?
@@ -199,6 +244,8 @@ final class LibraryModel {
         query = Query()
         notice = nil
         report = []
+        emptied = false
+        emptyProblem = nil
         scope = nil
         scanID = UUID()
         errorText = nil
@@ -221,7 +268,7 @@ final class LibraryModel {
             }
             do {
                 let index = try FileIndex()
-                let result = try await index.scan(roots, allowed: { path, kind in policy.permits(path, kind) }) {
+                let result = try await index.scan(roots, allowed: { path, kind in policy.state(path, kind) }) {
                     [weak self] value in
                     Task { @MainActor [weak self] in
                         if let self, self.scanID == id && self.busy && self.status.finished == nil {
@@ -275,13 +322,32 @@ final class LibraryModel {
     func select(_ items: [Entry], _ value: Bool) {
         guard canReview else { return }
         notice = nil
-        for item in items where item.canSelect && !item.reasons(query.criteria).isEmpty {
+        // What is inside a chosen folder already goes with it.
+        let folders = selected.values.filter { $0.kind == .directory && !$0.empty }.map(\.path)
+        for item in items
+        where item.canSelect && (picked.contains(item.id) || !item.reasons(query.criteria).isEmpty) {
             guard (selected[item.id] != nil) != value else { continue }
+            if value, let folder = folders.first(where: { item.path.hasPrefix($0 + "/") }) {
+                notice = "It goes with “\((folder as NSString).lastPathComponent)”, which is already selected."
+                continue
+            }
             selected[item.id] = value ? item : nil
+            if !value { picked.remove(item.id) }
             selectedBytes += value ? item.bytes : -item.bytes
             selectedTiers[item.tier, default: 0] += value ? 1 : -1
             if !item.origin.isEmpty { markedOrigins[item.origin, default: 0] += value ? 1 : -1 }
         }
+    }
+
+    /// Any item of the explorer that the Mac does not need, whole folders included.
+    func pick(_ item: Entry, _ value: Bool) {
+        guard canReview, item.canSelect else { return }
+        if value {
+            if item.kind == .directory { select(selected.values.filter { $0.path.hasPrefix(item.path + "/") }, false) }
+            picked.insert(item.id)
+        }
+        select(item, value)
+        if selected[item.id] == nil { picked.remove(item.id) }
     }
 
     private static func origins(_ items: some Sequence<Entry>) -> [String: Int] {
@@ -293,6 +359,7 @@ final class LibraryModel {
         selectedBytes = 0
         selectedTiers = [:]
         markedOrigins = [:]
+        picked = []
         notice = nil
     }
 
@@ -300,7 +367,8 @@ final class LibraryModel {
     func markAll(_ filter: Query) async {
         guard filter.category.allowsBulkSelection, let index = db else { return }
         do {
-            let items = try await index.eligible(filter, limit: Self.bulkLimit)
+            // What deserves care is chosen one by one.
+            let items = try await index.eligible(filter, limit: Self.bulkLimit).filter { $0.tier != .high }
             guard db === index else { return }
             select(items, true)
             if items.count == Self.bulkLimit {
@@ -328,7 +396,7 @@ final class LibraryModel {
         guard let scope, canReview else { return nil }
         let review = Review(
             items: selected.values.sorted { $0.path < $1.path }, criteria: query.criteria, scope: scope,
-            scan: status)
+            scan: status, picked: picked)
         if review == nil { notice = "This selection can no longer be confirmed. Select the items again." }
         return review
     }
@@ -343,16 +411,14 @@ final class LibraryModel {
         moveTotal = review.items.count
         moveName = ""
         let policy = LivePolicy(caches: review.scope.caches)
+        let holders = AppPolicy.holders(of: review.items, caches: review.scope.caches).map(\.processIdentifier)
         // Enough updates for a smooth bar without flooding the interface in large batches.
         let step = max(1, review.items.count / 500)
-        let work = Task.detached(priority: .userInitiated) {
+        let work = Task.detached(priority: .userInitiated) { [weak self] in
+            await self?.quit(holders)
             let service = TrashService(
-                allowed: { path, kind in policy.permits(path, kind) },
-                move: { url in
-                    var target: NSURL?
-                    try FileManager.default.trashItem(at: url, resultingItemURL: &target)
-                    return target as URL?
-                })
+                allowed: { path, kind in policy.state(path, kind) },
+                move: { url in try Mover.move(url) })
             return service.perform(
                 review, confirmed: true, appsConfirmed: appsConfirmed, stop: { Task.isCancelled },
                 progress: { [weak self] done, item in
@@ -381,8 +447,42 @@ final class LibraryModel {
             reset()
             report = result
             await monitor.refreshVolume()
+            await countBin()
         }
     }
+
+    /// Asks each app to quit, as ⌘Q does, and waits a little. One that stays open keeps its files.
+    private func quit(_ apps: [pid_t]) async {
+        let running = apps.compactMap(NSRunningApplication.init(processIdentifier:))
+        for app in running {
+            moveName = "Waiting for \(app.localizedName ?? "an app") to quit"
+            _ = app.terminate()
+        }
+        for _ in 0..<60 where running.contains(where: { !$0.isTerminated }) && !stopping {
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        moveName = ""
+    }
+
+    /// The whole Trash, for good. Only after the person confirms.
+    func emptyBin(monitor: Monitor) {
+        guard !emptying && !restoring && !cleaning else { return }
+        guard !isolated else {
+            emptyProblem = "The Trash is never emptied in a test."
+            return
+        }
+        emptying = true
+        emptyProblem = nil
+        Task {
+            let problem = await Finder.empty()
+            emptying = false
+            emptyProblem = problem?.text
+            emptied = problem == nil
+            await monitor.refreshVolume()
+            await countBin()
+        }
+    }
+    func countBin() async { if !isolated { bin = await Finder.count() } }
 
     /// What is left of the shortest time the progress stays on screen.
     private static func shortest(_ spent: Duration) -> Duration? {
@@ -397,7 +497,7 @@ final class LibraryModel {
 
     /// Returns items from the Trash to their original folders and updates the report in place.
     func restore(_ ids: Set<Int64>, monitor: Monitor) {
-        guard !restoring && !busy && !cleaning else { return }
+        guard !restoring && !busy && !cleaning && !emptying && !emptied else { return }
         let targets = report.filter { ids.contains($0.id) && $0.canRestore }
         guard !targets.isEmpty else { return }
         restoring = true

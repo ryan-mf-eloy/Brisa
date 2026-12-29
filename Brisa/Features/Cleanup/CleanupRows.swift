@@ -10,8 +10,13 @@ struct TierCard: View {
     let choose: () -> Void
     @State private var hovering = false
     @Environment(\.still) private var still
+    private var spoken: String {
+        guard let tally else { return tier.label }
+        return "\(tier.label), \(Fmt.items(tally.count)), \(Fmt.bytes(tally.bytes))"
+    }
     var body: some View {
-        let share = whole > 0 ? Double(tally?.bytes ?? 0) / Double(whole) : 0
+        let share: Double = whole > 0 ? Double(tally?.bytes ?? 0) / Double(whole) : 0
+        let size: String = tally.map { Fmt.bytes($0.bytes) } ?? "None"
         Button(action: choose) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 7) {
@@ -19,7 +24,7 @@ struct TierCard: View {
                     Text(tier.label).font(Face.text(13, .bold))
                     Spacer(minLength: 0)
                 }
-                Figure(tally.map { Fmt.bytes($0.bytes) } ?? "—", size: 25)
+                Figure(size, size: 25)
                 Text(tier.reason).secondaryText(11)
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
@@ -38,8 +43,7 @@ struct TierCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hovering = $0 }
-        .accessibilityLabel(
-            tier.label + (tally.map { ", \(Fmt.items($0.count)), \(Fmt.bytes($0.bytes))" } ?? ""))
+        .accessibilityLabel(spoken)
         .accessibilityHint(tier.reason).accessibilityIdentifier("tier-\(tier)")
         .accessibilityAddTraits(active ? .isSelected : [])
     }
@@ -110,7 +114,7 @@ struct CandidateRow: View {
                 HStack(spacing: 12) {
                     ItemIcon(item: item, size: 36)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(name).font(Face.text(14, .bold)).lineLimit(1).truncationMode(.middle)
+                        Text(item.title).font(Face.text(14, .bold)).lineLimit(1).truncationMode(.middle)
                         Text(Fmt.path((item.path as NSString).deletingLastPathComponent, home: model.home))
                             .secondaryText(12).lineLimit(1).truncationMode(.middle)
                     }
@@ -123,10 +127,6 @@ struct CandidateRow: View {
                 }.frame(height: 54).contentShape(Rectangle())
             }.buttonStyle(.plain).help(item.path)
         }.padding(.leading, 6).padding(.trailing, 12).rowSurface(active: focused)
-    }
-    /// With its own icon beside it, an app needs no extension.
-    private var name: String {
-        item.kind == .application ? (item.name as NSString).deletingPathExtension : item.name
     }
 }
 

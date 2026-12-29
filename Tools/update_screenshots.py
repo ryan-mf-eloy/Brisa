@@ -25,7 +25,11 @@ PICTURES = {
     "sensors": "09-sensors-real",
     "processes": "05-processes-detail",
     "network": "04-network",
-    "assistant": "40-assistant",
+    "speed": "78-speed-result",
+    "block": "70-block",
+    "security": "61-security-found",
+    "chat": "74-chat-answer",
+    "connect": "72-connect",
     "menu-bar": "52-menu-panel",
 }
 

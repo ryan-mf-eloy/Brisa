@@ -66,6 +66,13 @@ enum Fmt {
             + (fahrenheit ? "F" : "C")
     }
     static func rate(_ bytes: Double) -> String { Fmt.bytes(Int64(max(0, bytes).rounded())) + "/s" }
+    /// Speed of an internet connection, in bits, as the plans are sold.
+    static func megabits(_ bits: Double) -> String {
+        let mega = max(0, bits) / 1e6
+        let (value, unit) = mega >= 1000 ? (mega / 1000, "Gbps") : (mega, "Mbps")
+        let digits = value >= 100 ? 0 : value >= 10 && unit == "Mbps" ? 0 : unit == "Gbps" ? 2 : 1
+        return value.formatted(.number.precision(.fractionLength(digits)).locale(locale)) + "\u{00A0}" + unit
+    }
     static func rpm(_ value: Double) -> String { count(Int(value.rounded())) + "\u{00A0}rpm" }
     static func time(_ date: Date?) -> String {
         date?.formatted(
@@ -356,6 +363,7 @@ enum PrivacyPane: String {
     case files = "Privacy_FilesAndFolders"
     case disk = "Privacy_AllFiles"
     case apps = "Privacy_AppBundles"
+    case automation = "Privacy_Automation"
     func open() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + rawValue) {
             NSWorkspace.shared.open(url)

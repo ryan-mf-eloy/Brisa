@@ -49,7 +49,10 @@ int br_info(int fd, const char *name, BrisaStat *out) {
     out->bytes = s.st_size;
     out->allocated = s.st_blocks * 512LL;
     out->offline = 0;
+    out->locked = 0;
 #ifdef __APPLE__
+    // Set by macOS on what it protects by itself, and by the person with "Locked" in the Finder.
+    out->locked = !!(s.st_flags & (SF_RESTRICTED | SF_NOUNLINK | SF_IMMUTABLE | UF_IMMUTABLE));
     out->modified = nanos(s.st_mtimespec);
     out->changed = nanos(s.st_ctimespec);
 #ifdef SF_DATALESS
@@ -80,9 +83,8 @@ const char *br_next(DIR *stream, int *error) {
     return NULL;
 }
 
-int br_writable(int parent, const char *name) {
-    return !faccessat(parent, ".", W_OK | X_OK, 0) && !faccessat(parent, name, W_OK, AT_SYMLINK_NOFOLLOW);
-}
+// Taking something out of a folder only asks for permission on the folder. A read-only file goes like any other.
+int br_writable(int parent) { return !faccessat(parent, ".", W_OK | X_OK, 0); }
 
 // Never replaces an existing destination, even if it appears between the check and the rename.
 int br_rename(int from, const char *name, int to, const char *target) {

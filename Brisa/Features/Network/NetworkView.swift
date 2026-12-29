@@ -1,15 +1,22 @@
 import BrisaCore
 import SwiftUI
 
+enum NetworkPane { case status, speed, block }
+
 struct NetworkView: View {
     @Environment(NetworkMonitor.self) private var network
+    @Environment(Router.self) private var router
     @Environment(Monitor.self) private var monitor
     @State private var timeout = false
     @State private var attempt = 0
 
     var body: some View {
+        @Bindable var router = router
         VStack(alignment: .leading, spacing: 0) {
             PageHeader(title: "Network") {
+                Segmented(
+                    label: "Network", options: [(.status, "Status"), (.speed, "Speed test"), (.block, "Block")],
+                    selection: $router.networkPane)
                 AskButton(topic: .network)
                 Button("Network Settings") {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.Network-Settings.extension") {
@@ -17,7 +24,11 @@ struct NetworkView: View {
                     }
                 }.buttonStyle(ActionStyle())
             }
-            if let route = network.route, let now = network.snapshot {
+            if router.networkPane == .speed {
+                SpeedView()
+            } else if router.networkPane == .block {
+                BlockView()
+            } else if let route = network.route, let now = network.snapshot {
                 NetworkStatus(route: route, now: now)
             } else if timeout {
                 EmptyPane(
@@ -258,7 +269,7 @@ private struct AddressCard: View {
                     Task { await network.askOutside() }
                 }.buttonStyle(LinkStyle()).accessibilityIdentifier("public-address")
                 InfoTip(
-                    "Asks cloudflare.com, which sees your address like any site you open. It is the only request Brisa makes, and only when you click."
+                    "Asks cloudflare.com, which sees your address like any site you open. Asked only when you click."
                 )
             }.frame(height: 32)
         }

@@ -52,7 +52,8 @@ final class InventoryTests: XCTestCase {
         let item = try XCTUnwrap(all.items.first { $0.name == "data.dmg" })
         XCTAssertEqual(Set(item.reasons(query.criteria)), [.installer, .old, .large])
         XCTAssertTrue(all.items.first { $0.name == "hollow" }!.canSelect)
-        XCTAssertFalse(all.items.first { $0.name == ".item" }!.canSelect)
+        XCTAssertEqual(all.items.first { $0.name == ".item" }?.care, .hidden)
+        XCTAssertEqual(all.items.first { $0.name == ".item" }?.tier, .high)
         let arcs = try await db.arcs(parent: 0, total: result.bytes)
         XCTAssertEqual(arcs.filter { $0.level == 0 }.reduce(0) { $0 + $1.bytes }, result.bytes)
         let trail = try await db.trail(to: item)
@@ -71,6 +72,8 @@ final class InventoryTests: XCTestCase {
         let f = try Fixture()
         defer { f.clean() }
         let caches = f.home + "/Library/Caches"
+        try f.fm.createDirectory(atPath: caches + "/org.brisa.app", withIntermediateDirectories: true)
+        f.fm.createFile(atPath: caches + "/org.brisa.app/item", contents: nil)
         for origin in ["org.example.app", "com.apple.example"] {
             try f.fm.createDirectory(atPath: caches + "/" + origin, withIntermediateDirectories: true)
             try Data(repeating: 1, count: 30_000).write(to: URL(fileURLWithPath: caches + "/" + origin + "/data"))
@@ -87,8 +90,8 @@ final class InventoryTests: XCTestCase {
         _ = try await db.scan(Scope(home: f.home, roots: [f.folder, caches]))
         let tiers = try await db.tiers(Query())
         let expected: [Tier: [String]] = [
-            .recommended: ["data"], .check: ["app.dmg", "empty.txt"], .high: ["photo.jpg"],
-            .protected: ["data", "secret.key"],
+            .recommended: ["data"], .check: ["app.dmg", "data", "empty.txt"], .high: ["photo.jpg", "secret.key"],
+            .protected: ["item"],
         ]
         for tier in Tier.allCases {
             var query = Query()
@@ -103,7 +106,8 @@ final class InventoryTests: XCTestCase {
         XCTAssertEqual(tiers[.recommended]?[.cache]?.eligible, 1)
         XCTAssertEqual(tiers[.check]?[.installer]?.count, 1)
         XCTAssertEqual(tiers[.check]?[.empty]?.count, 1)
-        XCTAssertEqual(tiers[.high]?[.old]?.count, 1)
+        XCTAssertEqual(tiers[.check]?[.cache]?.count, 1)
+        XCTAssertEqual(tiers[.high]?[.old]?.count, 2)
         XCTAssertEqual(tiers[.protected]?[.all]?.eligible, 0)
         var recommended = Query()
         recommended.tier = .recommended
@@ -125,12 +129,12 @@ final class InventoryTests: XCTestCase {
         let list = try await db.children(roots.items[0].id)
         XCTAssertEqual(list.count, 2)
         XCTAssertEqual(list.items.filter { $0.kind == .file }.count, 1)
-        XCTAssertFalse(list.items.first { $0.kind == .file }!.canSelect)
+        XCTAssertEqual(list.items.first { $0.kind == .file }?.care, .shared)
         let items = try await db.candidates(Query())
         let review = try XCTUnwrap(Review(items: items.items, criteria: Criteria(), scope: f.scope, scan: scan))
         try f.fm.moveItem(atPath: f.folder + "/folder", toPath: f.home + "/outside")
         try f.fm.createSymbolicLink(atPath: f.folder + "/folder", withDestinationPath: f.home + "/outside")
-        let service = TrashService(allowed: { _, _ in true }, move: { _ in
+        let service = TrashService(allowed: { _, _ in .free }, move: { _ in
                 XCTFail("link followed")
                 return nil
             })
@@ -154,7 +158,7 @@ final class InventoryTests: XCTestCase {
         try f.file("folder/new")
         let destination = URL(fileURLWithPath: f.home).appendingPathComponent("test-trash")
         let service = TrashService(
-            allowed: { _, _ in true },
+            allowed: { _, _ in .free },
             move: { url in
                 if url.lastPathComponent == "error" { throw CocoaError(.fileWriteNoPermission) }
                 XCTAssertEqual(url.lastPathComponent, "ok")
@@ -202,13 +206,13 @@ final class InventoryTests: XCTestCase {
         }
         let db = try FileIndex()
         let scope = Scope(home: f.home, roots: [apps, cache])
-        let result = try await db.scan(scope, allowed: { _, _ in true })
+        let result = try await db.scan(scope, allowed: { _, _ in .free })
         let items = try await db.candidates(Query()).items
         XCTAssertEqual(items.count, 3)
-        XCTAssertEqual(items.filter(\.canSelect).count, 2)
+        XCTAssertTrue(items.allSatisfy(\.canSelect))
         let app = try XCTUnwrap(items.first { $0.kind == .application })
         let review = try XCTUnwrap(Review(items: [app], criteria: Criteria(), scope: scope, scan: result))
-        let service = TrashService(allowed: { _, _ in false }, move: { _ in
+        let service = TrashService(allowed: { _, _ in .open }, move: { _ in
                 XCTFail("app blocked")
                 return nil
             })
@@ -253,14 +257,17 @@ final class InventoryTests: XCTestCase {
         let db = try FileIndex()
         let scan = try await db.scan(f.scope)
         let all = try await db.candidates(Query())
-        XCTAssertEqual(all.items.filter(\.canSelect).map(\.name), ["installer.pkg"])
+        // In a folder the person chose, everything is of the person, whatever its name looks like.
+        XCTAssertEqual(Set(all.items.map(\.name)), ["installer.pkg", "data.pem", "old", "config", "Demo.app"])
+        XCTAssertEqual(all.items.filter { $0.tier == .check }.map(\.name), ["installer.pkg", "old"])
+        XCTAssertEqual(all.items.first { $0.name == "Demo.app" }?.kind, .application)
         XCTAssertFalse(all.items.contains { $0.name == "file" || $0.name == "recent" })
-        XCTAssertNil(Review(items: all.items, criteria: Criteria(), scope: f.scope, scan: scan))
+        XCTAssertNotNil(scan.finished)
         var query = Query()
         query.eligibleOnly = true
         query.location = "/"
         let filtered = try await db.candidates(query)
-        XCTAssertEqual(filtered.count, 1)
+        XCTAssertEqual(filtered.count, all.count - 1, "Without a system to ask, apps stay")
         query.location = f.folder + "/sub"
         let hidden = try await db.candidates(query)
         XCTAssertEqual(hidden.count, 0)

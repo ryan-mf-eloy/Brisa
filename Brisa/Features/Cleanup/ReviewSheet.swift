@@ -62,6 +62,12 @@ struct ReviewSheet: View {
                 .init("trash.fill", "Goes to the Trash"), .init("arrow.uturn.backward", "You can undo"),
                 .init("sparkles", "Empty it to free space"),
             ])
+            let holders = AppPolicy.holders(of: final?.items ?? [], caches: review.scope.caches).compactMap(\.localizedName)
+            if !holders.isEmpty {
+                Note(
+                    "\(ListFormatter.localizedString(byJoining: holders)) will be asked to quit first. Save your work there.",
+                    symbol: "exclamationmark.circle", tint: Ink.gold)
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(parts) { part in
@@ -123,8 +129,10 @@ struct ReviewSheet: View {
             HStack(spacing: 12) {
                 ItemIcon(item: item, size: 32)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(item.name).font(Face.text(14, .bold))
+                    Text(item.title).font(Face.text(14, .bold))
                     Text(Fmt.path(item.path, home: review.scope.home)).secondaryText(12).textSelection(.enabled)
+                    // What may be lost is read before it goes, not after.
+                    if item.tier == .high { Text(item.impact).font(Face.text(12)).foregroundStyle(Ink.coral) }
                 }.lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: 4) {
@@ -132,7 +140,7 @@ struct ReviewSheet: View {
                     Text(Fmt.date(item.date)).secondaryText(12)
                 }.fixedSize().frame(minWidth: 92, alignment: .trailing)
             }.opacity(kept ? 1 : 0.4)
-        }.padding(.horizontal, 10).frame(height: 54).rowSurface()
+        }.padding(.horizontal, 10).frame(height: item.tier == .high ? 74 : 54).rowSurface()
             .help(item.path + "\n" + reasons + ". " + item.impact)
     }
 
@@ -183,19 +191,21 @@ struct CleanupReport: View {
     @Environment(LibraryModel.self) private var model
     @Environment(Router.self) private var router
     @Environment(Monitor.self) private var monitor
+    @State private var askBin = false
 
     var body: some View {
         let sent = model.report.filter { $0.state == .moved }
         let restored = model.report.count { $0.state == .restored }
         let kept = model.report.count { $0.state == .refused || $0.state == .stopped }
-        let restorable = Set(model.report.filter(\.canRestore).map(\.id))
+        let restorable = model.emptied ? [] : Set(model.report.filter(\.canRestore).map(\.id))
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 20) {
                 mark(sent: sent.count, restored: restored)
                 VStack(alignment: .leading, spacing: 0) {
                     if !sent.isEmpty {
                         RollingFigure(Fmt.bytes(sent.reduce(0) { $0 + $1.item.bytes }), size: 52)
-                        Text("in the Trash. Empty it to free the space.").secondaryText(14)
+                        Text(model.emptied ? "erased. The Trash is empty." : "in the Trash. Empty it to free the space.")
+                            .secondaryText(14).accessibilityIdentifier("trash-state")
                     } else if restored > 0 {
                         RollingFigure(Fmt.items(restored), size: 52)
                         Text("back in place").secondaryText(14)
@@ -213,6 +223,10 @@ struct CleanupReport: View {
                 }
             }.lineLimit(1).padding(.top, 6)
             if model.report.contains(where: \.denied) { denied }
+            if let problem = model.emptyProblem {
+                Note(problem, symbol: "exclamationmark.triangle", tint: Ink.gold)
+                    .accessibilityIdentifier("empty-problem")
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     // What needs attention first.
@@ -231,6 +245,11 @@ struct CleanupReport: View {
                     NSWorkspace.shared.open(
                         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash"))
                 }.buttonStyle(ActionStyle(quiet: true))
+                if !sent.isEmpty && !model.emptied {
+                    Button(model.emptying ? "Emptying…" : "Empty Trash…") { askBin = true }
+                        .buttonStyle(ActionStyle()).disabled(model.emptying || model.restoring)
+                        .accessibilityIdentifier("empty-trash")
+                }
                 Spacer()
                 Button("Choose folders") {
                     model.reset()
@@ -238,7 +257,7 @@ struct CleanupReport: View {
                 }.buttonStyle(ActionStyle(quiet: true)).disabled(model.restoring)
                 Button("Scan again") { model.scan() }.buttonStyle(ActionStyle(primary: true)).disabled(model.restoring)
             }
-        }
+        }.modifier(EmptyBinAlert(shown: $askBin))
     }
 
     /// Drawn again when the state changes, as after an undo.
@@ -267,7 +286,7 @@ struct CleanupReport: View {
     private func row(_ result: Outcome) -> some View {
         let (symbol, tint, state): (String, Color, String) =
             switch result.state {
-            case .moved: ("checkmark.circle.fill", Ink.mint, "In the Trash")
+            case .moved: ("checkmark.circle.fill", Ink.mint, model.emptied ? "Erased" : "In the Trash")
             case .restored: ("arrow.uturn.backward.circle.fill", Ink.violet, "Restored")
             case .refused: ("exclamationmark.triangle.fill", Ink.coral, "Kept")
             case .stopped: ("pause.circle.fill", Ink.gold, "Not processed")
@@ -281,7 +300,7 @@ struct CleanupReport: View {
                 AppIcon(info: AppInfo.find(result.item.origin), size: 28)
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text(result.item.name).font(Face.text(14, .bold)).lineLimit(1).truncationMode(.middle)
+                Text(result.item.title).font(Face.text(14, .bold)).lineLimit(1).truncationMode(.middle)
                 if let failure = result.failure {
                     // It already says where the item is now.
                     Text(failure).font(Face.text(12)).foregroundStyle(tint == Ink.mint ? Ink.coral : tint)
@@ -293,11 +312,28 @@ struct CleanupReport: View {
             }
             Spacer(minLength: 8)
             Text(Fmt.bytes(result.item.bytes)).font(Face.text(13, .bold)).monospacedDigit()
-            if result.canRestore {
+            if result.canRestore && !model.emptied {
                 Button("Restore") { model.restore([result.id], monitor: monitor) }
                     .buttonStyle(ActionStyle(quiet: true))
                     .disabled(model.restoring).accessibilityLabel("Restore " + result.item.name)
             }
         }.padding(.horizontal, 12).padding(.vertical, 8).rowSurface().help(result.item.path)
+    }
+}
+
+/// The only action of Brisa without a way back, so it says exactly what goes and waits for a clear yes.
+struct EmptyBinAlert: ViewModifier {
+    @Environment(LibraryModel.self) private var model
+    @Environment(Monitor.self) private var monitor
+    @Binding var shown: Bool
+    func body(content: Content) -> some View {
+        content.alert("Empty the Trash?", isPresented: $shown) {
+            Button("Cancel", role: .cancel) {}
+            Button("Erase everything", role: .destructive) { model.emptyBin(monitor: monitor) }
+        } message: {
+            Text(
+                (model.bin.map { "\(Fmt.items($0)) will be erased" } ?? "Everything in the Trash will be erased")
+                    + " for good, including what was there before. You cannot undo this.")
+        }
     }
 }

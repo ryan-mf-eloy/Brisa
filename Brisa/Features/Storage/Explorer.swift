@@ -4,6 +4,7 @@ import SwiftUI
 struct Explorer: View {
     @Environment(LibraryModel.self) private var model
     @Environment(Router.self) private var router
+    @Environment(Guardian.self) private var guardian
     @State private var page = Page()
     @State private var offset = 0
     @State private var arcs = [Arc]()
@@ -22,7 +23,10 @@ struct Explorer: View {
             HStack(spacing: 8) {
                 trail
                 Spacer(minLength: 12)
-                if let item = model.trail.last, model.canReview {
+                if !model.selected.isEmpty {
+                    Button("Review cleanup · " + Fmt.bytes(model.selectedBytes)) { router.go(.cleanup) }
+                        .buttonStyle(ActionStyle(primary: true)).accessibilityIdentifier("review-picked")
+                } else if let item = model.trail.last, model.canReview {
                     Button("Review this folder") { review(item) }.buttonStyle(ActionStyle(quiet: true))
                 }
                 SearchField(placeholder: "Search this level")
@@ -125,6 +129,10 @@ struct Explorer: View {
                 HStack(spacing: 10) {
                     ItemIcon(item: item, size: 22)
                     Text(item.name).font(Face.text(13, .medium)).lineLimit(1).truncationMode(.middle)
+                    if model.selected[item.id] != nil {
+                        Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(Ink.pink)
+                            .accessibilityLabel("Selected for cleanup")
+                    }
                     Spacer(minLength: 8)
                     Text((item.incomplete ? "≥ " : "") + Fmt.bytes(item.bytes)).font(Face.text(13, .bold)).monospacedDigit()
                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(Ink.muted)
@@ -133,8 +141,21 @@ struct Explorer: View {
             }.buttonStyle(.plain).help(item.path)
             Menu {
                 Button("Show in Finder") { show(item) }
-                if model.canReview && !item.reasons(model.query.criteria).isEmpty {
-                    Button("Open in Cleanup") { review(item) }
+                Button("Check for malware") {
+                    router.go(.security)
+                    guardian.check([item.path])
+                }
+                if model.canReview {
+                    if !item.reasons(model.query.criteria).isEmpty { Button("Open in Cleanup") { review(item) } }
+                    Divider()
+                    if model.selected[item.id] != nil {
+                        Button("Take out of the cleanup") { model.pick(item, false) }
+                    } else if item.canSelect {
+                        Button("Select for cleanup") { model.pick(item, true) }
+                    } else {
+                        // Why it has to stay, in the place where the person looks for the action.
+                        Button(item.impact) {}.disabled(true)
+                    }
                 }
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.muted)

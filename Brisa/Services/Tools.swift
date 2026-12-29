@@ -1,0 +1,275 @@
+import AppKit
+import BrisaCore
+import Observation
+import os
+
+/// Runs a program of the system and waits for its answer. Arguments go one by one, never through a shell.
+final class Command: @unchecked Sendable {
+    struct Answer: Sendable {
+        let status: Int32
+        let out, error: String
+    }
+    private let lock = NSLock()
+    private let process = Process()
+    private var stopped = false
+
+    static func run(
+        _ program: String, _ arguments: [String], input: String? = nil, folder: URL? = nil,
+        environment: [String: String]? = nil, line: (@Sendable (String) -> Void)? = nil
+    ) async -> Answer {
+        let command = Command()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { next in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    next.resume(
+                        returning: command.wait(
+                            program, arguments, input: input, folder: folder, environment: environment, line: line))
+                }
+            }
+        } onCancel: {
+            command.stop()
+        }
+    }
+
+    /// Never on the main thread.
+    static func wait(_ program: String, _ arguments: [String]) -> Answer {
+        Command().wait(program, arguments, input: nil, folder: nil, environment: nil, line: nil)
+    }
+
+    private func stop() {
+        lock.withLock {
+            stopped = true
+            if process.isRunning { process.terminate() }
+        }
+    }
+
+    private func wait(
+        _ program: String, _ arguments: [String], input: String?, folder: URL?, environment: [String: String]?,
+        line: (@Sendable (String) -> Void)?
+    ) -> Answer {
+        let out = Pipe()
+        let error = Pipe()
+        let source = Pipe()
+        process.executableURL = URL(fileURLWithPath: program)
+        process.arguments = arguments
+        process.standardOutput = out
+        process.standardError = error
+        process.standardInput = input == nil ? FileHandle.nullDevice : source
+        if let folder { process.currentDirectoryURL = folder }
+        if let environment { process.environment = environment }
+        let problem: String? = lock.withLock {
+            guard !stopped else { return "Stopped" }
+            do {
+                try process.run()
+                return nil
+            } catch { return error.localizedDescription }
+        }
+        if let problem { return Answer(status: -1, out: "", error: problem) }
+        if let input {
+            let handle = source.fileHandleForWriting
+            // A program that ends early would otherwise end Brisa too, with a signal.
+            _ = fcntl(handle.fileDescriptor, F_SETNOSIGPIPE, 1)
+            DispatchQueue.global(qos: .userInitiated).async {
+                try? handle.write(contentsOf: Data(input.utf8))
+                try? handle.close()
+            }
+        }
+        // Both are read at the same time: a full pipe would stop the program for ever.
+        let late = OSAllocatedUnfairLock(initialState: Data())
+        let group = DispatchGroup()
+        let failures = error.fileHandleForReading
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let data = (try? failures.readToEnd()) ?? nil
+            late.withLock { $0 = data ?? Data() }
+            group.leave()
+        }
+        var all = Data()
+        var rest = Data()
+        while case let part = out.fileHandleForReading.availableData, !part.isEmpty {
+            all.append(part)
+            guard let line else { continue }
+            rest.append(part)
+            while let end = rest.firstIndex(of: 10) {
+                line(String(decoding: rest[rest.startIndex..<end], as: UTF8.self))
+                rest = Data(rest[rest.index(after: end)...])
+            }
+        }
+        group.wait()
+        process.waitUntilExit()
+        return Answer(
+            status: process.terminationStatus, out: String(decoding: all, as: UTF8.self),
+            error: String(decoding: late.withLock { $0 }, as: UTF8.self))
+    }
+}
+
+/// A short text for the person, about something that did not happen.
+struct Problem: LocalizedError, Sendable, Equatable {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var errorDescription: String? { text }
+}
+
+/// What only the Finder may do: move an app of the administrator, with the password, and empty the Trash.
+enum Finder {
+    static let trashing = [
+        "tell application \"Finder\" to set gone to (delete (POSIX file (item 1 of argv) as alias)) as alias",
+        "return POSIX path of gone",
+    ]
+    static let emptying = [
+        "tell application \"Finder\"", "if (count items of trash) > 0 then empty trash", "repeat 20 times",
+        "if (count items of trash) = 0 then exit repeat", "delay 0.5", "end repeat", "return count items of trash",
+        "end tell",
+    ]
+    /// The path goes as an argument, never inside the script.
+    static func script(_ lines: [String]) -> [String] {
+        (["on run argv", "with timeout of 900 seconds"] + lines + ["end timeout", "end run"]).flatMap { ["-e", $0] }
+    }
+    private static func ask(_ lines: [String], _ arguments: [String] = []) -> Command.Answer {
+        Command.wait("/usr/bin/osascript", script(lines) + arguments)
+    }
+
+    private static func problem(_ answer: Command.Answer) -> Problem? {
+        guard answer.status != 0 else { return nil }
+        if answer.error.contains("-1743") {
+            return Problem("Allow Brisa to use the Finder in Privacy & Security › Automation.")
+        }
+        if answer.error.contains("-128") { return Problem("You cancelled it.") }
+        return Problem("The Finder did not do it.")
+    }
+
+    static func trash(_ url: URL) throws -> URL? {
+        let answer = ask(trashing, [url.path])
+        if let problem = problem(answer) { throw problem }
+        let path = answer.out.trimmingCharacters(in: .whitespacesAndNewlines)
+        return path.hasPrefix("/") ? URL(fileURLWithPath: path) : nil
+    }
+
+    /// How many items wait in the Trash. Only when the Finder already accepts Brisa, so it never opens a question.
+    static func count() async -> Int? {
+        await Task.detached(priority: .utility) {
+            guard Permissions.finder(ask: false) == .on else { return nil }
+            let answer = ask(["tell application \"Finder\" to return count items of trash"])
+            return Int(answer.out.trimmingCharacters(in: .whitespacesAndNewlines))
+        }.value
+    }
+
+    static func empty() async -> Problem? {
+        await Task.detached(priority: .userInitiated) {
+            let answer = ask(emptying)
+            if let problem = problem(answer) { return problem }
+            let left = Int(answer.out.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+            return left == 0 ? nil : Problem("The Finder kept \(left == 1 ? "1 item" : "\(left) items") in the Trash. Something may be using it.")
+        }.value
+    }
+}
+
+/// The way to the Trash for one item. The Finder is asked only when the item belongs to the administrator.
+enum Mover {
+    static func move(_ url: URL, elevated: Bool = false) throws -> URL? {
+        do {
+            var target: NSURL?
+            try FileManager.default.trashItem(at: url, resultingItemURL: &target)
+            return target as URL?
+        } catch let error as CocoaError
+            where [.fileWriteNoPermission, .fileReadNoPermission].contains(error.code)
+            && (elevated || url.path.hasPrefix("/Applications/"))
+        {
+            return try Finder.trash(url)
+        }
+    }
+}
+
+/// Runs a script with the password of the administrator, asked by macOS. Brisa never sees it.
+enum Administrator {
+    static let lines = [
+        "-e", "on run argv", "-e",
+        "do shell script (item 1 of argv) with prompt (item 2 of argv) with administrator privileges", "-e", "end run",
+    ]
+    static func run(_ script: String, reason: String) async -> Problem? {
+        let answer = await Command.run("/usr/bin/osascript", lines + [script, reason])
+        guard answer.status != 0 else { return nil }
+        if answer.error.contains("-128") { return Problem("Nothing changed. The password was not given.") }
+        let detail = answer.error.split(separator: "\n").last.map(String.init) ?? ""
+        return Problem("macOS did not accept the change. " + detail.prefix(160))
+    }
+}
+
+/// What Brisa may do on this Mac, as macOS tells it. Nothing here opens a question by itself.
+@MainActor @Observable final class Permissions {
+    enum State { case on, off, ask }
+    static let seen = "permissionsSeen"
+    /// The person knows and does not want to be reminded.
+    static let quiet = "permissionsQuiet"
+    private(set) var disk = State.off
+    private(set) var finder = State.ask
+    private(set) var folders = State.ask
+    private(set) var asking = false
+    private let isolated: Bool
+
+    init() {
+        #if DEBUG
+            isolated = ProcessInfo.processInfo.environment["BRISA_TEST_HOME"] != nil
+        #else
+            isolated = false
+        #endif
+    }
+
+    /// The most useful one. Without it, macOS hides folders of other apps, the Trash and more.
+    var missing: Bool { disk != .on }
+
+    /// Shown by itself only the first time the app opens.
+    var first: Bool { !isolated && missing && !UserDefaults.standard.bool(forKey: Self.seen) }
+
+    func refresh() async {
+        let (disk, finder) = await Task.detached(priority: .utility) { (Self.readsEverything(), Self.finder(ask: false)) }.value
+        self.disk = disk ? .on : .off
+        self.finder = finder
+        if disk {
+            folders = .on
+        } else if folders == .off {
+            // Already decided once, so reading again asks nothing and shows a change made in System Settings.
+            folders = await Self.readsFolders() ? .on : .off
+        }
+    }
+
+    private nonisolated static func readsFolders() async -> Bool {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return await Task.detached(priority: .userInitiated) {
+            ["Downloads", "Documents", "Desktop"].allSatisfy {
+                (try? FileManager.default.contentsOfDirectory(atPath: home + "/" + $0)) != nil
+            }
+        }.value
+    }
+
+    /// The register of permissions itself opens only for apps with full access. Trying it asks nothing.
+    private nonisolated static func readsEverything() -> Bool {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let handle = open(home + "/Library/Application Support/com.apple.TCC/TCC.db", O_RDONLY | O_CLOEXEC)
+        guard handle >= 0 else { return false }
+        close(handle)
+        return true
+    }
+
+    nonisolated static func finder(ask: Bool) -> State {
+        let target = NSAppleEventDescriptor(bundleIdentifier: "com.apple.finder")
+        guard let address = target.aeDesc else { return .ask }
+        let status = AEDeterminePermissionToAutomateTarget(address, typeWildCard, typeWildCard, ask)
+        return status == noErr ? .on : status == OSStatus(errAEEventNotPermitted) ? .off : .ask
+    }
+
+    func askFinder() async {
+        if finder == .off { return PrivacyPane.automation.open() }
+        asking = true
+        finder = await Task.detached(priority: .userInitiated) { Self.finder(ask: true) }.value
+        asking = false
+    }
+
+    /// Reading a folder is what makes macOS ask.
+    func askFolders() async {
+        if folders == .off { return PrivacyPane.files.open() }
+        asking = true
+        folders = await Self.readsFolders() ? .on : .off
+        asking = false
+    }
+}

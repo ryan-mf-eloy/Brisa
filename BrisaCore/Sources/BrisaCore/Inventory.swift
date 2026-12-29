@@ -55,9 +55,49 @@ public enum Tier: Int, Sendable, CaseIterable, Identifiable {
     public var categories: [Category] {
         switch self {
         case .recommended: [.cache]
-        case .check: [.installer, .empty]
-        case .high: [.apps, .large, .old]
+        case .check: [.cache, .installer, .empty]
+        case .high: [.apps, .large, .old, .installer, .empty]
         case .protected: [.all]
+        }
+    }
+}
+
+/// What makes an item special. The first ones stop the removal, because the Mac or another person would lose something.
+/// The others only warn: the item is of the person, and the decision too.
+public enum Care: Int, Sendable, CaseIterable {
+    case none
+    // Stays, whatever the person asks.
+    case unread, system, others, closed, account, brisa, contains
+    // Can go, with a warning.
+    case open, used, apple, unknown, secret, partial, project, hidden, synced, shared, support, admin, library, folder
+
+    public var blocks: Bool { (Care.unread.rawValue...Care.contains.rawValue).contains(rawValue) }
+
+    /// One sentence for the person.
+    var text: String {
+        switch self {
+        case .none: ""
+        case .unread: "Not fully read, so it stays. Give Brisa more access and scan again."
+        case .system: "macOS needs it or keeps it locked."
+        case .others: "It belongs to another user or to the administrator."
+        case .closed: "Its folder does not let anything out. Choose the folder itself."
+        case .account: "Part of your account. Apps or passwords would stop working."
+        case .brisa: "It is part of Brisa."
+        case .contains: "Something inside has to stay. Open it and choose item by item."
+        case .open: "The app is open. Brisa asks it to quit first."
+        case .used: "A program that runs in the background uses it. It may work slower or download it again."
+        case .apple: "Cache of macOS or of an Apple app. It is created again, and may be slower for a while."
+        case .unknown: "Brisa could not tell which app made it."
+        case .secret: "May hold keys or passwords. You could lose access to something."
+        case .partial: "An unfinished download. If it is still going, it will fail."
+        case .project: "Part of a project with version control. Changes not sent yet would be lost."
+        case .hidden: "A hidden item, usually settings of a program."
+        case .synced: "Kept in the cloud. It also leaves your other devices."
+        case .shared: "Another copy uses the same space, so little or nothing is freed."
+        case .support: "Data of an app. It may lose settings or history."
+        case .admin: "Asks for the administrator password."
+        case .library: "Everything inside goes too, like photos or projects."
+        case .folder: "The whole folder goes, with everything inside."
         }
     }
 }
@@ -80,8 +120,7 @@ public struct Entry: Identifiable, Sendable, Equatable {
     public let logical: Int64
     public let risk: Risk
     public let cache, empty, installer, incomplete: Bool
-    /// Inside a folder under version control. Shown for reference, never offered for removal.
-    public let project: Bool
+    public let care: Care
     /// First folder below the cache root, usually the bundle identifier of the owner.
     public let origin: String
     let device, inode, modified, changed, owner, links: Int64
@@ -91,11 +130,13 @@ public struct Entry: Identifiable, Sendable, Equatable {
         let ext = (path as NSString).pathExtension
         return kind == .file && !ext.isEmpty ? ext.uppercased() : kind.label
     }
-    public var canSelect: Bool { risk != .protected && !incomplete }
+    /// The size of an app may be partly hidden and it still goes as one thing. A folder may hide something that stays.
+    public var canSelect: Bool { risk != .protected && (!incomplete || kind == .application) }
     public var tier: Tier {
         if !canSelect { return .protected }
-        if cache { return .recommended }
-        return installer || empty ? .check : .high
+        if cache { return care == .none ? .recommended : .check }
+        // A sensitive or shared item is never just a leftover, even when it is empty.
+        return (installer || empty || care == .partial) && [.none, .partial].contains(care) ? .check : .high
     }
     public func reasons(_ criteria: Criteria) -> [Category] {
         var result: [Category] = []
@@ -111,30 +152,11 @@ public struct Entry: Identifiable, Sendable, Equatable {
     }
 
     public var impact: String {
-        if !canSelect {
-            if incomplete { return "Not fully read, so it stays." }
-            if links > 1 && kind == .file {
-                return "Shares its space with another file."
-            }
-            if kind == .application {
-                return "This app is open, protected or not identified."
-            }
-            if project {
-                return "Part of a version-controlled project."
-            }
-            let ext = (path as NSString).pathExtension.lowercased()
-            if CleanupPolicy.sensitive.contains(ext) {
-                return "May hold keys or credentials."
-            }
-            if CleanupPolicy.partial.contains(ext) {
-                return "May be a download in progress."
-            }
-            if cache { return "In use, protected or of unknown origin." }
-            return "Its location, type, permissions or cloud sync prevent removal."
+        if incomplete { return Care.unread.text }
+        if kind == .application && !care.blocks {
+            return "Uninstalls the app. Its data stays." + (care == .none ? "" : " " + care.text)
         }
-        if kind == .application {
-            return "Uninstalls the app. Its data stays."
-        }
+        if care != .none { return care.text }
         if cache { return "The app may download this again." }
         if empty { return "Empty, but it may still have a purpose." }
         if installer { return "You may need to download it again." }
@@ -182,6 +204,7 @@ public struct ProgressInfo: Sendable {
     public var denied = 0
     public var issues: [String] = []
     public var path = ""
+    public var started: Date?
     public var finished: Date?
     public var cancelled = false
     public init() {}
@@ -232,7 +255,7 @@ public struct Scope: Sendable {
         }
         self.roots = deep ? ["/"] : result
     }
-    static func valid(_ path: String) -> Bool {
+    public static func valid(_ path: String) -> Bool {
         path.hasPrefix("/") && !path.contains("\0") && !path.contains("//")
             && !path.split(separator: "/").contains { $0 == ".." || $0 == "." }
     }
@@ -242,6 +265,8 @@ public struct Scope: Sendable {
     public func includes(_ path: String) -> Bool { roots.contains(where: { Self.inside(path, $0) }) }
 }
 
+/// The rule that decides what may leave. It keeps what the Mac, the account or another person needs. Everything else is
+/// of the person: it can be chosen, and what deserves a warning says why.
 public enum CleanupPolicy {
     static let packages: Set<String> = [
         "app", "appex", "bundle", "framework", "plugin", "kext", "photoslibrary", "photolibrary", "musiclibrary",
@@ -249,57 +274,86 @@ public enum CleanupPolicy {
         "backupbundle", "rtfd", "pkg", "playground",
     ]
     static let installers: Set<String> = ["dmg", "pkg", "mpkg"]
-    static let reserved: Set<String> = [
-        "library", "system", "applications", "backups.backupdb", "keychains",
-        "mobile documents", "cloudstorage", "icloud drive", "node_modules", "application support", "preferences",
-        "containers", "group containers", "mail", "messages", "onedrive", "dropbox", "google drive",
-    ]
     static let sensitive: Set<String> = [
         "key", "pem", "p12", "pfx", "kdb", "kdbx", "keychain", "keychain-db", "mobileprovision", "cer", "p8",
         "ppk", "jks", "keystore", "gpg", "pgp", "asc", "ovpn", "agilekeychain", "opvault", "1pux", "wallet",
     ]
     static let partial: Set<String> = ["crdownload", "part", "partial", "download", "opdownload", "aria2"]
+    static let libraries: Set<String> = [
+        "photoslibrary", "photolibrary", "musiclibrary", "imovielibrary", "fcpbundle", "sparsebundle", "backupbundle",
+    ]
+    static let synced: Set<String> = ["onedrive", "dropbox", "google drive", "icloud drive"]
+    static let secrets: Set<String> = [".ssh", ".gnupg", ".aws", ".kube", ".password-store"]
+    /// Folders macOS creates for each person. What is inside can go, the folder itself cannot.
+    static let standard: Set<String> = [
+        "library", "desktop", "documents", "downloads", "movies", "music", "pictures", "public", "applications", ".trash",
+    ]
+    /// The only parts of the personal Library where something can be chosen. The others hold passwords, mail, messages,
+    /// settings and what macOS itself writes.
+    static let open: Set<String> = ["caches", "logs", "developer", "application support"]
+    /// Names Apple uses in Application Support without its prefix.
+    static let appleSupport: Set<String> = [
+        "addressbook", "callhistorydb", "callhistorytransactions", "clouddocs", "crashreporter", "dock", "facetime",
+        "icloud", "knowledge", "networkserviceproxy", "syncservices", "accounts", "biome", "fileprovider",
+    ]
 
-    static func risk(
+    static func judge(
         _ path: String, _ stat: BrisaStat, kind: Kind, empty: Bool, cache: Bool,
         scope: Scope, writable: Bool, project: Bool = false
-    ) -> Risk {
-        guard writable, Scope.valid(path), scope.includes(path), !scope.roots.contains(path),
-            stat.owner == Int64(getuid()), stat.offline == 0, stat.regular == 0 || stat.links == 1
-        else { return .protected }
-        let parent = (path as NSString).deletingLastPathComponent
+    ) -> (risk: Risk, care: Care) {
+        let care = care(path, stat, kind: kind, empty: empty, scope: scope, writable: writable, project: project)
+        if care.blocks { return (.protected, care) }
+        return (cache || (empty && care == .none) ? .moderate : .high, care)
+    }
+
+    private static func care(
+        _ path: String, _ stat: BrisaStat, kind: Kind, empty: Bool, scope: Scope, writable: Bool, project: Bool
+    ) -> Care {
+        guard Scope.valid(path), scope.includes(path), !scope.roots.contains(path), stat.locked == 0 else {
+            return .system
+        }
+        let mine = stat.owner == Int64(getuid())
         let name = (path as NSString).lastPathComponent.lowercased()
-        if kind == .application {
-            guard ["/Applications", scope.home + "/Applications"].contains(parent),
-                !name.hasPrefix("."), name != "brisa.app"
-            else { return .protected }
-            return .high
+        let applications = path.hasPrefix("/Applications/")
+        if kind == .application, applications || path.hasPrefix(scope.home + "/Applications/") {
+            if name == "brisa.app" { return .brisa }
+            // Apps from the App Store and from some installers belong to the administrator, who may remove them.
+            return mine && writable ? .none : applications ? .admin : .others
+        }
+        guard path.hasPrefix(scope.home + "/") else {
+            // Extras beside an app, as manuals and samples. Outside, the disk belongs to macOS and to installed tools.
+            guard applications else { return .system }
+            return mine && writable ? (kind == .directory && !empty ? .folder : .none) : .others
+        }
+        guard mine else { return .others }
+        guard writable else { return .closed }
+        let parts = path.dropFirst(scope.home.count + 1).lowercased().split(separator: "/").map(String.init)
+        if parts.count == 1 && standard.contains(parts[0]) { return .account }
+        if parts[0] == ".trash" { return .system }
+        if parts[0] == "library" {
+            guard parts.count >= 3, open.contains(parts[1]) else { return .account }
+            let owner = parts[2]
+            if owner.hasPrefix("org.brisa.") { return .brisa }
+            switch parts[1] {
+            case "caches":
+                if kind == .directory && !empty { return .folder }
+                if owner.hasPrefix("com.apple.") { return .apple }
+                let private_ = ["cookies", "login data", "history", "bookmarks", "preferences"].contains(name)
+                return owner.contains(".") && parts.count >= 4 && !private_ ? .none : .unknown
+            case "application support":
+                return owner.hasPrefix("com.apple.") || appleSupport.contains(owner) ? .account : .support
+            default: return kind == .directory && !empty ? .folder : .none
+            }
         }
         let ext = (name as NSString).pathExtension
-        guard !project, kind == .file || (kind == .directory && empty), !sensitive.contains(ext),
-            !partial.contains(ext)
-        else { return .protected }
-        let base = cache ? scope.caches : scope.home
-        guard path.hasPrefix(base + "/") else { return .protected }
-        let parts = path.dropFirst(base.count + 1).lowercased().split(separator: "/").map(String.init)
-        guard parts.count >= 2,
-            !parts.contains(where: { $0.hasPrefix(".") || reserved.contains($0) }),
-            // The first folder of a cache is an identifier, which may end in ".app" without being a package.
-            !parts.dropFirst(cache ? 1 : 0).dropLast().contains(where: {
-                packages.contains(($0 as NSString).pathExtension)
-            })
-        else { return .protected }
-        if cache {
-            guard parts[0].contains("."), !parts[0].hasPrefix("com.apple."),
-                !parts[0].hasPrefix("org.brisa."), kind == .file,
-                !["cookies", "login data", "history", "bookmarks", "preferences"].contains(name)
-            else { return .protected }
-            return .moderate
-        }
-        let defaults = ["Downloads", "Documents", "Desktop"].map { scope.home + "/" + $0 }
-        let chosen =
-            !scope.deep && scope.roots.contains { $0.hasPrefix(scope.home + "/") && path.hasPrefix($0 + "/") }
-        guard chosen || defaults.contains(where: { path.hasPrefix($0 + "/") }) else { return .protected }
-        return empty ? .moderate : .high
+        if sensitive.contains(ext) && kind != .package || parts.contains(where: secrets.contains) { return .secret }
+        if parts.contains(where: synced.contains) { return .synced }
+        if project { return .project }
+        if kind == .file && partial.contains(ext) { return .partial }
+        if parts.contains(where: { $0.hasPrefix(".") }) { return .hidden }
+        if stat.regular != 0 && stat.links > 1 { return .shared }
+        if kind == .package && libraries.contains(ext) { return .library }
+        if kind == .package || (kind == .directory && !empty) { return .folder }
+        return .none
     }
 }

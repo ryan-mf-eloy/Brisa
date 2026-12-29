@@ -4,9 +4,12 @@ What changed since `main` at `3981b11`, keeping the architecture, the identity a
 
 ## Cleanup and protection
 
-- **More is protected** — credentials (`.ovpn`, `.gpg` and others), downloads in progress, files of Git, Mercurial or Subversion projects and items synced with iCloud can no longer be selected.
+- **Your files, your choice** — anything of the person can be selected, from an open app to a whole folder. Keys, downloads in progress, Git, Mercurial or Subversion projects, libraries and synced items say what may be lost, and are never recommended or selected in bulk. Only what macOS, the account or another user needs stays, and the item says why.
+- **Open apps** — Brisa asks them to quit before moving their items. What is still open stays.
+- **Nothing unseen** — a folder chosen whole waits for another scan if something inside is newer than the last one.
+- **Empty Trash** — offered at the end of a cleanup and before a search, with a confirmation that says it is for good.
 - **Search without leaving** — Cleanup finds what can go by itself. Storage remains for exploring the disk and choosing other folders.
-- **Advice first** — what was found is split into Recommended, Check first, High risk and Protected, and each group into kinds. Recommended has only cache of closed apps. One click selects it, and the rules that protect files are the same as before.
+- **Advice first** — what was found is split into Recommended, Check first, High risk and Protected, and each group into kinds. Recommended has only cache of closed apps that did not come from Apple. One click selects it.
 - **Icons people know** — apps, folders and files show the icon of the Finder. Preview opens a file without leaving Brisa.
 - **Cache by app** — files are grouped by the app that owns them, with its name and icon when it is installed. A whole app can be selected, or its files opened.
 - **Predictable selection** — nothing starts selected. Select all exists only for cache, empty items and installers. Clearing filters clears nothing else. If a new limit removes items from the selection, Brisa says how many.
@@ -33,13 +36,29 @@ What changed since `main` at `3981b11`, keeping the architecture, the identity a
 
 - Local addresses, router, DNS, speed in real time, total since startup and the Wi-Fi signal.
 - A VPN is recognized by its tunnel, with its name when macOS has one, and Brisa says whether it carries all the traffic or only a part.
-- The public address is asked to Cloudflare only after a click. It is the only request the app makes.
+- The public address is asked to Cloudflare only after a click. The other requests are the speed test and the chat, also after a click.
+
+- **Speed test** measures download, upload and response with the tool of macOS, shows the speed while it runs and says what the connection is good for.
+- **Block** closes sites, addresses and ranges for the whole Mac. The list is applied at once, with one password, and removing it leaves the files as they were. What the connection needs is refused.
+
+## Security
+
+- **Quick, full or chosen scan** of apps, folders and files, with the malware rules that Apple keeps on the Mac, the signature of each app and the items that open by themselves. ClamAV joins in for chosen items when it is installed.
+- **Archives, installers and disk images** are opened, read and closed again, without running anything.
+- **Protections of macOS** — Gatekeeper, System Integrity Protection, FileVault and the Firewall show whether they are on.
+- **Honest results.** The screen says how many rules were used, what was not read and that a clean result is not a proof.
+- Nothing leaves the Mac, and nothing moves without a confirmation.
 
 ## Assistant
 
-- **Ask AI** prepares a question with the chosen readings, shows the whole text and opens Claude, ChatGPT or Gemini with the account the person already has.
-- **Live readings** let the assistant ask Brisa through MCP, with four tools that only read.
-- Answers do not appear inside Brisa. Google forbids and Anthropic restricts other apps from using the plan of a person, as explained in the [architecture](ARCHITECTURE.md#assistants-and-accounts).
+- **Chat** answers inside Brisa, with the readings of the moment. It uses the ChatGPT plan, through Codex, or a key of Claude, OpenAI or Gemini, kept in the Keychain. Suggestions become buttons that open the right place, and only the person acts.
+- **Other apps** prepares a question with the chosen readings, shows the whole text and opens Claude, ChatGPT or Gemini with the account the person already has.
+- **Connect** adds Brisa to the Claude app, Claude Code, ChatGPT and Codex, Antigravity or Gemini CLI with one click, as an MCP tool that only reads, and takes it out the same way.
+- The plans of Claude and Gemini cannot be used by the chat. Their companies do not allow it, as explained in the [architecture](ARCHITECTURE.md#assistants-and-accounts).
+
+## Permissions
+
+- The first time it opens, Brisa explains what each permission is for, with a button for each. It works without them, and reminds in the overview until the person says otherwise.
 
 ## Menu bar
 
@@ -71,14 +90,19 @@ The rules are in the [visual language](DESIGN_SYSTEM.md).
 |---|---|---|
 | Debug and Release builds of the app | macOS 15.8, Xcode 16.4 | Approved. The original version did not build |
 | Release app open for 20 seconds | macOS 15.8 | Stays open |
-| App, real Trash, metrics and network against the system, stopping programs, sensors, assistant tools, fonts, sounds and gauge geometry | macOS 15.8 | 52 tests, 0 failures |
-| Interface with motion on: screens, temperature, cleanup, undo, keyboard, assistant, menu bar without the window, cancellation and error | macOS 15.8 | 7 tests, 0 failures |
+| App, real Trash, asking an open app to quit, metrics and network against the system, stopping programs, sensors, assistant tools, malware rules of the machine, archives, installers and disk images, signatures, a real browser without false alarms, Keychain, connection, chat, blocking, fonts, sounds and gauge geometry | macOS 15.8 | 75 tests, 0 failures |
+| Interface with motion on: screens, temperature, cleanup, undo, keyboard, assistant, choosing a folder, malware scan, blocking, connection, chat, speed test, permissions, menu bar without the window, cancellation and error | macOS 15.8 | 11 tests, 0 failures |
+| Blocking a site and an address on the real files, loading the list again and undoing it | macOS 15.8 | Both stop answering, the rest works, and the files end as they were |
+| Rules of XProtect 5287 | macOS 15.8 | 222 rules used and 5 left out. A program of 1.3 MB in 9 to 16 ms, and no false alarm in the programs of macOS or in Firefox: 446 MB in 19 s on Apple Silicon and 53 s on Intel |
+| The Finder moves a file with the script of the app and gives it back | macOS 15.8 | Approved |
 | Release app opened as an assistant tool | macOS 15.8 | Answers the messages of the protocol |
-| Core in Debug and Release | macOS 15.8 | 47 tests in each, 0 failures |
-| Core in Debug | Ubuntu 24.04, Swift 6 | 47 tests, 0 failures |
+| Core in Debug and Release | macOS 15.8 | 78 tests in each, 0 failures |
+| Core in Debug | Ubuntu 24.04, Swift 6 | 78 tests, 0 failures. Two of them only run in the validation |
+| Assistants open the Release app | macOS 15.8 | Claude Code 2.1 and Gemini CLI 0.74 say that Brisa is connected. Codex 0.180 lists it |
+| Malware engine against YARA 4.5.4, with 558 random rules on 480 random files | Ubuntu 24.04 | The same answer in every file |
 | Scan of 302 thousand synthetic items | Ubuntu 24.04 | 13 s to read. Each query in up to 0.35 s |
 
-The macOS lines are valid for Apple Silicon and Intel, both on virtual machines. Latest complete run: [52577877624](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52577877624), at commit `25d7e4d`.
+The macOS lines are valid for Apple Silicon and Intel, both on virtual machines. Latest complete runs: Intel in [52620976951](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52620976951), at commit `eb2a31d`, and Apple Silicon in [52616080089](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52616080089), at commit `47030d1`. Between them only the priority of the malware scan and two waits of the tests changed.
 
 The screens are in the [visual review](VISUAL_REVIEW.md). Every cleanup test uses files created by the test in temporary folders. The items sent to the Trash came back by restoring. No personal file was scanned or removed.
 
@@ -88,6 +112,8 @@ The screens are in the [visual review](VISUAL_REVIEW.md). Every cleanup test use
 - Bulk selection goes up to 50 thousand items at a time. Brisa says when it reaches the limit.
 - Keyboard navigation in the folder chart depends on the keyboard access of macOS. The list has the same information.
 - The app is not signed for distribution or notarized. Build it with Xcode.
+- A site that is blocked covers its usual names and the ones known for popular sites. Others have to be added. iCloud Private Relay, a VPN or a proxy may go around it.
+- The malware scan runs when asked. It does not watch the Mac all the time, and leaves out pictures, video and documents above 20 MB, programs above 600 MB, archives above 2 GB and the ones with a password. It opens one archive inside another, and not more.
 - There is a small interval between the last check and the move. Avoid changing the same folder during a cleanup.
 
 ## What could not be validated
@@ -95,10 +121,14 @@ The screens are in the [visual review](VISUAL_REVIEW.md). Every cleanup test use
 - How the sounds feel. Their length, level and spectrum were measured, and they load and play on macOS, but nobody has listened to them on a Mac yet.
 - How smooth the motion is. It was seen in sequences of pictures, not on a screen.
 - The sensors of Apple Silicon against another monitor. On a MacBook with two fans they answered and followed the load, in a picture sent by the owner. The names of the codes are not documented by Apple.
-- A VPN turned on, Wi-Fi, and the public address. The test machines use a virtual cable and the tests never ask outside.
-- The answers of the assistants, and the commands of Live readings inside each one. The bridge was tested with the messages of the protocol.
+- A VPN turned on, Wi-Fi, and the public address. The test machines use a virtual cable.
+- The chat with real accounts and keys. The three companies were asked with a wrong key, to read their real refusals, and Codex 0.180 answered a question against a local stand-in for its server.
+- The connection inside the Claude app, ChatGPT and Antigravity, which have a window. The ones for Terminal were tested, as in the table above.
+- The password window of macOS, for blocking. The same script was tested with `sudo` on the real files, and the list was loaded as after a restart, without restarting.
+- Emptying the Trash and removing an app of the administrator through the Finder. The Finder moved a test file with the same script and gave it back. Emptying was never run, because no test erases the Trash.
+- Real malware. The rules were tested with samples written for the test and the EICAR file, and with programs of macOS, which gave no false alarm. ClamAV 1.5 was tried on Linux, with a signature made for the test.
 - Opening at login, and energy use after hours in the menu bar.
-- macOS permission requests for personal folders, both allowed and denied.
+- macOS permission requests, both allowed and denied. If Brisa is built again without a developer identity, macOS may treat it as another app and ask once more.
 - Reading and restoring from the Trash without Full Disk Access.
 - iCloud Drive items, above all those available only in the cloud.
 - macOS 14.

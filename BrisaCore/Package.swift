@@ -8,7 +8,10 @@ let package = Package(
     targets: [
         .systemLibrary(name: "CSQLite"),
         .target(name: "FileProbe"),
-        .target(name: "BrisaCore", dependencies: ["CSQLite", "FileProbe"]),
+        // Reading a whole disk byte by byte needs an optimized build, also when the app opens from Xcode in Debug.
+        .target(
+            name: "BrisaCore", dependencies: ["CSQLite", "FileProbe"],
+            swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]),
         .testTarget(name: "BrisaCoreTests", dependencies: ["BrisaCore"])
     ]
 )

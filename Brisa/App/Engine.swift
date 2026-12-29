@@ -36,6 +36,12 @@ enum MenuValue: String, CaseIterable, Identifiable {
     let heat = HeatMonitor()
     let library = LibraryModel()
     let network = NetworkMonitor()
+    let permissions = Permissions()
+    let speed: SpeedTest
+    let blocker: Blocker
+    let guardian = Guardian()
+    let talk = Talk()
+    let links = Links()
 
     private enum Pace { case rest, slow, full }
     private var pace = Pace.rest
@@ -44,7 +50,18 @@ enum MenuValue: String, CaseIterable, Identifiable {
     var panel = false { didSet { adjust() } }
     var number = false { didSet { adjust() } }
 
-    private init() { monitor.visible = false }
+    private init() {
+        var test: String?
+        #if DEBUG
+            test = ProcessInfo.processInfo.environment["BRISA_TEST_HOME"]
+        #endif
+        speed = SpeedTest(store: test == nil ? .standard : nil)
+        blocker = Blocker(
+            plan: test.map {
+                BlockPlan(hosts: $0 + "/hosts", rules: $0 + "/rules", daemon: $0 + "/daemon.plist", live: false)
+            } ?? .system)
+        monitor.visible = false
+    }
 
     /// The number in the menu bar is a setting, so it follows the settings.
     func follow() {
@@ -91,6 +108,8 @@ enum MenuValue: String, CaseIterable, Identifiable {
             }
         #endif
     }
+
+    func applicationWillTerminate(_ notification: Notification) { Engine.shared.guardian.leave() }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         !Preference.staysInMenuBar
@@ -143,6 +162,9 @@ struct Preferences: View {
     @AppStorage(Preference.menuValue) private var value = MenuValue.icon
     @AppStorage(Preference.fahrenheit) private var fahrenheit = false
     @AppStorage(Soundboard.setting) private var sounds = true
+    @Environment(Permissions.self) private var permissions
+    @Environment(Router.self) private var router
+    @Environment(\.openWindow) private var openWindow
     @State private var login = LoginItem()
 
     var body: some View {
@@ -165,6 +187,16 @@ struct Preferences: View {
             Capsule().fill(Ink.track).frame(height: 1)
             Toggle("Interface sounds", isOn: $sounds)
             Toggle("Temperature in °F", isOn: $fahrenheit)
+            Capsule().fill(Ink.track).frame(height: 1)
+            HStack {
+                Text(permissions.missing ? "Some permissions are missing" : "Permissions").secondaryText()
+                Spacer()
+                Button("Review") {
+                    router.permissions = true
+                    openWindow(id: "main")
+                }.buttonStyle(LinkStyle())
+                    .accessibilityIdentifier("review-permissions")
+            }
         }
         .toggleStyle(MarkToggle()).font(Face.text(13)).onAppear { login.refresh() }
     }

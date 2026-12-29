@@ -1,7 +1,9 @@
 import FileProbe
 import Foundation
 
-public typealias ItemCheck = @Sendable (String, Kind) -> Bool
+/// What only the running system knows about an item.
+public enum ItemState: Sendable { case free, open, used, synced, blocked }
+public typealias ItemCheck = @Sendable (String, Kind) -> ItemState
 public protocol FileScanning: Sendable {
     func scan(
         _ scope: Scope, allowed: @escaping ItemCheck,
@@ -11,7 +13,7 @@ public protocol FileScanning: Sendable {
 
 extension FileIndex: FileScanning {
     public func scan(
-        _ scope: Scope, allowed: @escaping ItemCheck = { _, kind in kind != .application },
+        _ scope: Scope, allowed: @escaping ItemCheck = { _, kind in kind == .application ? .blocked : .free },
         progress: @escaping @Sendable (ProgressInfo) -> Void = { _ in }
     ) async throws -> ProgressInfo {
         guard !attempted, !scope.roots.isEmpty else { throw InventoryError.unavailable }
@@ -52,6 +54,7 @@ private final class Walker {
     }
 
     func walk() throws {
+        info.started = Date()
         for path in ["/", scope.home] {
             let fd = br_root(path)
             if fd >= 0 {
@@ -90,7 +93,7 @@ private final class Walker {
             let before = info.skipped
             let bytes = try traverse(fd, root, id, index: true, project: false).bytes
             try add(
-                id, 0, root, meta, .directory, bytes, false, false, .protected, info.skipped != before, false)
+                id, 0, root, meta, .directory, bytes, false, false, (.protected, .system), info.skipped != before)
         }
         info.cancelled = Task.isCancelled
         info.finished = Date()
@@ -118,11 +121,11 @@ private final class Walker {
     }
 
     private func traverse(_ fd: Int32, _ path: String, _ parent: Int64, index: Bool, project: Bool) throws -> (
-        bytes: Int64, empty: Bool
+        bytes: Int64, empty: Bool, blocked: Bool
     ) {
         guard let stream = br_stream(fd) else {
             error(path, code: errno)
-            return (0, false)
+            return (0, false, true)
         }
         defer { closedir(stream) }
         let initialSkipped = info.skipped
@@ -131,6 +134,7 @@ private final class Walker {
         if scope.roots.contains(path) { info.readableRoots += 1 }
         var total: Int64 = 0
         var empty = true
+        var blocked = false
         var code: Int32 = 0
         while !Task.isCancelled, let pointer = br_next(stream, &code) {
             empty = false
@@ -163,24 +167,27 @@ private final class Walker {
             if meta.directory != 0 || meta.links > 1 {
                 guard try db.firstVisit(device: meta.device, inode: meta.inode) else { continue }
             }
-            total += try visit(fd, name, child, parent, meta, index: index, project: project)
+            let part = try visit(fd, name, child, parent, meta, index: index, project: project)
+            total += part.bytes
+            blocked = blocked || part.blocked
         }
         if code != 0 { error(path, code: code) }
         if path == scope.caches {
             info.cacheRead = code == 0
             info.cachePartial = info.skipped > initialSkipped
         }
-        return (total, empty && code == 0 && !Task.isCancelled)
+        return (total, empty && code == 0 && !Task.isCancelled, blocked)
     }
 
     private func visit(
         _ fd: Int32, _ name: String, _ path: String, _ parent: Int64,
         _ meta: BrisaStat, index: Bool, project: Bool
-    ) throws -> Int64 {
+    ) throws -> (bytes: Int64, blocked: Bool) {
         let id = Int64(info.visited)
         var bytes = max(0, meta.allocated)
         var empty = meta.bytes == 0
         var kind = Kind.file
+        var blocked = false
         let before = info.skipped
         if meta.directory != 0 {
             // Many identifiers end in ".app" or ".key". Below the cache root they name plain folders.
@@ -206,7 +213,7 @@ private final class Walker {
                 defer { close(next) }
                 var actual = BrisaStat()
                 if br_info(next, nil, &actual) == 0, actual.device == meta.device, actual.inode == meta.inode {
-                    (bytes, empty) = try traverse(
+                    (bytes, empty, blocked) = try traverse(
                         next, path, id, index: index && kind == .directory, project: project)
                 } else {
                     info.issue(path, "Folder changed while being read")
@@ -217,22 +224,38 @@ private final class Walker {
         } else {
             info.bytes += bytes
         }
-        guard index else { return bytes }
+        // What is inside an app or a package goes with it and is not judged piece by piece.
+        guard index else { return (bytes, meta.locked != 0) }
         let incomplete = info.skipped != before || Task.isCancelled
         let cache = path.hasPrefix(scope.caches + "/") && kind != .directory
-        var risk = CleanupPolicy.risk(
-            path, meta, kind: kind, empty: empty, cache: cache, scope: scope, writable: !incomplete,
+        var verdict = CleanupPolicy.judge(
+            path, meta, kind: kind, empty: empty, cache: cache, scope: scope, writable: br_writable(fd) != 0,
             project: project)
-        if risk != .protected && (br_writable(fd, name) == 0 || !allowed(path, kind)) { risk = .protected }
+        if !verdict.care.blocks {
+            if incomplete && kind != .application {
+                verdict = (.protected, .unread)
+            } else if blocked && kind != .file {
+                verdict = (.protected, kind == .application ? .system : .contains)
+            } else {
+                switch allowed(path, kind) {
+                case .free: break
+                case .open: verdict.care = .open
+                case .used: if [.none, .unknown].contains(verdict.care) { verdict.care = .used }
+                case .synced: verdict = (.high, .synced)
+                case .blocked: verdict = (.protected, .system)
+                }
+            }
+        }
         try add(
-            id, parent, path, meta, kind, bytes, empty && (kind == .file || kind == .directory), cache, risk,
-            incomplete, project)
-        return bytes
+            id, parent, path, meta, kind, bytes, empty && (kind == .file || kind == .directory), cache, verdict,
+            incomplete)
+        // An item that only cannot leave its folder goes with the folder. The others hold everything above them.
+        return (bytes, verdict.care.blocks && verdict.care != .closed)
     }
 
     private func add(
         _ id: Int64, _ parent: Int64, _ path: String, _ meta: BrisaStat, _ kind: Kind,
-        _ bytes: Int64, _ empty: Bool, _ cache: Bool, _ risk: Risk, _ incomplete: Bool, _ project: Bool
+        _ bytes: Int64, _ empty: Bool, _ cache: Bool, _ verdict: (risk: Risk, care: Care), _ incomplete: Bool
     ) throws {
         let origin =
             cache ? path.dropFirst(scope.caches.count + 1).split(separator: "/").first.map(String.init) ?? "" : ""
@@ -241,8 +264,8 @@ private final class Walker {
         try db.insert(
             Entry(
                 id: id, parent: parent, path: path, kind: kind, bytes: bytes, logical: meta.bytes,
-                risk: risk, cache: cache, empty: empty, installer: installer, incomplete: incomplete,
-                project: project, origin: origin,
+                risk: verdict.risk, cache: cache, empty: empty, installer: installer, incomplete: incomplete,
+                care: verdict.care, origin: origin,
                 device: meta.device, inode: meta.inode, modified: meta.modified, changed: meta.changed,
                 owner: meta.owner, links: meta.links))
     }

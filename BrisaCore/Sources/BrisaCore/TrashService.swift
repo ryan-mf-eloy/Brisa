@@ -30,23 +30,32 @@ public struct Review: Sendable, Identifiable {
     public let items: [Entry]
     public let criteria: Criteria
     public let scope: Scope
+    /// When the scan began, in nanoseconds. Everything that goes was seen after it.
+    let started: Int64
     public var hasApps: Bool { items.contains { $0.kind == .application } }
     public var bytes: Int64 { items.reduce(0) { $0 + $1.bytes } }
 
-    public init?(items: [Entry], criteria: Criteria, scope: Scope, scan: ProgressInfo) {
+    /// - Parameter picked: items the person chose one by one in the explorer, which need no other reason.
+    public init?(
+        items: [Entry], criteria: Criteria, scope: Scope, scan: ProgressInfo, picked: Set<Int64> = []
+    ) {
         guard scan.finished != nil, !scan.cancelled, !items.isEmpty,
-            items.allSatisfy({ $0.canSelect && scope.includes($0.path) && !$0.reasons(criteria).isEmpty })
+            items.allSatisfy({
+                $0.canSelect && scope.includes($0.path) && (picked.contains($0.id) || !$0.reasons(criteria).isEmpty)
+            })
         else { return nil }
         var seen = Set<Int64>()
         self.items = items.filter { seen.insert($0.id).inserted }
         self.scope = scope
         self.criteria = criteria
+        started = Int64((scan.started ?? .distantPast).timeIntervalSince1970 * 1e9)
     }
 
     private init(_ items: [Entry], from review: Review) {
         self.items = items
         criteria = review.criteria
         scope = review.scope
+        started = review.started
     }
 
     /// The same reviewed set without the items unmarked at the last step. Never adds anything.
@@ -77,11 +86,39 @@ public struct TrashService: Sendable {
         return review.items.enumerated().map { index, item in
             if stop() { return Outcome(item, .stopped, failure: "Not processed. You stopped the cleanup.") }
             progress(index, item)
-            return validateAndMove(item, in: review.scope)
+            return validateAndMove(item, in: review.scope, started: review.started)
         }
     }
 
-    private func validateAndMove(_ item: Entry, in scope: Scope) -> Outcome {
+    private static func finderWasHere(_ parent: Int32, _ name: String, since moment: Int64) -> Bool {
+        let folder = br_child(parent, name)
+        guard folder >= 0 else { return false }
+        defer { close(folder) }
+        var meta = BrisaStat()
+        return br_info(folder, ".DS_Store", &meta) == 0 && meta.changed > moment
+    }
+
+    /// Whether nothing below this folder was created or changed after the moment, in nanoseconds.
+    private static func unchanged(_ parent: Int32, _ name: String, since moment: Int64) -> Bool {
+        let folder = br_child(parent, name)
+        guard folder >= 0 else { return false }
+        defer { close(folder) }
+        guard let stream = br_stream(folder) else { return false }
+        defer { closedir(stream) }
+        var code: Int32 = 0
+        while let pointer = br_next(stream, &code) {
+            var meta = BrisaStat()
+            guard let child = String(validatingCString: pointer), br_info(folder, child, &meta) == 0 else { return false }
+            if child == ".DS_Store" { continue }
+            guard meta.changed <= moment || (meta.directory != 0 && finderWasHere(folder, child, since: moment)) else {
+                return false
+            }
+            if meta.directory != 0 && !unchanged(folder, child, since: moment) { return false }
+        }
+        return code == 0
+    }
+
+    private func validateAndMove(_ item: Entry, in scope: Scope, started: Int64) -> Outcome {
         func refuse(_ reason: String) -> Outcome { Outcome(item, .refused, failure: reason) }
         let parent = br_root((item.path as NSString).deletingLastPathComponent)
         guard parent >= 0 else { return refuse("The folder is not available or its path changed.") }
@@ -96,23 +133,30 @@ public struct TrashService: Sendable {
             guard (item.kind == .file ? meta.regular : meta.directory) != 0,
                 meta.device == item.device, meta.inode == item.inode
             else { return "Another item took this path after the scan." }
-            guard meta.owner == item.owner, meta.modified == item.modified, meta.changed == item.changed,
-                meta.bytes == item.logical, meta.links == item.links
-            else { return "The item changed after the scan. Scan again to review it." }
-            let risk = CleanupPolicy.risk(
+            let same = meta.modified == item.modified && meta.changed == item.changed && meta.bytes == item.logical
+                && meta.links == item.links
+            // Looking at a folder in the Finder may leave its note inside, and that alone is not a change.
+            let looked = item.kind == .directory && !item.empty && Self.finderWasHere(parent, name, since: started)
+            guard meta.owner == item.owner, same || looked else {
+                return "The item changed after the scan. Scan again to review it."
+            }
+            let verdict = CleanupPolicy.judge(
                 item.path, meta, kind: item.kind, empty: item.empty,
-                cache: item.cache, scope: scope, writable: br_writable(parent, name) != 0, project: item.project)
-            return risk == item.risk ? nil : "The item is protected or cannot be removed."
+                cache: item.cache, scope: scope, writable: br_writable(parent) != 0,
+                project: item.care == .project)
+            return verdict.care.blocks ? "The item has to stay. " + verdict.care.text : nil
         }
         guard item.canSelect else { return refuse("The item is protected.") }
         if let reason = problem() { return refuse(reason) }
-        guard allowed(item.path, item.kind) else {
+        switch allowed(item.path, item.kind) {
+        case .free, .synced, .used: break
+        case .open:
             return refuse(
                 item.kind == .application
-                    ? "The app is open or not identified. Close it and try again."
-                    : "The item is used by an open app or synced with the cloud.")
+                    ? "The app is still open. Quit it and try again." : "The app that uses it is still open. Quit it and try again.")
+        case .blocked: return refuse("The item has to stay. " + Care.system.text)
         }
-        if item.kind == .directory {
+        if item.kind == .directory && item.empty {
             let child = br_child(parent, name)
             guard child >= 0 else { return refuse("The folder is not accessible.") }
             defer { close(child) }
@@ -123,6 +167,12 @@ public struct TrashService: Sendable {
             var code: Int32 = 0
             guard br_next(stream, &code) == nil && code == 0 else {
                 return refuse("The folder is no longer empty or accessible.")
+            }
+        }
+        if item.kind == .directory && !item.empty && !item.incomplete {
+            // The person chose what the scan showed. Something newer inside was never seen.
+            guard Self.unchanged(parent, name, since: started) else {
+                return refuse("Something inside changed after the scan. Scan again to review it.")
             }
         }
         let url = URL(fileURLWithPath: item.path, isDirectory: item.kind != .file)
