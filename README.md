@@ -1,71 +1,214 @@
+<div align="center">
+
+<img src="Brisa/Resources/Assets.xcassets/AppIcon.appiconset/icon-256.png" width="112" alt="Ícone do Brisa">
+
 # Brisa
 
-Monitor de recursos e revisão de armazenamento para **macOS 14 Sonoma ou posterior**, em português brasileiro. Projeto nativo em Swift 6, SwiftUI, AppKit e SQLite. Sem conta, telemetria, serviços remotos ou dependências de execução de terceiros.
+**Veja como está o seu Mac, descubra o que ocupa espaço e limpe com calma.**
 
-**Estado da entrega** — código-fonte para uso local. O app compila e passa nos testes em macOS 15 com Xcode 16.4, em Apple Silicon e Intel, inclusive envio e devolução reais pela Lixeira com arquivos descartáveis. Permissões de pastas pessoais, iCloud e macOS 14 ainda dependem de um Mac de uso comum. Comece com arquivos descartáveis. Consulte o [diagnóstico](docs/DIAGNOSTICO.md) e o [relatório](docs/RELATORIO.md).
+[![Validação](https://github.com/ryan-mf-eloy/Brisa/actions/workflows/validacao.yml/badge.svg?branch=main)](https://github.com/ryan-mf-eloy/Brisa/actions/workflows/validacao.yml)
+![macOS 14 ou posterior](https://img.shields.io/badge/macOS-14%2B-18181C?logo=apple)
+![Swift 6](https://img.shields.io/badge/Swift-6-FD8E78?logo=swift&logoColor=white)
+[![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-49CFB2)](LICENSE)
 
-## Abrir no Mac
+[Telas](#telas) · [Instalação](#instalação) · [Como usar](#como-usar) · [Segurança](#segurança-da-limpeza) · [Testes](#testes) · [Documentação](#documentação)
 
-1. Instale o Xcode 16 ou posterior e conclua a configuração inicial. Use um Mac Intel ou Apple Silicon compatível com o sistema e o Xcode escolhidos.
-2. Mantenha a pasta `BrisaCore` ao lado de `Brisa.xcodeproj`. No Terminal, entre na raiz do projeto e execute o comando abaixo.
-3. No Xcode, selecione o esquema **Brisa**, destino **My Mac** e pressione **⌘R**. A assinatura local está configurada como ad hoc. Se o Xcode pedir uma identidade, escolha **Sign to Run Locally** para os destinos locais.
+<img src="docs/imagens/visao-geral.png" width="860" alt="Visão geral do Brisa, com espaço livre, medidor de CPU, memória e disco, histórico do processador, memória em uso e cache em disco">
+
+</div>
+
+O Brisa é um aplicativo nativo para macOS, em português brasileiro. Acompanha CPU, memória, temperatura, disco e rede, mostra o que ocupa espaço e ajuda a revisar o que pode sair. Feito em Swift 6, SwiftUI e AppKit.
+
+- **Nada é apagado sozinho.** Nada começa marcado, você confere cada item e tudo vai para a Lixeira.
+- **Dá para voltar atrás.** O resultado da limpeza devolve um item, ou todos, ao local original.
+- **Só dados reais.** Quando o macOS não informa um valor, a tela diz isso. O que é estimado aparece como estimativa.
+- **Privado.** Sem conta, telemetria, servidor ou bibliotecas de terceiros.
+
+> [!NOTE]
+> O projeto é distribuído como código-fonte, sem instalador assinado ou notarizado. Os testes automáticos rodam no macOS 15, em Apple Silicon e Intel virtuais. Comece com arquivos descartáveis e veja [o que ainda não foi validado](docs/RELATORIO.md#o-que-não-foi-possível-validar).
+
+## Telas
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/imagens/armazenamento.png" alt="Armazenamento, com gráfico radial e lista de pastas">
+<br><b>Armazenamento</b><br>Análise rápida de pastas escolhidas ou profunda do disco. O gráfico e a lista andam juntos, até o arquivo.
+</td>
+<td width="50%" valign="top">
+<img src="docs/imagens/limpeza.png" alt="Limpeza, com cache agrupado por aplicativo">
+<br><b>Limpeza</b><br>Cache por app, instaladores, itens vazios, antigos e grandes, com caminho, tamanho, motivo e risco.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<img src="docs/imagens/confirmacao.png" alt="Confirmação do envio à Lixeira">
+<br><b>Confirmação</b><br>A última conferência mostra tudo o que será enviado e aceita retirar itens.
+</td>
+<td valign="top">
+<img src="docs/imagens/resultado.png" alt="Resultado da limpeza, com opção de devolver itens">
+<br><b>Resultado</b><br>O que foi para a Lixeira, o que ficou e por quê, com a opção de desfazer.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<img src="docs/imagens/temperatura.png" alt="Resumo de temperatura, com histórico e ventoinhas">
+<br><b>Temperatura</b><br>Ponto mais quente, histórico, ventoinhas e condição térmica informada pelo macOS.
+</td>
+<td valign="top">
+<img src="docs/imagens/sensores.png" alt="Lista de sensores, com valor atual, mínima e máxima">
+<br><b>Sensores</b><br>Todos os sensores reconhecidos, com mínima e máxima da sessão, em °C ou °F.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<img src="docs/imagens/processos.png" alt="Lista de processos por memória">
+<br><b>Processos</b><br>Quem usa mais CPU ou memória, com pedido de encerramento normal para apps.
+</td>
+<td valign="top">
+<img src="docs/imagens/rede.png" alt="Diagnóstico de rede">
+<br><b>Rede</b><br>Leitura passiva da rota atual, sem testes externos.
+</td>
+</tr>
+</table>
+
+<sub>Capturas do app em execução no macOS 15, em máquinas de teste. As leituras são dessas máquinas, e os arquivos foram criados para o teste.</sub>
+
+## Requisitos
+
+| Item | Versão |
+|---|---|
+| Sistema | macOS 14 Sonoma ou posterior |
+| Processador | Apple Silicon ou Intel |
+| Para compilar | Xcode 16 ou posterior |
+
+## Instalação
+
+Clone o repositório:
 
 ```bash
-open Brisa.xcodeproj
+git clone https://github.com/ryan-mf-eloy/Brisa.git
 ```
 
-Para compilar pelo Terminal e abrir o produto local, use o Xcode completo como diretório de desenvolvedor ativo.
+Abra o projeto:
 
 ```bash
-xcodebuild -project Brisa.xcodeproj -scheme Brisa -configuration Debug \
+open Brisa/Brisa.xcodeproj
+```
+
+No Xcode, escolha o esquema **Brisa**, o destino **My Mac** e pressione **⌘R**. Se o Xcode pedir uma identidade de assinatura, escolha **Sign to Run Locally**.
+
+<details>
+<summary>Compilar pelo Terminal</summary>
+
+Dentro da pasta do projeto, compile:
+
+```bash
+xcodebuild -project Brisa.xcodeproj -scheme Brisa -configuration Release \
   -destination 'platform=macOS' -derivedDataPath ./DerivedData build
-open ./DerivedData/Build/Products/Debug/Brisa.app
 ```
 
-O projeto não inclui um instalador distribuível ou notarizado.
+Depois, abra o aplicativo:
 
-## Primeira utilização
+```bash
+open ./DerivedData/Build/Products/Release/Brisa.app
+```
 
-- **Visão geral** indica o próximo passo, do início da análise ao resultado da limpeza, e mostra CPU, memória, pressão informada pelo sistema, cache da análise e capacidade do volume. A CPU precisa de duas leituras para o primeiro valor e de mais uma para traçar a linha. A RAM é estimada e pode divergir do Monitor de Atividade. A cor de pressão não é inferida da porcentagem de RAM.
-- **Processos** permite ordenar por CPU ou memória residente e filtrar por nome ou PID. A CPU individual pode passar de 100%. O pedido de encerramento normal está limitado a aplicativos gráficos elegíveis da conta atual. Salve o trabalho antes de confirmar. O Brisa nunca força o encerramento.
-- **Temperatura** mostra o ponto mais quente do processador, dos gráficos e do disco, as ventoinhas e a condição térmica informada pelo macOS. Em **Sensores** estão todos os valores reconhecidos, com mínima e máxima da sessão. O Brisa só lê e não controla ventoinhas. Os sensores mudam conforme o modelo e não são documentados pela Apple. Se o seu Mac não informar nenhum, a tela diz isso.
-- **Armazenamento** oferece análise rápida e profunda. Para o primeiro teste, desmarque os locais sugeridos e adicione uma pasta descartável dentro de Downloads. Inicie a análise, abra as pastas pelo gráfico ou pela lista e confira os locais ignorados. Cancelar preserva resultados disponíveis só para consulta.
-- **Limpeza** mostra quantidade e tamanho por categoria e filtra por risco, localização, idade e tamanho. O cache aparece agrupado por app. Nada começa marcado. Cache, Vazios e Instaladores permitem marcar todos os elegíveis. Arquivos pessoais e aplicativos são marcados um a um ou por página de até 100 itens. A confirmação reúne inclusive as marcações fora do filtro e permite retirar itens. Aplicativos exigem uma confirmação adicional. O envio mostra o progresso e pode ser interrompido.
-- **Rede** observa a rota informada pelo sistema e explica restrições. Não mede velocidade ou latência, não transmite testes e não muda ajustes.
+Se o `xcodebuild` não for encontrado, selecione o Xcode completo em **Xcode → Settings → Locations → Command Line Tools**.
 
-Atalhos de navegação em ordem de seção de **⌘1** a **⌘6**, **⌘F** para busca e **⌘R** para atualizar as leituras dentro do app.
+</details>
 
-## Acessos e segurança
+## Como usar
 
-A compilação local usa Hardened Runtime sem App Sandbox. O macOS mantém TCC, SIP e permissões Unix. Não execute como administrador. O painel não exige Acesso Total ao Disco. Uma análise pode provocar solicitações do sistema para pastas específicas. Negar é permitido. Confira os avisos em Armazenamento. Se quiser, revise **Ajustes do Sistema → Privacidade e Segurança → Arquivos e Pastas**. Acesso Total ao Disco é opcional e não desbloqueia a seleção de itens protegidos.
+1. **Visão geral** mostra o espaço livre e sugere o próximo passo.
+2. Em **Armazenamento**, marque as pastas e inicie a análise. Ela só lê. Você pode cancelar quando quiser.
+3. Abra as pastas pelo gráfico ou pela lista para entender o que ocupa espaço.
+4. Em **Limpeza**, filtre e marque o que não precisa mais.
+5. Clique em **Revisar limpeza**, confira a lista e confirme o envio à Lixeira.
+6. Mudou de ideia? Use **Desfazer envio** no resultado.
 
-O inventário guarda metadados em SQLite temporário, sem histórico persistente. O mapa profundo cobre o volume de sistema e os dados locais acessíveis do disco de inicialização. Links simbólicos, outros volumes, itens não baixados e raízes conhecidas de nuvem ficam de fora. O tamanho usa blocos alocados. Pastas podem estar incompletas, e clones, compressão, snapshots e espaço purgável afetam o resultado.
+Para o primeiro teste, desmarque as pastas sugeridas e adicione uma pasta descartável dentro de Downloads.
 
-O Brisa limita a remoção aos locais pessoais permitidos, arquivos de cache revisáveis e pacotes de terceiros instalados diretamente em `/Applications` ou `~/Applications` que passem pelas verificações. Itens internos de pacotes e arquivos associados não são incluídos ao remover o app. Arquivos ambíguos devem ser conferidos manualmente. Cada seleção é revalidada. Em caso de falha, não há tentativa de exclusão permanente.
+### Atalhos
 
-**Recuperação** — no resultado da limpeza, **Desfazer envio** devolve os itens ao local original sem substituir nada. O resultado some ao iniciar outra análise ou fechar o Brisa. Depois disso, abra a Lixeira e escolha **Colocar de Volta** quando disponível. O Brisa não esvazia a Lixeira. O espaço livre pode não mudar imediatamente. O tamanho enviado não equivale ao espaço recuperado.
+| Atalho | Ação |
+|---|---|
+| **⌘1** a **⌘6** | Visão geral, Processos, Temperatura, Armazenamento, Limpeza e Rede |
+| **⌘F** | Buscar na tela atual |
+| **⌘R** | Atualizar as leituras |
+| **⌘[** | Voltar |
+| **↑ ↓**, **espaço**, **retorno** | Na lista da Limpeza: mover, marcar e abrir um app |
 
-## Validação
+### O que cada número quer dizer
+
+| Leitura | Como interpretar |
+|---|---|
+| CPU | Precisa de duas leituras para o primeiro valor. Por processo, é medida por núcleo e pode passar de 100% |
+| Memória | Estimativa, pode divergir do Monitor de Atividade. A pressão informada pelo macOS é o melhor sinal de falta de memória |
+| Temperatura | Valor do sensor mais quente. Os sensores mudam conforme o modelo e não são documentados pela Apple. O aviso de calor vem só da condição térmica do macOS |
+| Espaço liberável | O que o macOS pode recuperar sozinho. O Finder já o soma ao espaço disponível |
+| Tamanho dos itens | Espaço ocupado no disco, estimado. Clones, compressão e snapshots podem alterar o total |
+
+## Segurança da limpeza
+
+- **Protegidos de verdade.** Itens do sistema, credenciais, downloads em andamento, projetos com controle de versão, bibliotecas de mídia e arquivos sincronizados com a nuvem não podem ser marcados.
+- **Conferência dupla.** Cada item é verificado de novo no momento do envio. Se mudou, fica onde está.
+- **Sem atalhos perigosos.** O Brisa não segue links, não cruza para outros volumes, não apaga em definitivo e não esvazia a Lixeira.
+- **Aplicativos à parte.** A remoção de um app exige confirmação própria e não inclui arquivos associados.
+- **Só leitura fora da limpeza.** O Brisa não controla ventoinhas, não muda ajustes e nunca força o encerramento de um app.
+
+O espaço só é liberado quando você esvazia a Lixeira. O **Desfazer envio** vale enquanto o resultado estiver aberto. Depois disso, use **Colocar de Volta** na própria Lixeira.
+
+### Permissões
+
+O Brisa não pede senha de administrador e não precisa de Acesso Total ao Disco. Durante uma análise, o macOS pode perguntar sobre pastas como Downloads ou Documentos. Se você negar, a análise continua nas demais e mostra o que ficou de fora. Para rever a escolha, abra **Ajustes do Sistema → Privacidade e Segurança → Arquivos e Pastas**.
+
+O app roda com Hardened Runtime e fora do App Sandbox, porque precisa ler processos e pastas escolhidas por você. A lista de arquivos fica em um banco temporário, descartado ao fechar.
+
+## Testes
+
+Regras de análise, proteção, limpeza e sensores:
 
 ```bash
 swift test --package-path BrisaCore
-swift test --package-path BrisaCore -c release
+```
+
+App completo, com métricas reais, Lixeira real e interface:
+
+```bash
 xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' test
 ```
 
-Os testes do pacote usam arquivos isolados e uma movimentação simulada. O esquema Xcode acrescenta leituras reais, envio e devolução pela Lixeira de **arquivos temporários criados pelos próprios testes** e o fluxo completo com XCUITest. Os testes de interface apontam o app para uma pasta descartável pela variável `BRISA_TEST_HOME`, aceita somente em Debug. É necessário ter sessão gráfica ativa e autorizar a automação de testes se o macOS solicitar. Para executar somente os testes sem interface, acrescente `-only-testing:BrisaTests` ao comando do Xcode.
+Os testes usam apenas arquivos temporários criados por eles. Os de interface precisam de uma sessão gráfica e da autorização de automação do macOS. Para pular essa parte, acrescente `-only-testing:BrisaTests`.
 
-No Linux, somente o pacote é portável. Ele requer Swift 6 e os cabeçalhos e a biblioteca de desenvolvimento do SQLite 3. Não há versão do aplicativo para Linux.
+A cada envio, o [fluxo de validação](.github/workflows/validacao.yml) compila e testa tudo no macOS 15, em Apple Silicon e Intel, e guarda as capturas de cada tela. O pacote `BrisaCore` também roda no Linux com Swift 6 e SQLite 3.
+
+## Estrutura
+
+```text
+Brisa/
+├── App/            Janela, navegação e atalhos
+├── DesignSystem/   Cores, tipografia, medidor de vento e controles
+├── Features/       Uma pasta por tela
+└── Services/       Leituras do sistema, sensores e estado da análise
+BrisaCore/          Análise, proteção, Lixeira e fórmulas, sem interface
+BrisaTests/         App e integração com o macOS
+BrisaUITests/       Navegação, limpeza completa e capturas
+docs/               Especificação, arquitetura, testes e relatório
+```
 
 ## Documentação
 
-- [Diagnóstico e prioridades](docs/DIAGNOSTICO.md)
-- [Especificação funcional](docs/ESPECIFICACAO.md)
-- [Design system e referências](docs/DESIGN_SYSTEM.md)
-- [Arquitetura, permissões e segurança](docs/ARQUITETURA.md)
-- [Plano de implementação](docs/PLANO.md)
-- [Roteiro de testes no Mac](docs/TESTES.md)
-- [Estado da comparação visual](design-qa.md)
-- [Resultados e pendências](docs/RELATORIO.md)
+| Documento | Conteúdo |
+|---|---|
+| [Relatório](docs/RELATORIO.md) | O que mudou, resultados dos testes e pendências |
+| [Diagnóstico](docs/DIAGNOSTICO.md) | Problemas encontrados na versão original, com evidências |
+| [Especificação](docs/ESPECIFICACAO.md) | Fluxos, requisitos e regras para candidatos à limpeza |
+| [Arquitetura](docs/ARQUITETURA.md) | Fronteiras do código, fontes de dados e permissões |
+| [Linguagem visual](docs/DESIGN_SYSTEM.md) | Princípios, medidas, cores e componentes |
+| [Revisão visual](design-qa.md) | Telas conferidas, correções e contraste |
+| [Roteiro de testes](docs/TESTES.md) | Passos para validar em um Mac físico |
 
-Licença [MIT](LICENSE).
+## Licença
+
+[MIT](LICENSE)
