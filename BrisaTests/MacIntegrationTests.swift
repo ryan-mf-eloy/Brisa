@@ -8,8 +8,15 @@ final class MacIntegrationTests: XCTestCase {
         let system = SystemProbe()
         let first = system.read()
         try await Task.sleep(for: .milliseconds(400))
-        let second = system.read()
-        let value = try XCTUnwrap(second.ticks?.percent(since: first.ticks))
+        var second = system.read()
+        // The system may repeat the last counters for a moment. They may never go back.
+        for _ in 0..<10 where second.ticks == first.ticks {
+            try await Task.sleep(for: .milliseconds(400))
+            second = system.read()
+        }
+        let value = try XCTUnwrap(
+            second.ticks?.percent(since: first.ticks),
+            "\(String(describing: first.ticks)) → \(String(describing: second.ticks))")
         XCTAssertTrue((0...100).contains(value))
         let used = try XCTUnwrap(second.ram)
         XCTAssertTrue((1...second.total).contains(used))

@@ -147,6 +147,18 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertNotNil(monitor.disk)
     }
 
+    func testRepeatedCountersKeepTheChart() async throws {
+        let monitor = Monitor(system: ScriptedCounters([(10, 90), (40, 160), (40, 160), (90, 210)]))
+        await monitor.update(volume: false)
+        XCTAssertEqual(monitor.history.count, 0)
+        for expected in [30.0, 30, 50] {
+            try await Task.sleep(for: .milliseconds(1050))
+            await monitor.update(volume: false)
+            XCTAssertEqual(try XCTUnwrap(monitor.reading?.cpu), expected, accuracy: 0.001)
+        }
+        XCTAssertEqual(monitor.history.compactMap(\.cpu), [30, 50])
+    }
+
     /// Between two samples the curve may not suggest a value that was not read.
     func testHistoryCurveStaysBetweenTheSamples() {
         let samples = [(0, 5), (3, 5), (6, 80), (9, 78), (12, 0), (15, 0)].map { CGPoint(x: $0.0, y: $0.1) }
@@ -181,4 +193,17 @@ final class LibraryFlowTests: XCTestCase {
         for _ in 0..<400 where !done() { try await Task.sleep(for: .milliseconds(25)) }
         XCTAssertTrue(done(), "A operação não terminou em 10 segundos")
     }
+}
+
+/// CPU counters given by the test, one pair of busy and idle ticks per reading.
+private final class ScriptedCounters: SystemMetricsProviding, @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [(busy: UInt64, idle: UInt64)]
+    init(_ values: [(UInt64, UInt64)]) { self.values = values.map { (busy: $0.0, idle: $0.1) } }
+    func read() -> Reading {
+        let next = lock.withLock { values.count > 1 ? values.removeFirst() : values[0] }
+        return Reading(
+            ticks: Ticks(user: next.busy, system: 0, nice: 0, idle: next.idle), ram: nil, total: 1, pressure: nil)
+    }
+    func volume() -> Volume? { nil }
 }

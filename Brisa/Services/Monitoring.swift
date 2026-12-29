@@ -160,8 +160,13 @@ final class Monitor {
             (probe.read(), volume ? probe.volume() : nil)
         }.value
         if volume { store(pair.1) }
-        // A manual update right after a sample would measure almost nothing and erase the chart.
-        if hasBaseline, let last = reading, pair.0.id.timeIntervalSince(last.id) < 1 { return }
+        // A manual update right after a sample would measure almost nothing and erase the chart. The same happens
+        // when the system repeats the previous counters. The next sample then covers the whole interval.
+        if hasBaseline, let last = reading,
+            pair.0.id.timeIntervalSince(last.id) < 1 || (last.ticks != nil && pair.0.ticks == last.ticks)
+        {
+            return
+        }
         var next = pair.0
         next.cpu = next.ticks?.percent(since: hasBaseline ? reading?.ticks : nil)
         hasBaseline = true
