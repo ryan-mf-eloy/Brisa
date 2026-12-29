@@ -110,7 +110,8 @@ final class LibraryFlowTests: XCTestCase {
         let index = try XCTUnwrap(model.db)
         let level = try await index.children(try XCTUnwrap(model.trail.last).id).items
         let folder = try XCTUnwrap(level.first { $0.name == mark })
-        let old = try XCTUnwrap(try await index.candidates(Query()).items.first { $0.name == "old.txt" })
+        let listed = try await index.candidates(Query()).items
+        let old = try XCTUnwrap(listed.first { $0.name == "old.txt" })
         model.select(old, true)
         model.pick(folder, true)
         XCTAssertEqual(Array(model.selected.keys), [folder.id], "What is inside goes with the folder")

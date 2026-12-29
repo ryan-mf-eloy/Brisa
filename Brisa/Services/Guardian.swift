@@ -28,7 +28,7 @@ enum SignatureCheck {
         case errSecSuccess: return .good
         case errSecCSUnsigned: return .unsigned
         case errSecCSSignatureFailed, errSecCSSignatureInvalid, errSecCSBadResource, errSecCSResourcesInvalid: return .changed
-        case CSSMERR_TP_CERT_REVOKED: return .revoked
+        case OSStatus(CSSMERR_TP_CERT_REVOKED): return .revoked
         default: return .unknown
         }
     }

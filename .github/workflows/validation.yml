@@ -30,7 +30,7 @@ jobs:
         run: |
           # A wrong name is not a build error: the icon just disappears from the screen.
           grep -rhoE '(systemName|systemImage|symbol|icon): "[^"]+"|"[a-z0-9]+(\.[a-z0-9]+)+"' Brisa --include='*.swift' \
-            | sed -E 's/^[a-zA-Z]+: //; s/"//g' | grep -vE '^(brisa|hw|com)\.' | sort -u > "$RUNNER_TEMP/symbols.txt"
+            | sed -E 's/^[a-zA-Z]+: //; s/"//g' | grep -vE '^(brisa|hw|com|org)\.' | sort -u > "$RUNNER_TEMP/symbols.txt"
           printf '%s\n' circle square doc shippingbox externaldrive macwindow gearshape sparkles globe laptopcomputer \
             wifi network exclamationmark checkmark archivebox folder display memorychip bolt fanblades \
             shield number timer speedometer cpu trash internaldrive xmark >> "$RUNNER_TEMP/symbols.txt"
