@@ -110,7 +110,7 @@ The screens are in the [visual review](VISUAL_REVIEW.md). Every cleanup test use
 - Keyboard navigation in the folder chart depends on the keyboard access of macOS. The list has the same information.
 - The app is not signed for distribution or notarized. Build it with Xcode.
 - A site that is blocked covers its usual names and the ones known for popular sites. Others have to be added. iCloud Private Relay, a VPN or a proxy may go around it.
-- The malware scan runs when asked. It does not watch the Mac all the time, and leaves out programs above 150 MB, archives above 2 GB and the ones with a password. An archive inside another one stays closed.
+- The malware scan runs when asked. It does not watch the Mac all the time, and leaves out pictures, video and documents above 20 MB, programs above 600 MB, archives above 2 GB and the ones with a password. It opens one archive inside another, and not more.
 - There is a small interval between the last check and the move. Avoid changing the same folder during a cleanup.
 
 ## What could not be validated

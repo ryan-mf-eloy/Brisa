@@ -344,7 +344,8 @@ enum SignatureCheck {
     ) async {
         let before = (count, findings)
         let id = started
-        let everything = mode == .chosen
+        // Pictures and texts inside an app came with it, and its signature already covers them.
+        let everything = mode == .chosen && !roots.contains { $0.hasSuffix(".app") }
         let result = await Task.detached(priority: .utility) {
             MalwareScan.run(
                 roots, rules: rules, hasher: { Self.digest($0, $1) }, everything: everything, skip: skip, stop: { flag.withLock { $0 } },

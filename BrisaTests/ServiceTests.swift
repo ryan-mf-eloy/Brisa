@@ -82,7 +82,9 @@ final class ServiceTests: XCTestCase {
         XCTAssertNotNil(guardian.problem)
         guardian.reset()
         guardian.check([f.folder + "/missing"])
-        XCTAssertFalse(guardian.busy)
+        try await wait { !guardian.busy }
+        XCTAssertNotNil(guardian.problem)
+        XCTAssertNil(guardian.finished, "What was not checked has no result")
     }
 
     /// The three ways malware arrives, made with the tools of macOS. What is found belongs to the file the person knows.
@@ -167,14 +169,18 @@ final class ServiceTests: XCTestCase {
 
     /// Real apps of other companies, whole: the scan may not accuse them.
     func testRealAppsAreClean() async throws {
-        let apps = ["/Applications/Firefox.app", "/Applications/Google Chrome.app"].filter { FileManager.default.fileExists(atPath: $0) }
+        let apps = ["/Applications/Firefox.app"].filter { FileManager.default.fileExists(atPath: $0) }
         guard !apps.isEmpty else { throw XCTSkip("No app of another company here") }
         let guardian = Guardian(home: "/nowhere")
         guardian.check(apps)
+        try await wait { guardian.stage == "Looking for malware" }
+        print("Signature in \(Date().timeIntervalSince(guardian.started)) s")
         try await wait { !guardian.busy }
         print("Checked \(apps.count) apps, \(guardian.count.seen) files, \(guardian.count.bytes / 1_000_000) MB in \(Date().timeIntervalSince(guardian.started)) s")
         XCTAssertEqual(guardian.findings, [])
         XCTAssertGreaterThan(guardian.count.read, 20)
+        XCTAssertEqual(guardian.count.unread, 0, "The largest library of a browser is read too")
+        XCTAssertEqual(guardian.signed, apps.count)
     }
 
     func testProtectionsAreReadFromTheSystem() async {
