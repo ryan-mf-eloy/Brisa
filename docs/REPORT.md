@@ -40,7 +40,17 @@ The rules are in the [visual language](DESIGN_SYSTEM.md).
 
 ## Validation
 
-The results of the current version are being collected. The last complete run, before the changes in motion, sound, type and language, is [52536691183](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52536691183): approved on macOS 15.8, on virtual Apple Silicon and Intel machines, with 42 tests of the app, 6 of the interface and 35 of the core in Debug and in Release.
+| Check | Where | Result |
+|---|---|---|
+| Debug and Release builds of the app | macOS 15.8, Xcode 16.4 | Approved. The original version did not build |
+| Release app open for 20 seconds | macOS 15.8 | Stays open |
+| App, real Trash, metrics against the system, sensors, fonts, sounds and gauge geometry | macOS 15.8 | 45 tests, 0 failures |
+| Interface with motion on: screens, temperature, cleanup, undo, keyboard, cancellation and error | macOS 15.8 | 6 tests, 0 failures |
+| Core in Debug and Release | macOS 15.8 | 35 tests in each, 0 failures |
+| Core in Debug | Ubuntu 24.04, Swift 6 | 35 tests, 0 failures |
+| Scan of 302 thousand synthetic items | Ubuntu 24.04 | 13 s to read. Each query in up to 0.35 s |
+
+The macOS lines are valid for Apple Silicon and Intel, both on virtual machines. Latest complete run: [52546431526](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52546431526), at commit `6518bca`.
 
 The screens are in the [visual review](VISUAL_REVIEW.md). Every cleanup test uses files created by the test in temporary folders. The items sent to the Trash came back by restoring. No personal file was scanned or removed.
 
