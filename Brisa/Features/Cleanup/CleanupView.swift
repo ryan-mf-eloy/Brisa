@@ -22,6 +22,7 @@ struct CleanupView: View {
     @State private var showFilters = false
     @State private var failure: String?
     @State private var preview: URL?
+    @State private var askBin = false
     @FocusState private var listFocused: Bool
 
     /// Items of each kind shown before "See all".
@@ -178,12 +179,18 @@ struct CleanupView: View {
                         .disabled(!model.deep && model.chosen.isEmpty).accessibilityIdentifier("find-cleanup")
                     Button("Choose folders") { router.go(.storage) }.buttonStyle(ActionStyle())
                         .accessibilityIdentifier("go-storage")
+                    Button("Empty Trash…") { askBin = true }.buttonStyle(ActionStyle(quiet: true))
+                        .disabled(model.emptying).accessibilityIdentifier("empty-trash")
                     InfoTip(
                         "The search only reads. Nothing comes selected, you check the list before anything moves, and what goes waits in the Trash."
                     )
                 }.padding(.top, 28).entrance(5)
+                if let text = model.emptyProblem ?? (model.emptied ? "The Trash is empty." : nil) {
+                    Text(text).font(Face.text(12)).foregroundStyle(model.emptied ? Ink.mint : Ink.gold).padding(.top, 12)
+                }
                 Spacer(minLength: 0)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                .modifier(EmptyBinAlert(shown: $askBin))
         }
     }
 
@@ -356,7 +363,7 @@ struct CleanupView: View {
                 Text(detailText).secondaryText(12).monospacedDigit().lineLimit(1)
             }
             Spacer(minLength: 4)
-            if tier.categories.contains(where: \.allowsBulkSelection) {
+            if tier != .high && tier != .protected {
                 selectAll(filter).accessibilityIdentifier("select-all")
             } else if tier == .high {
                 Button("Select this page") { model.select(page.items, true) }.buttonStyle(LinkStyle())
@@ -447,7 +454,7 @@ struct CleanupView: View {
                 Text("\(Fmt.items(part.count)) · \(Fmt.bytes(part.bytes))").secondaryText(12).monospacedDigit()
             }
             Spacer(minLength: 4)
-            if category.allowsBulkSelection {
+            if category.allowsBulkSelection && tier != .high {
                 selectAll(only(category)).accessibilityIdentifier("select-\(category)")
             }
             if part.count > part.items.count {
@@ -513,15 +520,18 @@ struct CleanupView: View {
 
     @ViewBuilder private func itemDetail(_ item: Entry) -> some View {
         ItemIcon(item: item, size: 60)
-        name(item.name)
+        name(item.title)
         risk(item.tier, item.impact)
         VStack(spacing: 9) {
             fact("Size", (item.incomplete ? "≥ " : "") + Fmt.bytes(item.bytes))
             fact("Changed", Fmt.date(item.date))
             fact("Found as", item.reasons(model.query.criteria).map(\.title).joined(separator: ", "))
         }.padding(.vertical, 4)
-        if item.kind == .file && !item.cache {
-            Button("Preview") { preview = URL(fileURLWithPath: item.path) }.buttonStyle(ActionStyle())
+        HStack(spacing: 8) {
+            if item.kind == .file && !item.cache {
+                Button("Preview") { preview = URL(fileURLWithPath: item.path) }.buttonStyle(ActionStyle())
+            }
+            CheckButton(paths: [item.path])
         }
         place(item.path)
     }

@@ -24,10 +24,11 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertNil(model.errorText)
         XCTAssertTrue(model.canReview)
         XCTAssertTrue(model.selected.isEmpty, "Nothing may come selected after a scan")
-        XCTAssertEqual(model.overview?.eligible, 4)
+        XCTAssertEqual(model.overview?.eligible, 6)
         XCTAssertNil(model.review())
         XCTAssertEqual(model.tiers[.recommended]?[.cache]?.count, 3)
         XCTAssertEqual(model.tiers[.check]?[.installer]?.count, 1)
+        XCTAssertEqual(model.tiers[.check]?[.cache]?.count, 2, "Caches of Apple can go, and are not a recommendation")
         XCTAssertEqual(model.owners.map(\.origin), ["org.example.app"])
         await model.markRecommended()
         XCTAssertEqual(model.selected.count, 3, "The recommendation is only for files that apps create again")
@@ -38,8 +39,10 @@ final class LibraryFlowTests: XCTestCase {
 
         var query = Query()
         query.category = .cache
+        query.tier = .recommended
         await model.markAll(query)
         XCTAssertEqual(model.markedOrigins, ["org.example.app": 3])
+        query.tier = nil
         query.category = .old
         await model.markAll(query)
         XCTAssertEqual(model.selected.count, 3, "Personal files do not accept bulk selection")
@@ -87,6 +90,46 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(model.selected.isEmpty)
         XCTAssertEqual(model.selectedBytes, 0)
         XCTAssertNotNil(model.notice)
+    }
+
+    /// The person may choose anything of their own in the explorer, folders included, and it comes back whole.
+    func testAnyFolderCanBeChosenAndRestored() async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        let mark = "Trip " + UUID().uuidString
+        try f.dir(mark + "/photos")
+        try f.file(mark + "/photos/a.txt", text: "a")
+        try f.file(mark + "/old.txt", text: "b")
+        try f.fm.setAttributes(
+            [.modificationDate: Date(timeIntervalSinceNow: -400 * 86400)], ofItemAtPath: f.folder + "/" + mark + "/old.txt")
+        let model = LibraryModel(home: f.home)
+        let monitor = Monitor()
+        model.chosen = [f.folder]
+        model.scan()
+        try await wait { !model.busy }
+        let index = try XCTUnwrap(model.db)
+        let level = try await index.children(try XCTUnwrap(model.trail.last).id).items
+        let folder = try XCTUnwrap(level.first { $0.name == mark })
+        let old = try XCTUnwrap(try await index.candidates(Query()).items.first { $0.name == "old.txt" })
+        model.select(old, true)
+        model.pick(folder, true)
+        XCTAssertEqual(Array(model.selected.keys), [folder.id], "What is inside goes with the folder")
+        model.select(old, true)
+        XCTAssertEqual(model.selected.count, 1)
+        XCTAssertNotNil(model.notice)
+        model.query.criteria.days = 360
+        XCTAssertEqual(model.selected.count, 1, "A choice of the person does not depend on the filters")
+        model.clean(try XCTUnwrap(model.review()), appsConfirmed: false, monitor: monitor)
+        try await wait { !model.cleaning && !model.report.isEmpty }
+        XCTAssertEqual(model.report.map(\.failure), [nil])
+        XCTAssertFalse(f.fm.fileExists(atPath: folder.path))
+        // The real Trash is never emptied by a test.
+        model.emptyBin(monitor: monitor)
+        XCTAssertFalse(model.emptied)
+        XCTAssertNotNil(model.emptyProblem)
+        model.restore(Set(model.report.map(\.id)), monitor: monitor)
+        try await wait { !model.restoring }
+        XCTAssertEqual(try String(contentsOfFile: folder.path + "/photos/a.txt", encoding: .utf8), "a")
     }
 
     func testDeniedMissingAndCancelledScans() async throws {

@@ -57,6 +57,10 @@ final class CleanupFlowTests: XCTestCase {
             capture(app, "05-processes-detail")
         }
         app.buttons["nav-sparkles"].click()
+        XCTAssertTrue(app.buttons["chat-key-claude"].waitForExistence(timeout: 5), "Without a key the chat asks who answers")
+        sleep(1)
+        capture(app, "44-chat-setup")
+        app.buttons["Other apps"].click()
         XCTAssertTrue(app.buttons["send-claude"].waitForExistence(timeout: 5))
         sleep(4)
         capture(app, "40-assistant")
@@ -185,7 +189,7 @@ final class CleanupFlowTests: XCTestCase {
         XCTAssertFalse(app.buttons["review-selection"].isEnabled)
         sleep(1)
         capture(app, "12-cleanup-recommended")
-        for (tier, count) in [("recommended", 8), ("check", 3), ("high", 2), ("protected", 4)] {
+        for (tier, count) in [("recommended", 8), ("check", 4), ("high", 5), ("protected", 1)] {
             XCTAssertTrue(app.buttons["tier-" + tier].label.contains(", \(count) items"), tier)
         }
         for tier in ["check", "high", "protected"] {
@@ -247,6 +251,12 @@ final class CleanupFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["undo-trash"].waitForExistence(timeout: 30))
         sleep(2)
         capture(app, "17-result")
+        // The question appears, says that it is for good, and is refused here.
+        app.buttons["empty-trash"].click()
+        XCTAssertTrue(app.buttons["Erase everything"].waitForExistence(timeout: 5))
+        sleep(1)
+        capture(app, "17-empty-trash")
+        app.buttons["Cancel"].firstMatch.click()
         XCTAssertFalse(exists("Downloads/Editor 1.dmg"))
         XCTAssertTrue(exists("Downloads/Editor 2.pkg"))
         XCTAssertFalse(exists("Library/Caches/org.example.browser/data-0"))
@@ -257,6 +267,145 @@ final class CleanupFlowTests: XCTestCase {
         capture(app, "18-undone")
         XCTAssertTrue(exists("Downloads/Editor 1.dmg"))
         XCTAssertTrue(exists("Library/Caches/org.example.browser/data-0"))
+        app.terminate()
+    }
+
+    /// Any item of the explorer can be chosen, and the reason is there for the ones that stay.
+    func testChoosingInTheExplorer() throws {
+        let home = try temporaryHome()
+        try seed(home)
+        let app = launch(home)
+        app.buttons["nav-internaldrive"].click()
+        XCTAssertTrue(app.buttons["start-scan"].waitForExistence(timeout: 5))
+        app.buttons["start-scan"].click()
+        let downloads = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Downloads'")).firstMatch
+        XCTAssertTrue(downloads.waitForExistence(timeout: 30))
+        downloads.click()
+        let actions = app.descendants(matching: .any)["Actions for Project"].firstMatch
+        XCTAssertTrue(actions.waitForExistence(timeout: 5))
+        actions.click()
+        app.menuItems["Select for cleanup"].click()
+        XCTAssertTrue(app.buttons["review-picked"].waitForExistence(timeout: 5))
+        sleep(1)
+        capture(app, "19-explorer-picked")
+        app.buttons["review-picked"].click()
+        XCTAssertTrue(app.buttons["review-selection"].waitForExistence(timeout: 5))
+        app.buttons["review-selection"].click()
+        XCTAssertTrue(app.buttons["confirm-trash"].waitForExistence(timeout: 5))
+        sleep(1)
+        capture(app, "19-confirm-folder")
+        app.buttons["Cancel"].firstMatch.click()
+        app.terminate()
+    }
+
+    /// The harmless file that every scanner recognizes, inside an app made for the test.
+    func testMalwareScanFindsTheTestFile() throws {
+        let home = try temporaryHome()
+        try seed(home)
+        let app = home.appendingPathComponent("Downloads/Strange.app/Contents/MacOS")
+        try fm.createDirectory(at: app, withIntermediateDirectories: true)
+        // In two parts, so that this source is not taken for the file.
+        let sample = ["X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-", "STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"].joined()
+        try Data(sample.utf8).write(to: app.appendingPathComponent("Strange"))
+        let brisa = launch(home)
+        brisa.buttons["nav-shield"].click()
+        XCTAssertTrue(brisa.buttons["scan-malware-quick"].waitForExistence(timeout: 5))
+        sleep(2)
+        capture(brisa, "60-security")
+        brisa.buttons["scan-malware-quick"].click()
+        XCTAssertTrue(brisa.buttons["security-done"].waitForExistence(timeout: 60))
+        sleep(2)
+        capture(brisa, "61-security-found")
+        let title = brisa.staticTexts["security-title"]
+        XCTAssertEqual((title.value as? String) ?? title.label, "1 threat found")
+        brisa.buttons["Move EICAR test file to Trash"].click()
+        XCTAssertTrue(brisa.buttons["Cancel"].firstMatch.waitForExistence(timeout: 5))
+        capture(brisa, "62-security-trash")
+        brisa.buttons["Cancel"].firstMatch.click()
+        XCTAssertTrue(fm.fileExists(atPath: app.path + "/Strange"))
+        brisa.buttons["security-done"].click()
+        sleep(1)
+        brisa.terminate()
+    }
+
+    /// Blocking on copies of the files of the system, one click for an assistant, and a chat with a written answer.
+    func testBlockConnectAndChat() throws {
+        let home = try temporaryHome()
+        try "127.0.0.1 localhost\n".write(to: home.appendingPathComponent("hosts"), atomically: true, encoding: .utf8)
+        let settings = home.appendingPathComponent("Library/Application Support/Claude/claude_desktop_config.json")
+        try fm.createDirectory(at: settings.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.createDirectory(at: home.appendingPathComponent(".codex"), withIntermediateDirectories: true)
+        let app = launch(home, chat: true)
+        app.buttons["nav-network"].click()
+        app.buttons["Block"].click()
+        XCTAssertTrue(app.buttons["block-add"].waitForExistence(timeout: 5))
+        for entry in ["https://www.example.com/page", "203.0.113.0/24", "127.0.0.1"] {
+            app.textFields["block-field"].click()
+            app.typeKey("a", modifierFlags: .command)
+            app.typeText(entry + "\r")
+        }
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.descendants(matching: .any)["block-problem"].firstMatch.waitForExistence(timeout: 5))
+        sleep(1)
+        capture(app, "70-block")
+        app.buttons["block-apply"].click()
+        XCTAssertTrue(app.buttons["block-apply"].waitForNonExistence(timeout: 10))
+        let hosts = try String(contentsOf: home.appendingPathComponent("hosts"), encoding: .utf8)
+        XCTAssertTrue(hosts.contains("0.0.0.0 www.example.com"))
+        XCTAssertTrue(hosts.hasPrefix("127.0.0.1 localhost\n"))
+        app.buttons["Speed test"].click()
+        XCTAssertTrue(app.buttons["start-speed"].waitForExistence(timeout: 5))
+        sleep(1)
+        capture(app, "71-speed-start")
+
+        app.buttons["nav-sparkles"].click()
+        app.buttons["Connect"].firstMatch.click()
+        XCTAssertTrue(app.buttons["connect-claudeApp"].waitForExistence(timeout: 5))
+        app.buttons["connect-claudeApp"].click()
+        XCTAssertTrue(app.buttons["Disconnect Claude app"].waitForExistence(timeout: 5))
+        sleep(1)
+        capture(app, "72-connect")
+        XCTAssertTrue(try String(contentsOf: settings, encoding: .utf8).contains("\"brisa\""))
+        app.buttons["connect-claudeApp"].click()
+        XCTAssertTrue(app.buttons["Connect Claude app"].waitForExistence(timeout: 5))
+        XCTAssertFalse(try String(contentsOf: settings, encoding: .utf8).contains("\"brisa\""))
+
+        app.buttons["Chat"].click()
+        XCTAssertTrue(app.buttons["chat-slow"].waitForExistence(timeout: 5))
+        sleep(1)
+        capture(app, "73-chat")
+        app.buttons["chat-slow"].click()
+        XCTAssertTrue(app.buttons["Find what can go"].waitForExistence(timeout: 20))
+        sleep(1)
+        capture(app, "74-chat-answer")
+        app.buttons["chat-readings"].click()
+        sleep(1)
+        capture(app, "75-chat-readings")
+        app.typeKey(.escape, modifierFlags: [])
+        app.buttons["settings"].click()
+        XCTAssertTrue(app.buttons["review-permissions"].waitForExistence(timeout: 5))
+        app.buttons["review-permissions"].click()
+        XCTAssertTrue(app.buttons["permissions-done"].waitForExistence(timeout: 5))
+        sleep(1)
+        capture(app, "76-permissions")
+        app.buttons["permissions-done"].click()
+        app.terminate()
+    }
+
+    /// The real test of macOS, once, with the internet of the machine.
+    func testInternetSpeed() throws {
+        let app = launch(try temporaryHome())
+        app.buttons["nav-network"].click()
+        app.buttons["Speed test"].click()
+        XCTAssertTrue(app.buttons["start-speed"].waitForExistence(timeout: 5))
+        app.buttons["start-speed"].click()
+        XCTAssertTrue(app.buttons["stop-speed"].waitForExistence(timeout: 5))
+        sleep(8)
+        capture(app, "77-speed-running")
+        let again = app.buttons["Test again"]
+        XCTAssertTrue(again.waitForExistence(timeout: 90))
+        sleep(2)
+        capture(app, "78-speed-result")
         app.terminate()
     }
 
@@ -315,11 +464,14 @@ final class CleanupFlowTests: XCTestCase {
     }
 
     /// With motion, as most people use it. One test keeps the setting of the machine.
-    private func launch(_ home: URL, sensors: String? = nil, motion: Bool = true) -> XCUIApplication {
+    private func launch(
+        _ home: URL, sensors: String? = nil, motion: Bool = true, chat: Bool = false
+    ) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["BRISA_TEST_HOME"] = home.path
         app.launchEnvironment["BRISA_TEST_SENSORS"] = sensors
         app.launchEnvironment["BRISA_TEST_MOTION"] = motion ? "1" : nil
+        app.launchEnvironment["BRISA_TEST_CHAT"] = chat ? "1" : nil
         app.launchArguments = ["-ApplePersistenceIgnoreState", "YES"]
         app.launch()
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 15))
@@ -383,7 +535,7 @@ final class CleanupFlowTests: XCTestCase {
         // The second one belongs to an app that the test machines have, to see its name and icon.
         let caches = [
             "org.example.browser": [48, 21, 9, 4], "org.mozilla.firefox": [30, 12], "com.example.editor.app": [6, 3],
-            "com.apple.example": [15],
+            "com.apple.example": [15], "org.brisa.example": [2],
         ]
         for (origin, sizes) in caches {
             for (i, size) in sizes.enumerated() { try write("Library/Caches/\(origin)/data-\(i)", size) }

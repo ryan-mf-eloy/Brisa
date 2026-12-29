@@ -47,9 +47,35 @@ struct AskButton: View {
     }
 }
 
+enum AssistantPane { case chat, share, connect }
+
+/// Three ways to use an assistant: here, in its own app with a question ready, or letting it ask Brisa.
+struct AssistantView: View {
+    @Environment(Monitor.self) private var monitor
+    @Environment(NetworkMonitor.self) private var network
+    @Environment(Router.self) private var router
+    var body: some View {
+        @Bindable var router = router
+        VStack(alignment: .leading, spacing: 18) {
+            PageHeader(title: "Ask AI") {
+                Segmented(
+                    label: "Way to ask", options: [(.chat, "Chat"), (.share, "Other apps"), (.connect, "Connect")],
+                    selection: $router.assistantPane)
+            }
+            switch router.assistantPane {
+            case .chat: ChatView()
+            case .share: ShareView()
+            case .connect: ConnectView()
+            }
+        }
+        .padding(.horizontal, 32).padding(.bottom, 28)
+        .task(id: monitor.visible) { if monitor.visible { await network.watch() } }
+    }
+}
+
 /// Brings the readings to the assistant the person already pays for. Brisa never signs in, never sees the account and
 /// sends nothing by itself: it writes the question, shows it in full and opens the assistant.
-struct AssistantView: View {
+struct ShareView: View {
     @Environment(Monitor.self) private var monitor
     @Environment(HeatMonitor.self) private var heat
     @Environment(NetworkMonitor.self) private var network
@@ -59,7 +85,6 @@ struct AssistantView: View {
     @State private var question = ""
     @State private var subjects = Set<ReadingKind>()
     @State private var sent: Assistant?
-    @State private var guide = Assistant.claude
     @State private var copied: String?
 
     private var text: String {
@@ -71,30 +96,18 @@ struct AssistantView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            PageHeader(title: "Ask AI") {
-                Chip("Uses your own account", symbol: "person.crop.circle", tint: Ink.mint)
-            }
-            GeometryReader { geo in
-                HStack(alignment: .top, spacing: 20) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        topics.entrance(1)
-                        field.entrance(2)
-                        choices.entrance(3)
-                        preview.entrance(4)
-                    }
-                    ScrollView {
-                        VStack(spacing: 16) {
-                            destinations.entrance(2)
-                            live.entrance(3)
-                        }
-                    }.scrollIndicators(.never).frame(width: geo.size.width >= 940 ? 340 : 296)
+        GeometryReader { geo in
+            HStack(alignment: .top, spacing: 20) {
+                VStack(alignment: .leading, spacing: 14) {
+                    topics.entrance(1)
+                    field.entrance(2)
+                    choices.entrance(3)
+                    preview.entrance(4)
                 }
+                destinations.entrance(2).frame(width: geo.size.width >= 940 ? 340 : 296)
             }
         }
-        .padding(.horizontal, 32).padding(.bottom, 28)
         .onAppear { open(router.topic, question: router.question) }
-        .task(id: monitor.visible) { if monitor.visible { await network.watch() } }
     }
 
     private func open(_ topic: Topic, question: String? = nil) {
@@ -183,11 +196,7 @@ struct AssistantView: View {
                     send(to: assistant)
                 } label: {
                     HStack(spacing: 12) {
-                        if let app = assistant.app {
-                            AppIcon(info: AppInfo.at(app.path), size: 36)
-                        } else {
-                            TileIcon(symbol: "globe", size: 36).foregroundStyle(Ink.muted)
-                        }
+                        AssistantLogo(assistant: assistant)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(assistant.rawValue).font(Face.text(14, .bold))
                             Text(assistant.app == nil ? "Opens the site" : "Opens the app").secondaryText(12)
@@ -215,42 +224,6 @@ struct AssistantView: View {
             NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
         } else {
             NSWorkspace.shared.open(assistant.site)
-        }
-    }
-
-    /// The other direction: the assistant asks Brisa. The person runs one command, once.
-    private var live: some View {
-        let program = Bundle.main.executablePath ?? "/Applications/Brisa.app/Contents/MacOS/Brisa"
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 2) {
-                Text("Live readings").sectionTitle()
-                InfoTip(
-                    "Uses MCP, the way assistants open tools on this Mac. Brisa answers with load, processes, temperature and network, without addresses or file names. No tool can stop, move or change anything. Keep Brisa in the same folder, or run the command again."
-                )
-                Spacer(minLength: 0)
-                Chip("Read only", symbol: "eye", tint: Ink.mint)
-            }
-            Text("Let your assistant ask Brisa how the Mac is. Run this once in Terminal.").secondaryText(13)
-                .fixedSize(horizontal: false, vertical: true)
-            Segmented(label: "Assistant", options: Assistant.allCases.map { ($0, $0.rawValue) }, selection: $guide)
-            Text(guide.command(program)).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.text)
-                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true).padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Ink.background, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .accessibilityIdentifier("live-command")
-            HStack(spacing: 14) {
-                copy("Copy command", guide.command(program), "command")
-                if guide == .claude { copy("For the Claude app", Assistant.settings(program), "settings") }
-            }
-            Text(note).secondaryText(12).fixedSize(horizontal: false, vertical: true)
-        }.padding(18).frame(maxWidth: .infinity, alignment: .leading).card()
-    }
-
-    private var note: String {
-        switch guide {
-        case .claude: "For Claude Code. The Claude app takes the second text, in Settings › Developer."
-        case .chatgpt: "Needs Codex. The ChatGPT app shares its tools."
-        case .gemini: "Needs Gemini CLI, which Google keeps for some plans."
         }
     }
 

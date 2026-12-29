@@ -1,0 +1,184 @@
+import AppKit
+import BrisaCore
+import XCTest
+
+/// The services behind the newer screens, on real macOS and only on files of the test.
+@MainActor
+final class ServiceTests: XCTestCase {
+    func testCommandGivesBothOutputsAndStops() async throws {
+        let answer = await Command.run("/bin/sh", ["-c", "cat; echo late >&2; exit 3"], input: String(repeating: "x", count: 300_000))
+        XCTAssertEqual(answer.status, 3)
+        XCTAssertEqual(answer.out.count, 300_000)
+        XCTAssertEqual(answer.error, "late\n")
+        let missing = await Command.run("/none", [])
+        XCTAssertEqual(missing.status, -1)
+        // A program that does not read its input must not end the app.
+        let deaf = await Command.run("/usr/bin/true", [], input: String(repeating: "x", count: 1_000_000))
+        XCTAssertEqual(deaf.status, 0)
+        let began = Date()
+        let task = Task { await Command.run("/bin/sleep", ["30"]) }
+        try await Task.sleep(for: .milliseconds(300))
+        task.cancel()
+        _ = await task.value
+        XCTAssertLessThan(Date().timeIntervalSince(began), 10)
+    }
+
+    // MARK: Malware
+
+    /// The rules of this Mac have to be readable, almost all of them, and may not accuse macOS itself.
+    func testRulesOfAppleAreReadAndAccuseNothingOfTheSystem() throws {
+        let library = try XCTUnwrap(Guardian.load())
+        XCTAssertGreaterThan(library.rules.count, 200)
+        XCTAssertLessThan(library.rules.skipped, 20, "\(library.rules.skipped) rules left out")
+        print("Rules: \(library.rules.count), left out: \(library.rules.skipped), version \(library.version ?? "unknown")")
+        let began = Date()
+        let result = MalwareScan.run(["/usr/bin", "/System/Applications/Calculator.app"], rules: library.rules, hasher: { _, _ in "" })
+        print("Read \(result.count.read) files, \(result.count.bytes / 1_000_000) MB in \(Date().timeIntervalSince(began)) s")
+        XCTAssertGreaterThan(result.count.read, 200)
+        XCTAssertEqual(result.findings, [])
+    }
+
+    func testSignatures() throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        XCTAssertEqual(SignatureCheck.verdict("/System/Applications/Calculator.app"), .good)
+        XCTAssertEqual(SignatureCheck.verdict("/System/Applications/Calculator.app", whole: true), .good)
+        try f.file("plain.sh", text: "#!/bin/sh\necho hi\n")
+        XCTAssertEqual(SignatureCheck.verdict(f.folder + "/plain.sh"), .unsigned)
+        // A signed program with some bytes changed in the middle.
+        var data = try Data(contentsOf: URL(fileURLWithPath: "/bin/echo"))
+        let middle = data.count / 2
+        for index in middle..<(middle + 64) { data[index] ^= 0x5A }
+        try data.write(to: URL(fileURLWithPath: f.folder + "/echo"))
+        XCTAssertNotEqual(SignatureCheck.verdict(f.folder + "/echo"), .good)
+    }
+
+    func testGuardianFindsReportsAndRemovesOnlyWhatWasConfirmed() async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        let name = "Strange \(UUID().uuidString).app"
+        try f.dir(name + "/Contents")
+        let sample = ["X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-", "STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"].joined()
+        try f.file(name + "/Contents/part", text: sample)
+        let guardian = Guardian(home: f.home)
+        guardian.check([f.folder])
+        XCTAssertTrue(guardian.busy)
+        try await wait { !guardian.busy }
+        XCTAssertNil(guardian.problem)
+        let threat = try XCTUnwrap(guardian.findings.first)
+        XCTAssertEqual(threat.level, .malware)
+        XCTAssertEqual(Guardian.target(threat), f.folder + "/" + name, "The whole app goes, not one file of it")
+        XCTAssertTrue(f.fm.fileExists(atPath: threat.path), "Nothing moves by itself")
+        guardian.remove(Finding(path: "/usr/bin/true", name: "x", level: .malware, reason: ""))
+        XCTAssertNotNil(guardian.problem)
+        guardian.reset()
+        guardian.check([f.folder + "/missing"])
+        XCTAssertFalse(guardian.busy)
+    }
+
+    // MARK: Connections
+
+    func testOneClickWritesAndTakesOut() async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        let file = f.home + "/.gemini/settings.json"
+        try f.fm.createDirectory(atPath: f.home + "/.gemini", withIntermediateDirectories: true)
+        try #"{"theme":"dark"}"#.write(toFile: file, atomically: true, encoding: .utf8)
+        try f.fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file)
+        let links = Links(home: f.home, program: "/Applications/Brisa.app/Contents/MacOS/Brisa")
+        func link(_ item: Connector) -> Links.Link? { links.list.first { $0.id == item } }
+        XCTAssertEqual(link(.geminiCommand)?.installed, true)
+        XCTAssertEqual(link(.claudeCode)?.installed, false)
+        await links.set(.geminiCommand, true)
+        XCTAssertNil(links.problem)
+        XCTAssertEqual(link(.geminiCommand)?.state, .on)
+        XCTAssertEqual(links.changed, .geminiCommand)
+        XCTAssertEqual(try f.fm.attributesOfItem(atPath: file)[.posixPermissions] as? Int, 0o600)
+        XCTAssertEqual(try String(contentsOfFile: file + ".before-brisa", encoding: .utf8), #"{"theme":"dark"}"#)
+        await links.set(.geminiCommand, false)
+        XCTAssertEqual(link(.geminiCommand)?.state, .off)
+        XCTAssertTrue(try String(contentsOfFile: file, encoding: .utf8).contains("dark"))
+        try "{ broken".write(toFile: file, atomically: true, encoding: .utf8)
+        await links.set(.geminiCommand, true)
+        XCTAssertNotNil(links.problem)
+        XCTAssertEqual(try String(contentsOfFile: file, encoding: .utf8), "{ broken")
+    }
+
+    // MARK: Chat
+
+    func testChatKeepsTheKeyApartAndSendsTheReadings() async throws {
+        let vault = Vault.memory()
+        let sent = Requests()
+        let talk = Talk(vault: vault) { request in
+            await sent.add(request)
+            if request.body.isEmpty {
+                let good = request.headers["authorization"] == "Bearer good"
+                return (good ? 200 : 401, Data(#"{"data":[{"id":"gpt-9","created":2}]}"#.utf8))
+            }
+            return (200, Data(#"{"output":[{"type":"message","content":[{"text":"Fine.\n[[cleanup]]"}]}]}"#.utf8))
+        }
+        XCTAssertFalse(talk.canSend)
+        let refused = await talk.connect(.openai, key: "bad")
+        XCTAssertFalse(refused)
+        XCTAssertNotNil(talk.problem)
+        XCTAssertNil(vault.read("OpenAI"), "A key that does not work is not kept")
+        let accepted = await talk.connect(.openai, key: "good")
+        XCTAssertTrue(accepted)
+        XCTAssertEqual(vault.read("OpenAI"), "good")
+        XCTAssertEqual(talk.chosen[.openai], "gpt-9")
+        talk.ask("Hot?") { "CPU: 50 °C" }
+        XCTAssertTrue(talk.busy)
+        try await wait { !talk.busy }
+        XCTAssertEqual(talk.messages.map(\.text), ["Hot?", "Fine."])
+        XCTAssertEqual(talk.messages.last?.actions, [.cleanup])
+        let last = await sent.last
+        XCTAssertTrue(String(decoding: try XCTUnwrap(last).body, as: UTF8.self).contains("CPU: 50 °C"))
+        talk.forget(.openai)
+        XCTAssertNil(vault.read("OpenAI"))
+        XCTAssertFalse(talk.canSend)
+    }
+
+    func testChatGivesTheQuestionBackAfterAProblem() async throws {
+        let talk = Talk(vault: .memory()) { request in
+            request.body.isEmpty ? (200, Data(#"{"data":[{"id":"gpt-9"}]}"#.utf8)) : (429, Data(#"{"error":{"message":"No credit"}}"#.utf8))
+        }
+        _ = await talk.connect(.openai, key: "k")
+        talk.ask("Hot?") { "" }
+        try await wait { !talk.busy }
+        XCTAssertTrue(talk.messages.isEmpty)
+        XCTAssertEqual(talk.draft, "Hot?")
+        XCTAssertTrue(talk.problem?.contains("No credit") == true)
+    }
+
+    // MARK: Blocking
+
+    func testBlockerPreparesAppliesAndReverts() async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        try "127.0.0.1 localhost\n".write(toFile: f.home + "/hosts", atomically: true, encoding: .utf8)
+        let plan = BlockPlan(hosts: f.home + "/hosts", rules: f.home + "/rules", daemon: f.home + "/daemon", live: false)
+        let blocker = Blocker(plan: plan)
+        XCTAssertFalse(blocker.add("192.168.1.1", needed: ["192.168.1.1"]))
+        XCTAssertNotNil(blocker.problem)
+        XCTAssertTrue(blocker.add("example.com", needed: []))
+        XCTAssertEqual(blocker.changes, 1)
+        XCTAssertEqual(plan.current(), BlockList(), "Nothing changes before it is applied")
+        await blocker.apply()
+        XCTAssertNil(blocker.problem)
+        XCTAssertFalse(blocker.changed)
+        XCTAssertEqual(plan.current().sites, ["example.com"])
+        blocker.remove("example.com")
+        blocker.revert()
+        XCTAssertFalse(blocker.changed)
+    }
+
+    private func wait(_ done: () -> Bool) async throws {
+        for _ in 0..<1200 where !done() { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertTrue(done(), "It did not end in 30 seconds")
+    }
+}
+
+private actor Requests {
+    private(set) var last: Chat.Request?
+    func add(_ request: Chat.Request) { last = request }
+}

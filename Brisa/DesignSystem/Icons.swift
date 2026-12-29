@@ -91,9 +91,9 @@ extension Tier {
     var reason: String {
         switch self {
         case .recommended: "Apps create these again"
-        case .check: "Downloads and leftovers"
+        case .check: "Look before they go"
         case .high: "Your apps and files"
-        case .protected: "Brisa never touches these"
+        case .protected: "Your Mac needs these"
         }
     }
 }
@@ -120,6 +120,29 @@ extension BrisaCore.Category {
         case .installer: "shippingbox"
         case .apps: "app.dashed"
         }
+    }
+}
+
+extension Entry {
+    /// With its own icon beside it, an app needs no extension.
+    var title: String { kind == .application ? (name as NSString).deletingPathExtension : name }
+}
+
+/// The mark of each company, so that the person recognizes it before reading. They belong to their owners.
+struct AssistantLogo: View {
+    let assistant: Assistant
+    var size: CGFloat = 36
+    var body: some View {
+        let (name, color): (String, Color) =
+            switch assistant {
+            case .claude: ("LogoClaude", Color(hex: 0xD97757))
+            case .chatgpt: ("LogoOpenAI", Ink.text)
+            case .gemini: ("LogoGemini", Color(hex: 0x7C9BFF))
+            }
+        Image(name).resizable().scaledToFit().foregroundStyle(color).frame(width: size * 0.56, height: size * 0.56)
+            .frame(width: size, height: size)
+            .background(Ink.track, in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+            .accessibilityHidden(true)
     }
 }
 

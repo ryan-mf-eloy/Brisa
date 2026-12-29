@@ -184,6 +184,8 @@ enum Administrator {
 @MainActor @Observable final class Permissions {
     enum State { case on, off, ask }
     static let seen = "permissionsSeen"
+    /// The person knows and does not want to be reminded.
+    static let quiet = "permissionsQuiet"
     private(set) var disk = State.off
     private(set) var finder = State.ask
     private(set) var folders = State.ask

@@ -79,6 +79,14 @@ final class ReachTests: XCTestCase {
         XCTAssertEqual(try String(contentsOfFile: hosts, encoding: .utf8), broken)
     }
 
+    /// Writes the scripts for the validation, which runs them on a disposable machine.
+    func testScriptsForTheSystem() throws {
+        guard let folder = ProcessInfo.processInfo.environment["BRISA_SCRIPTS"] else { throw XCTSkip("Only in the validation") }
+        let list = BlockList(sites: ["example.com"], addresses: ["1.1.1.1"])
+        try BlockPlan.system.script(list).write(toFile: folder + "/apply.sh", atomically: true, encoding: .utf8)
+        try BlockPlan.system.script(BlockList()).write(toFile: folder + "/remove.sh", atomically: true, encoding: .utf8)
+    }
+
     // MARK: Assistants
 
     func testConnectorKeepsTheRestOfTheFile() throws {

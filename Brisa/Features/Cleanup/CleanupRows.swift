@@ -19,7 +19,7 @@ struct TierCard: View {
                     Text(tier.label).font(Face.text(13, .bold))
                     Spacer(minLength: 0)
                 }
-                Figure(tally.map { Fmt.bytes($0.bytes) } ?? "—", size: 25)
+                Figure(tally.map { Fmt.bytes($0.bytes) } ?? "None", size: 25)
                 Text(tier.reason).secondaryText(11)
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
@@ -110,7 +110,7 @@ struct CandidateRow: View {
                 HStack(spacing: 12) {
                     ItemIcon(item: item, size: 36)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(name).font(Face.text(14, .bold)).lineLimit(1).truncationMode(.middle)
+                        Text(item.title).font(Face.text(14, .bold)).lineLimit(1).truncationMode(.middle)
                         Text(Fmt.path((item.path as NSString).deletingLastPathComponent, home: model.home))
                             .secondaryText(12).lineLimit(1).truncationMode(.middle)
                     }
@@ -123,10 +123,6 @@ struct CandidateRow: View {
                 }.frame(height: 54).contentShape(Rectangle())
             }.buttonStyle(.plain).help(item.path)
         }.padding(.leading, 6).padding(.trailing, 12).rowSurface(active: focused)
-    }
-    /// With its own icon beside it, an app needs no extension.
-    private var name: String {
-        item.kind == .application ? (item.name as NSString).deletingPathExtension : item.name
     }
 }
 

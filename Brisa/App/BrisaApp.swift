@@ -8,6 +8,7 @@ enum Destination: String, CaseIterable, Identifiable {
     case temperature = "Temperature"
     case storage = "Storage"
     case cleanup = "Cleanup"
+    case security = "Security"
     case network = "Network"
     case assistant = "Ask AI"
     var id: Self { self }
@@ -18,6 +19,7 @@ enum Destination: String, CaseIterable, Identifiable {
         case .temperature: "thermometer.medium"
         case .storage: "internaldrive"
         case .cleanup: "trash"
+        case .security: "shield"
         case .network: "network"
         case .assistant: "sparkles"
         }
@@ -32,6 +34,10 @@ enum Destination: String, CaseIterable, Identifiable {
     /// What the assistant opens with, when another screen sends the person there.
     var topic = Topic.slow
     var question: String?
+    var assistantPane = AssistantPane.chat
+    var networkPane = NetworkPane.status
+    /// The sheet with what Brisa may do on this Mac.
+    var permissions = false
     var previous: [Destination] = []
     /// Set by ⌘F until the search field of the screen takes the focus.
     var finding = false
@@ -45,7 +51,15 @@ enum Destination: String, CaseIterable, Identifiable {
     func ask(_ topic: Topic, question: String? = nil) {
         self.topic = topic
         self.question = question
+        let talk = Engine.shared.talk
+        // Without a provider for the chat, the question goes to the app or the site of the assistant.
+        assistantPane = talk.provider == nil ? .share : .chat
+        talk.draft = question ?? topic.question
         go(.assistant)
+    }
+    func show(_ pane: NetworkPane) {
+        networkPane = pane
+        go(.network)
     }
     func back() {
         if let item = previous.popLast() {
@@ -126,6 +140,8 @@ private struct Surroundings: ViewModifier {
         content
             .environment(Engine.shared.router).environment(Engine.shared.monitor)
             .environment(Engine.shared.library).environment(Engine.shared.heat).environment(Engine.shared.network)
+            .environment(Engine.shared.permissions).environment(Engine.shared.speed).environment(Engine.shared.blocker)
+            .environment(Engine.shared.guardian).environment(Engine.shared.talk).environment(Engine.shared.links)
             .environment(\.locale, Fmt.locale).font(Face.text()).modifier(MotionSetting())
             .preferredColorScheme(.dark)
     }
@@ -136,6 +152,7 @@ private struct Shell: View {
     @Environment(Monitor.self) private var monitor
     @Environment(LibraryModel.self) private var library
     @Environment(HeatMonitor.self) private var heat
+    @Environment(Guardian.self) private var guardian
     @Environment(\.still) private var still
     @State private var settings = false
 
@@ -152,6 +169,7 @@ private struct Shell: View {
                 case .temperature: TemperatureView()
                 case .storage: StorageView()
                 case .cleanup: CleanupView()
+                case .security: SecurityView()
                 case .network: NetworkView()
                 case .assistant: AssistantView()
                 }
@@ -160,6 +178,7 @@ private struct Shell: View {
         }
         .background(Ink.background).foregroundStyle(Ink.text).tint(Ink.pink)
         .modifier(Feedback())
+        .modifier(PermissionSheet())
         .task(id: monitor.visible && listsProcesses) {
             await monitor.pollProcesses(active: monitor.visible && listsProcesses)
         }
@@ -216,6 +235,8 @@ private struct Shell: View {
             working("Scanning", Fmt.count(library.status.visited), .storage, "Show the scan in progress")
         } else if library.cleaning && router.current != .cleanup {
             working("Cleaning", "\(library.moveDone) of \(library.moveTotal)", .cleanup, "Show the cleanup in progress")
+        } else if guardian.busy && router.current != .security {
+            working("Checking", Fmt.count(guardian.count.seen), .security, "Show the malware scan in progress")
         }
     }
     private func working(_ title: String, _ detail: String, _ screen: Destination, _ spoken: String) -> some View {
@@ -236,6 +257,8 @@ private struct Feedback: ViewModifier {
     @Environment(Router.self) private var router
     @Environment(LibraryModel.self) private var library
     @Environment(HeatMonitor.self) private var heat
+    @Environment(Guardian.self) private var guardian
+    @Environment(SpeedTest.self) private var speed
     private var board: Soundboard { .shared }
     func body(content: Content) -> some View {
         content
@@ -246,6 +269,12 @@ private struct Feedback: ViewModifier {
                 } else {
                     board.play(library.status.cancelled ? .stop : library.errorText == nil ? .scanDone : .notice)
                 }
+            }
+            .onChange(of: guardian.busy) { _, busy in
+                board.play(busy ? .scanStart : guardian.stopped ? .stop : guardian.findings.isEmpty ? .scanDone : .notice)
+            }
+            .onChange(of: speed.running) { _, running in
+                board.play(running ? .scanStart : speed.problem == nil ? .scanDone : .notice)
             }
             .onChange(of: library.cleaning) { _, cleaning in
                 if cleaning { board.play(.cleanStart) }
@@ -271,7 +300,7 @@ private struct NavItem: View {
     let screen: Destination
     let active: Bool
     let choose: () -> Void
-    static let step: CGFloat = 60
+    static let step: CGFloat = 56
     @State private var hovering = false
     @Environment(\.still) private var still
     var body: some View {

@@ -6,7 +6,9 @@ struct Dashboard: View {
     @Environment(LibraryModel.self) private var library
     @Environment(Router.self) private var router
     @Environment(HeatMonitor.self) private var heat
+    @Environment(Permissions.self) private var permissions
     @AppStorage(Preference.fahrenheit) private var fahrenheit = false
+    @AppStorage(Permissions.quiet) private var quiet = false
     @State private var pulse = 0
     @Environment(\.still) private var still
 
@@ -34,6 +36,16 @@ struct Dashboard: View {
             Text("This Mac").strongText(14).accessibilityIdentifier("metrics-heading")
             Text(Machine.system + "  ·  " + Machine.chip).secondaryText().lineLimit(1)
             Spacer(minLength: 12)
+            if permissions.missing && !quiet {
+                Button {
+                    router.permissions = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "hand.raised").foregroundStyle(Ink.gold)
+                        Text("Give more access")
+                    }
+                }.buttonStyle(ActionStyle(quiet: true)).accessibilityIdentifier("missing-permissions")
+            }
             temperature
         }
     }
