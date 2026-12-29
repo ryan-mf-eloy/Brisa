@@ -30,9 +30,9 @@ The pictures come from the app itself, running on macOS 15.8 and driven by the i
 | Storage | Quick scan, deep scan before starting, scan running, cancelled, failed, explorer, a folder opening and a folder selected |
 | Cleanup | Before a search, each of the four groups, filters, one click on the recommended ones, files of an app, installers, smallest window, cancelled scan and error |
 | Confirmation, move and result | Item cleared in the confirmation, a whole folder, items moving, items in the Trash, the question before emptying it and items restored |
-| Security | Before a scan, a threat found and the question before the Trash |
-| Network | Connected, without a VPN, in the default and smallest windows. Speed test before, during and after. Block with two entries waiting and one refused |
-| Ask AI | Choice of who answers, chat empty and with an answer written for the test, what goes along, connection of one assistant, a question ready for other apps and smallest window |
+| Security | Before a scan, with the protections of macOS, a threat found, the question before the Trash and smallest window |
+| Network | Connected, without a VPN, in the default and smallest windows. Speed test before, during and after. Block with two entries waiting and one refused. Speed test and Block in the smallest window |
+| Ask AI | Choice of who answers, chat empty and with an answer written for the test, what goes along, connection of one assistant, a question ready for other apps, and all of them in the smallest window |
 | Permissions | With full access, as the test machines have |
 | Menu bar | Panel with the window closed, before and after a search, and the settings |
 

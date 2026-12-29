@@ -174,6 +174,8 @@ final class ServiceTests: XCTestCase {
     func testRealAppsAreClean() async throws {
         let apps = ["/Applications/Firefox.app"].filter { FileManager.default.fileExists(atPath: $0) }
         guard !apps.isEmpty else { throw XCTSkip("No app of another company here") }
+        // Every file of the app is compared with its signature, for both processors. Virtual machines take a minute.
+        executionTimeAllowance = 120
         let guardian = Guardian(home: "/nowhere")
         guardian.check(apps)
         try await wait { guardian.stage == "Looking for malware" }
@@ -368,8 +370,8 @@ final class ServiceTests: XCTestCase {
     }
 
     private func wait(_ done: () -> Bool) async throws {
-        for _ in 0..<1200 where !done() { try await Task.sleep(for: .milliseconds(25)) }
-        XCTAssertTrue(done(), "It did not end in 30 seconds")
+        for _ in 0..<4400 where !done() { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertTrue(done(), "It did not end in 110 seconds")
     }
 }
 

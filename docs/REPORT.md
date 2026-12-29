@@ -93,7 +93,8 @@ The rules are in the [visual language](DESIGN_SYSTEM.md).
 | App, real Trash, asking an open app to quit, metrics and network against the system, stopping programs, sensors, assistant tools, malware rules of the machine, archives, installers and disk images, signatures, a real browser without false alarms, Keychain, connection, chat, blocking, fonts, sounds and gauge geometry | macOS 15.8 | 75 tests, 0 failures |
 | Interface with motion on: screens, temperature, cleanup, undo, keyboard, assistant, choosing a folder, malware scan, blocking, connection, chat, speed test, permissions, menu bar without the window, cancellation and error | macOS 15.8 | 11 tests, 0 failures |
 | Blocking a site and an address on the real files, loading the list again and undoing it | macOS 15.8 | Both stop answering, the rest works, and the files end as they were |
-| Rules of XProtect 5287 | macOS 15.8 | 223 rules used and 4 left out. A program of 1.3 MB in 13 ms, and no false alarm in the programs of macOS |
+| Rules of XProtect 5287 | macOS 15.8 | 222 rules used and 5 left out. A program of 1.3 MB in 9 to 16 ms, and no false alarm in the programs of macOS or in Firefox, 446 MB in 19 s |
+| The Finder moves a file with the script of the app and gives it back | macOS 15.8 | Approved |
 | Release app opened as an assistant tool | macOS 15.8 | Answers the messages of the protocol |
 | Core in Debug and Release | macOS 15.8 | 78 tests in each, 0 failures |
 | Core in Debug | Ubuntu 24.04, Swift 6 | 78 tests, 0 failures. Two of them only run in the validation |
@@ -101,7 +102,7 @@ The rules are in the [visual language](DESIGN_SYSTEM.md).
 | Malware engine against YARA 4.5.4, with 558 random rules on 480 random files | Ubuntu 24.04 | The same answer in every file |
 | Scan of 302 thousand synthetic items | Ubuntu 24.04 | 13 s to read. Each query in up to 0.35 s |
 
-The macOS lines are valid for Apple Silicon and Intel, both on virtual machines. Latest complete run: [52577877624](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52577877624), at commit `25d7e4d`.
+The macOS lines are valid for Apple Silicon and Intel, both on virtual machines. Latest complete run: [52616080089](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52616080089), at commit `47030d1`. The later commits only change documents and pictures.
 
 The screens are in the [visual review](VISUAL_REVIEW.md). Every cleanup test uses files created by the test in temporary folders. The items sent to the Trash came back by restoring. No personal file was scanned or removed.
 

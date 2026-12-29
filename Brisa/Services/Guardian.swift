@@ -315,12 +315,15 @@ enum SignatureCheck {
         if !isolated { UserDefaults.standard.set(try? JSONEncoder().encode(last), forKey: Self.key) }
     }
 
+    /// The person waits for what they chose. A wide scan leaves the Mac free for other things.
+    private var pace: TaskPriority { mode == .chosen ? .userInitiated : .utility }
+
     /// Asks who made each app, and keeps the answers that deserve a look.
     private func sign(
         whole: Bool, _ flag: OSAllocatedUnfairLock<Bool>, named: @escaping @Sendable (Finding) -> Finding = { $0 },
         _ apps: @escaping @Sendable () -> [String]
     ) async {
-        let result = await Task.detached(priority: .utility) { () -> (good: Int, untold: Int, found: [Finding]) in
+        let result = await Task.detached(priority: pace) { () -> (good: Int, untold: Int, found: [Finding]) in
             var good = 0
             var untold = 0
             var found = [Finding]()
@@ -346,7 +349,7 @@ enum SignatureCheck {
         let id = started
         // Pictures and texts inside an app came with it, and its signature already covers them.
         let everything = mode == .chosen && !roots.contains { $0.hasSuffix(".app") }
-        let result = await Task.detached(priority: .utility) {
+        let result = await Task.detached(priority: pace) {
             MalwareScan.run(
                 roots, rules: rules, hasher: { Self.digest($0, $1) }, everything: everything, skip: skip, stop: { flag.withLock { $0 } },
                 progress: { count, found in
