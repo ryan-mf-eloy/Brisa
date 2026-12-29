@@ -449,10 +449,18 @@ final class CleanupFlowTests: XCTestCase {
         let title = app.staticTexts["guide-title"]
         let list = origin.withOffset(CGVector(dx: window.width - 250, dy: 196))
         start.click(forDuration: 0.4, thenDragTo: list, withVelocity: 400, thenHoldForDuration: 0.6)
-        sleep(2)
+        sleep(3)
         screen("86-guide-dropped")
-        XCTAssertTrue(title.exists)
-        XCTAssertNotEqual(title.value as? String ?? title.label, "Drag Brisa into the list", "macOS took the app")
+        // macOS asks for the password in a window of its own, and the card leaves it free.
+        let cancel = settings.buttons["Cancel"].firstMatch
+        if cancel.waitForExistence(timeout: 3) {
+            XCTAssertFalse(tile.exists)
+            cancel.click()
+            sleep(2)
+            screen("88-guide-after-password")
+        }
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.value as? String ?? title.label, "Leave the switch on", "macOS took the app")
         app.buttons["guide-back"].click()
         XCTAssertTrue(tile.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["permissions-done"].waitForExistence(timeout: 5))

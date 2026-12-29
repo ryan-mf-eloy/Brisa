@@ -9,7 +9,7 @@ final class GuideTests: XCTestCase {
 
     func testCardStaysBelowTheWindowWhenThereIsRoom() {
         let window = CGRect(x: 300, y: 100, width: 715, height: 620)
-        let place = GuidePlace(window: window, screen: screen)
+        let place = GuidePlace(window: window, screen: screen, line: 184)
         XCTAssertGreaterThan(place.card.minY, window.maxY)
         XCTAssertLessThanOrEqual(place.card.maxY, screen.maxY)
         XCTAssertEqual(place.card.midX, window.maxX - 250, accuracy: 1)
@@ -20,7 +20,7 @@ final class GuideTests: XCTestCase {
 
     func testCardGoesInsideATallWindow() {
         let window = CGRect(x: 300, y: 40, width: 715, height: 880)
-        let place = GuidePlace(window: window, screen: screen)
+        let place = GuidePlace(window: window, screen: screen, line: 184)
         XCTAssertTrue(window.contains(place.card))
         XCTAssertLessThan(place.row.maxY, place.card.minY)
     }
@@ -30,13 +30,13 @@ final class GuideTests: XCTestCase {
             CGRect(x: 1200, y: 100, width: 715, height: 500), CGRect(x: -600, y: 100, width: 715, height: 500),
             CGRect(x: 300, y: 700, width: 715, height: 620), CGRect(x: 300, y: 33, width: 400, height: 300),
         ] {
-            let place = GuidePlace(window: window, screen: screen)
+            let place = GuidePlace(window: window, screen: screen, line: 184)
             XCTAssertTrue(screen.contains(place.card), "\(window) \(place.card)")
             XCTAssertLessThan(place.row.maxY, place.card.minY + 20, "\(window)")
         }
         // A second screen, above and on the left of the first.
         let second = CGRect(x: -1920, y: -1080, width: 1920, height: 1040)
-        let place = GuidePlace(window: CGRect(x: -1500, y: -900, width: 715, height: 600), screen: second)
+        let place = GuidePlace(window: CGRect(x: -1500, y: -900, width: 715, height: 600), screen: second, line: 184)
         XCTAssertTrue(second.contains(place.card))
     }
 

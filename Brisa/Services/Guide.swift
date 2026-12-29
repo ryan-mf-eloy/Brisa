@@ -94,11 +94,12 @@ import SwiftUI
             let now = ContinuousClock.now
             // Closing the window ends System Settings.
             if running == nil && (seen || start.duration(to: now) > .seconds(20)) { return end() }
-            let frame = running.flatMap { Self.window(of: $0.processIdentifier) }
+            let windows = running.map { Self.windows(of: $0.processIdentifier) } ?? []
+            let frame = windows.first
             if let frame, let screen = Self.screen(with: frame) {
                 seen = true
                 settings = frame
-                let new = GuidePlace(window: frame, screen: screen)
+                let new = GuidePlace(window: frame, screen: screen, line: pane == .disk ? 184 : 152)
                 if new != place {
                     place = new
                     moved = now
@@ -106,7 +107,8 @@ import SwiftUI
                 }
             }
             let front = NSWorkspace.shared.frontmostApplication
-            let shown = frame != nil && (front?.bundleIdentifier == Self.app || phase == .dragging)
+            // A second window is a question of macOS, as the one for the password. Nothing may cover it.
+            let shown = windows.count == 1 && (front?.bundleIdentifier == Self.app || phase == .dragging)
             show(shown)
             // Back in Brisa with the job done.
             if front == .current && (phase == .dropped || phase == .done) { return end() }
@@ -128,16 +130,17 @@ import SwiftUI
         Soundboard.shared.play(.scanDone)
     }
 
-    /// The largest window of the app. Its frame is public. Its title and content are not, and are not asked for.
-    private static func window(of process: pid_t) -> CGRect? {
+    /// The windows of the app, from the largest. Their frames are public. Titles and contents are not, and are not asked
+    /// for.
+    private static func windows(of process: pid_t) -> [CGRect] {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
         return (list as? [[String: Any]] ?? []).compactMap { item -> CGRect? in
             guard item[kCGWindowOwnerPID as String] as? pid_t == process, item[kCGWindowLayer as String] as? Int == 0,
                 let bounds = item[kCGWindowBounds as String] as? NSDictionary,
-                let frame = CGRect(dictionaryRepresentation: bounds), frame.width > 400, frame.height > 200
+                let frame = CGRect(dictionaryRepresentation: bounds), frame.width > 150, frame.height > 100
             else { return nil }
             return frame
-        }.max { $0.width * $0.height < $1.width * $1.height }
+        }.sorted { $0.width * $0.height > $1.width * $1.height }
     }
 
     /// The free part of the screen that holds most of the window, from the top left.

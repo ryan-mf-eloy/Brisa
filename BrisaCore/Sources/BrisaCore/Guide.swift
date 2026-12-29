@@ -11,8 +11,6 @@ public struct GuidePlace: Equatable, Sendable {
     /// The part of the window on the right of the sidebar. Its width does not change when the window is resized.
     public static let pane: CGFloat = 500
     public static let card = CGSize(width: 400, height: 136)
-    /// The middle of the row that shows where the app goes: under the title and the text of every list of permissions.
-    static let row: CGFloat = 196
 
     /// The card with the app to drag.
     public let card: CGRect
@@ -21,8 +19,9 @@ public struct GuidePlace: Equatable, Sendable {
     /// The row inside the list.
     public let row: CGRect
 
-    /// Below the window when there is room, so that nothing is covered. Inside it, at the bottom, when there is not.
-    public init(window: CGRect, screen: CGRect) {
+    /// The row is drawn `line` points under the top of the window. The text before each list has its own height.
+    /// The card goes below the window when there is room, so that nothing is covered. Inside it, at the bottom, when there is not.
+    public init(window: CGRect, screen: CGRect, line: CGFloat) {
         let width = min(Self.pane, window.width)
         let middle = window.maxX - width / 2
         let below = window.maxY + 14
@@ -32,7 +31,7 @@ public struct GuidePlace: Equatable, Sendable {
         let last = screen.maxX - Self.card.width - 8
         let left = min(max(middle - Self.card.width / 2, screen.minX + 8), last)
         card = CGRect(origin: CGPoint(x: left, y: top), size: Self.card).integral
-        let line = min(window.minY + Self.row, top - 40)
+        let line = min(window.minY + line, top - 40)
         row = CGRect(x: window.maxX - width + 22, y: line - 22, width: width - 44, height: 44).integral
         layer = row.union(card).insetBy(dx: -30, dy: -30)
     }
