@@ -45,13 +45,18 @@ jobs:
           END
           swift "$RUNNER_TEMP/symbols.swift" < "$RUNNER_TEMP/symbols.txt"
       - name: App and macOS integration
+        # A test that never ends says its name instead of holding the machine.
+        timeout-minutes: 12
         run: |
           set -o pipefail
           xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' \
             -derivedDataPath DerivedData -resultBundlePath BrisaTests.xcresult \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 60 \
+            -maximum-test-execution-time-allowance 120 \
             -only-testing:BrisaTests test | tee app.log | grep -E 'error:|Test Case|Executed|\*\* '
       - name: Interface
         if: success() || failure()
+        timeout-minutes: 25
         run: |
           set -o pipefail
           xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' \

@@ -35,7 +35,7 @@ What changed since `main` at `3981b11`, keeping the architecture, the identity a
 
 - Local addresses, router, DNS, speed in real time, total since startup and the Wi-Fi signal.
 - A VPN is recognized by its tunnel, with its name when macOS has one, and Brisa says whether it carries all the traffic or only a part.
-- The public address is asked to Cloudflare only after a click. It is the only request the app makes.
+- The public address is asked to Cloudflare only after a click. The other requests are the speed test and the chat, also after a click.
 
 - **Speed test** measures download, upload and response with the tool of macOS, shows the speed while it runs and says what the connection is good for.
 - **Block** closes sites, addresses and ranges for the whole Mac. The list is applied at once, with one password, and removing it leaves the files as they were. What the connection needs is refused.
@@ -92,6 +92,7 @@ The rules are in the [visual language](DESIGN_SYSTEM.md).
 | Release app opened as an assistant tool | macOS 15.8 | Answers the messages of the protocol |
 | Core in Debug and Release | macOS 15.8 | 47 tests in each, 0 failures |
 | Core in Debug | Ubuntu 24.04, Swift 6 | 47 tests, 0 failures |
+| Malware engine against YARA 4.5.4, with 558 random rules on 480 random files | Ubuntu 24.04 | The same answer in every file |
 | Scan of 302 thousand synthetic items | Ubuntu 24.04 | 13 s to read. Each query in up to 0.35 s |
 
 The macOS lines are valid for Apple Silicon and Intel, both on virtual machines. Latest complete run: [52577877624](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52577877624), at commit `25d7e4d`.

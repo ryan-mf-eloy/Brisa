@@ -249,7 +249,7 @@ struct NetworkProbe: NetworkProviding {
         traffic.removeAll { new.time.timeIntervalSince($0.id) > Self.window }
     }
 
-    /// The only request Brisa makes, and only when the person asks for it.
+    /// Goes outside, so only when the person asks for it.
     func askOutside() async {
         guard outside != .asking else { return }
         outside = .asking
