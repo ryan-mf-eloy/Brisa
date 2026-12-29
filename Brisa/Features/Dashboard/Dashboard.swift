@@ -50,7 +50,7 @@ struct Dashboard: View {
                 Text(Self.machine).secondaryText(14).lineLimit(1)
             }
             Spacer(minLength: 12)
-            next.frame(maxWidth: 430)
+            next.frame(maxWidth: 430).layoutPriority(1)
         }
     }
 
@@ -61,7 +61,10 @@ struct Dashboard: View {
         if sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0) == 0, size > 1 {
             var name = [UInt8](repeating: 0, count: size)
             if sysctlbyname("machdep.cpu.brand_string", &name, &size, nil, 0) == 0 {
-                parts.append(String(decoding: name.prefix { $0 != 0 }, as: UTF8.self))
+                // Intel names carry marks and a clock that do not fit: "Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz".
+                let full = String(decoding: name.prefix { $0 != 0 }, as: UTF8.self)
+                    .replacingOccurrences(of: "(R)", with: "").replacingOccurrences(of: "(TM)", with: "")
+                parts.append(full.components(separatedBy: " CPU @").first ?? full)
             }
         }
         return parts.joined(separator: "  ·  ")
@@ -403,13 +406,17 @@ private struct GaugePlot: View {
     var body: some View {
         let count = GaugeMarks.count
         let filled = min(count, max(0, Int((fraction * Double(count)).rounded())))
-        ZStack(alignment: .bottom) {
-            GaugeMarks(range: filled..<count).fill(Ink.raised)
-            GaugeMarks(range: 0..<filled).fill(Ink.violet)
-            VStack(spacing: 6) {
-                Text("Em uso").secondaryText(12)
-                Text(text).font(.system(size: 16, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.72)
-            }.frame(maxWidth: 142).padding(.bottom, 3)
+        GeometryReader { geo in
+            ZStack(alignment: .bottom) {
+                GaugeMarks(range: filled..<count).fill(Ink.raised)
+                GaugeMarks(range: 0..<filled).fill(Ink.violet)
+                VStack(spacing: 6) {
+                    Text("Em uso").secondaryText(12)
+                    Text(text).font(.system(size: 16, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.6)
+                }
+                // Stays inside the arc, without touching the marks.
+                .frame(maxWidth: max(0, min(geo.size.width / 2, geo.size.height) - 4) * 1.24).padding(.bottom, 3)
+            }.frame(width: geo.size.width, height: geo.size.height)
         }
     }
 }
