@@ -122,6 +122,11 @@ struct NetworkProbe: NetworkProviding {
         return Array(list.prefix(count))
     }
 
+    /// Bytes received and sent by each interface since the Mac started. Light enough for several times a second.
+    static func counters() -> [String: (received: UInt64, sent: UInt64)] {
+        Dictionary(samples().map { (text($0.name), ($0.received, $0.sent)) }, uniquingKeysWith: { a, _ in a })
+    }
+
     private static func addresses() -> [(String, String)] {
         var list = [AddressSample](repeating: AddressSample(), count: 256)
         let count = Int(br_addresses(&list, 256))

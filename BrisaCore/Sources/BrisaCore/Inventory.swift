@@ -252,7 +252,7 @@ public struct Scope: Sendable {
         }
         self.roots = deep ? ["/"] : result
     }
-    static func valid(_ path: String) -> Bool {
+    public static func valid(_ path: String) -> Bool {
         path.hasPrefix("/") && !path.contains("\0") && !path.contains("//")
             && !path.split(separator: "/").contains { $0 == ".." || $0 == "." }
     }

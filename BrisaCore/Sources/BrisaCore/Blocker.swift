@@ -114,7 +114,7 @@ public struct BlockPlan: Sendable {
     static let begin = "# Brisa blocked sites, begin"
     static let end = "# Brisa blocked sites, end"
     let hosts, rules, daemon: String
-    let live: Bool
+    public let live: Bool
 
     /// The files of the system.
     public static let system = BlockPlan(
@@ -122,7 +122,7 @@ public struct BlockPlan: Sendable {
         daemon: "/Library/LaunchDaemons/org.brisa.blocker.plist", live: true)
 
     /// Other places are for the tests, which never touch the firewall.
-    init(hosts: String, rules: String, daemon: String, live: Bool) {
+    public init(hosts: String, rules: String, daemon: String, live: Bool) {
         self.hosts = hosts
         self.rules = rules
         self.daemon = daemon

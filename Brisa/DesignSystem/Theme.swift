@@ -356,6 +356,7 @@ enum PrivacyPane: String {
     case files = "Privacy_FilesAndFolders"
     case disk = "Privacy_AllFiles"
     case apps = "Privacy_AppBundles"
+    case automation = "Privacy_Automation"
     func open() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + rawValue) {
             NSWorkspace.shared.open(url)
