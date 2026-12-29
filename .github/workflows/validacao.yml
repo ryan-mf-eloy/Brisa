@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - run: sw_vers && xcodebuild -version && swift --version
+      - run: sw_vers && xcodebuild -version && swift --version && system_profiler SPDisplaysDataType
       - name: Símbolos da interface
         run: |
           # Um nome inexistente não gera erro de compilação: o ícone some da tela.

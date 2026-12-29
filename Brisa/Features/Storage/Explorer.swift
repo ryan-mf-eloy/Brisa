@@ -166,33 +166,24 @@ private struct Sunburst: View {
         GeometryReader { geo in
             let radius = min(geo.size.width, geo.size.height) * 0.49
             let center = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
+            let groups = grouped()
             ZStack {
-                Canvas { context, _ in
+                ZStack {
                     if arcs.isEmpty {
-                        let middle = radius * 0.395
-                        let ring = CGRect(
-                            x: center.x - middle, y: center.y - middle, width: middle * 2, height: middle * 2)
-                        context.stroke(Path(ellipseIn: ring), with: .color(Ink.raised), lineWidth: radius * 0.17)
+                        Circle().stroke(Ink.raised, lineWidth: radius * 0.17)
+                            .frame(width: radius * 0.79, height: radius * 0.79)
                     }
-                    for arc in arcs {
-                        let inner = radius * (0.31 + 0.17 * Double(arc.level))
-                        let outer = inner + radius * 0.17
-                        let start = Angle.degrees(360 * arc.start - 90)
-                        let end = Angle.degrees(360 * arc.end - 90)
-                        var path = Path()
-                        path.addArc(
-                            center: center, radius: outer, startAngle: start, endAngle: end, clockwise: false)
-                        path.addArc(
-                            center: center, radius: inner, startAngle: end, endAngle: start, clockwise: true)
-                        path.closeSubpath()
-                        let focus = hover?.entry ?? highlighted
-                        let fill = arc.color < 0 ? Ink.raised : Ink.colors[arc.color % Ink.colors.count]
-                        let opacity =
-                            focus != nil && focus?.id == arc.entry?.id ? 1.0 : 0.97 - Double(arc.level) * 0.12
-                        context.fill(path, with: .color(fill.opacity(opacity)))
-                        context.stroke(
-                            path, with: .color(focus != nil && focus?.id == arc.entry?.id ? Ink.text : Ink.panel),
-                            lineWidth: 1.4)
+                    ForEach(groups.keys.sorted(), id: \.self) { key in
+                        if let group = groups[key], let arc = group.first {
+                            Rings(arcs: group).fill(color(arc).opacity(0.97 - Double(arc.level) * 0.12))
+                        }
+                    }
+                    Rings(arcs: arcs).stroke(Ink.panel, lineWidth: 1.4)
+                    if let focus = hover?.entry ?? highlighted,
+                        let arc = arcs.first(where: { $0.entry?.id == focus.id })
+                    {
+                        Rings(arcs: [arc]).fill(color(arc))
+                        Rings(arcs: [arc]).stroke(Ink.text, lineWidth: 1.4)
                     }
                 }.contentShape(Rectangle())
                     .onContinuousHover { phase in
@@ -215,6 +206,17 @@ private struct Sunburst: View {
         }
     }
 
+    private func color(_ arc: Arc) -> Color {
+        arc.color < 0 ? Ink.raised : Ink.colors[arc.color % Ink.colors.count]
+    }
+
+    /// Arcs of the same ring and color share one shape, so that large folders stay light to draw.
+    private func grouped() -> [Int: [Arc]] {
+        Dictionary(grouping: arcs) { arc in
+            arc.level * 100 + (arc.color < 0 ? 99 : arc.color % Ink.colors.count)
+        }
+    }
+
     private func hit(_ point: CGPoint, _ center: CGPoint, _ radius: CGFloat) -> Arc? {
         guard radius > 0 else { return nil }
         let x = point.x - center.x
@@ -223,5 +225,27 @@ private struct Sunburst: View {
         guard ring >= 0 && ring < 4 else { return nil }
         let angle = (atan2(Double(y), Double(x)) / (2 * .pi) + 1.25).truncatingRemainder(dividingBy: 1)
         return arcs.first { $0.level == Int(ring) && angle >= $0.start && angle < $0.end }
+    }
+}
+
+/// A shape, unlike a canvas, also draws on Macs without a supported GPU.
+private struct Rings: Shape {
+    let arcs: [Arc]
+    func path(in rect: CGRect) -> Path {
+        let radius = min(rect.width, rect.height) * 0.49
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        var output = Path()
+        for arc in arcs {
+            let inner = radius * (0.31 + 0.17 * Double(arc.level))
+            let start = Angle.degrees(360 * arc.start - 90)
+            let end = Angle.degrees(360 * arc.end - 90)
+            var path = Path()
+            path.addArc(
+                center: center, radius: inner + radius * 0.17, startAngle: start, endAngle: end, clockwise: false)
+            path.addArc(center: center, radius: inner, startAngle: end, endAngle: start, clockwise: true)
+            path.closeSubpath()
+            output.addPath(path)
+        }
+        return output
     }
 }

@@ -360,19 +360,37 @@ struct BarPlot: View {
     let values: [Int64]
     let colors: [Color]
     var body: some View {
-        Canvas { context, size in
+        GeometryReader { geo in
             let total = values.reduce(0, +)
             let active = values.indices.filter { values[$0] > 0 }
-            guard total > 0 else { return }
-            let width = size.width - CGFloat(active.count - 1) * 6
-            var x: CGFloat = 0
-            for i in active {
-                let w = max(0, width) * CGFloat(values[i]) / CGFloat(total)
-                let rect = CGRect(x: x, y: 0, width: w, height: size.height)
-                context.fill(Path(roundedRect: rect, cornerRadius: min(12, w / 2)), with: .color(colors[i]))
-                x += w + 6
+            let width = max(0, geo.size.width - CGFloat(active.count - 1) * 6)
+            HStack(spacing: 6) {
+                ForEach(active, id: \.self) { i in
+                    let part = width * CGFloat(values[i]) / CGFloat(total)
+                    RoundedRectangle(cornerRadius: min(12, part / 2)).fill(colors[i]).frame(width: part)
+                }
             }
         }.accessibilityHidden(true)
+    }
+}
+
+/// The marks of the gauge. A shape, unlike a canvas, also draws on Macs without a supported GPU.
+private struct GaugeMarks: Shape {
+    static let count = 24
+    let range: Range<Int>
+    func path(in rect: CGRect) -> Path {
+        let radius = max(0, min(rect.width / 2, rect.height) - 4)
+        let center = CGPoint(x: rect.midX, y: rect.maxY - 4)
+        var path = Path()
+        for i in range {
+            let a = Double(i) * .pi / Double(Self.count - 1)
+            func point(_ r: CGFloat) -> CGPoint {
+                CGPoint(x: center.x - cos(a) * r, y: center.y - sin(a) * r)
+            }
+            path.move(to: point(radius * 0.71))
+            path.addLine(to: point(radius * 0.98))
+        }
+        return path.strokedPath(StrokeStyle(lineWidth: radius * 0.085, lineCap: .round))
     }
 }
 
@@ -380,25 +398,11 @@ private struct GaugePlot: View {
     let fraction: Double
     let text: String
     var body: some View {
+        let count = GaugeMarks.count
+        let filled = min(count, max(0, Int((fraction * Double(count)).rounded())))
         ZStack(alignment: .bottom) {
-            Canvas { context, size in
-                let radius = min(size.width / 2, size.height) - 4
-                let center = CGPoint(x: size.width / 2, y: size.height - 4)
-                let count = 24
-                for i in 0..<count {
-                    let a = Double(i) * .pi / Double(count - 1)
-                    func point(_ r: CGFloat) -> CGPoint {
-                        CGPoint(x: center.x - cos(a) * r, y: center.y - sin(a) * r)
-                    }
-                    var path = Path()
-                    path.move(to: point(radius * 0.71))
-                    path.addLine(to: point(radius * 0.98))
-                    let filled = Double(i) < (fraction * Double(count)).rounded()
-                    context.stroke(
-                        path, with: .color(filled ? Ink.violet : Ink.raised),
-                        style: StrokeStyle(lineWidth: radius * 0.085, lineCap: .round))
-                }
-            }
+            GaugeMarks(range: filled..<count).fill(Ink.raised)
+            GaugeMarks(range: 0..<filled).fill(Ink.violet)
             VStack(spacing: 6) {
                 Text("Em uso").secondaryText(12)
                 Text(text).font(.system(size: 16, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.72)
