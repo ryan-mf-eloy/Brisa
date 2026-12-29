@@ -51,7 +51,7 @@ actor HeatProbe: HeatProviding {
         if current != names || labels.isEmpty {
             names = current
             labels = SensorCatalog.labels(
-                controller: temperatures, events: current, appleSilicon: Self.appleSilicon)
+                controller: temperatures, events: current, appleSilicon: Self.appleSilicon, chip: Self.chip)
         }
         var copies = [String: Int]()
         for (name, celsius) in events {
@@ -108,6 +108,12 @@ actor HeatProbe: HeatProviding {
         String(decoding: characters.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
+    private static let chip: String = {
+        var size = 0
+        guard sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0) == 0, size > 1 else { return "" }
+        var name = [CChar](repeating: 0, count: size)
+        return sysctlbyname("machdep.cpu.brand_string", &name, &size, nil, 0) == 0 ? text(name) : ""
+    }()
     private static let appleSilicon: Bool = {
         var value: Int32 = 0
         var size = MemoryLayout<Int32>.size

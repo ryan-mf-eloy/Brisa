@@ -121,15 +121,18 @@ public enum ControllerValue {
 }
 
 /// Names for the sensors. Apple does not document them, so only the ones described by public sources are used:
-/// the FreeBSD and Linux drivers, the Asahi Linux notes and Chromium. The others are counted and left out.
+/// the FreeBSD and Linux drivers, the Asahi Linux notes, Chromium and open tools that map the M3. The others are counted and left out.
 public enum SensorCatalog {
-    public static func labels(controller keys: [String], events: [String], appleSilicon: Bool) -> [SensorLabel] {
+    /// `chip` is the name of the processor. The M3 family names its performance cores in its own way.
+    public static func labels(
+        controller keys: [String], events: [String], appleSilicon: Bool, chip: String = ""
+    ) -> [SensorLabel] {
         let present = Set(keys)
         var found = [(key: String, base: String, part: SensorPart, source: SensorLabel.Source)]()
         for key in present.sorted() {
             // "TC0p" repeats "TC0P" with another calibration.
             if let last = key.last, last.isLowercase, present.contains(key.dropLast() + last.uppercased()) { continue }
-            if let (base, part) = appleSilicon ? silicon(key) : intel(key) { found.append((key, base, part, .smc)) }
+            if let (base, part) = appleSilicon ? silicon(key, chip) : intel(key) { found.append((key, base, part, .smc)) }
         }
         for name in events {
             if let (base, part) = event(name) { found.append((name, base, part, .hid)) }
@@ -165,7 +168,7 @@ public enum SensorCatalog {
             .map(\.element)
     }
 
-    private static func silicon(_ key: String) -> (String, SensorPart)? {
+    private static func silicon(_ key: String, _ chip: String) -> (String, SensorPart)? {
         if key == "TCHP" { return ("Regulador de carga", .power) }
         if key == "TW0P" { return ("Wi-Fi e Bluetooth", .wireless) }
         if key.hasPrefix("TH0") { return ("Memória flash", .storage) }
@@ -174,7 +177,12 @@ public enum SensorCatalog {
         switch key.prefix(2) {
         case "Tp", "Te", "Ts": return ("Processador", .cpu)
         case "Tg": return ("Gráficos", .gpu)
-        case "Tf": return ("Chip", .chip)
+        case "Tf":
+            if chip.contains("M3") {
+                if key.hasPrefix("Tf0") || key.hasPrefix("Tf4") { return ("Processador", .cpu) }
+                if key.hasPrefix("Tf1") || key.hasPrefix("Tf2") { return ("Gráficos", .gpu) }
+            }
+            return ("Chip", .chip)
         case "Tm": return ("Memória", .memory)
         default: return nil
         }

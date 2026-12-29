@@ -35,6 +35,15 @@ final class SensorTests: XCTestCase {
         XCTAssertEqual(part("TC3C", false), .cpu)
         XCTAssertEqual(part("TH0x", true), .storage)
         XCTAssertNil(part("TVD0", true))
+        // Only the M3 family is known to use "Tf" for the cores. Elsewhere it is just a point of the chip.
+        func third(_ key: String, _ chip: String) -> SensorPart? {
+            SensorCatalog.labels(controller: [key], events: [], appleSilicon: true, chip: chip).first?.part
+        }
+        XCTAssertEqual(third("Tf04", "Apple M3 Pro"), .cpu)
+        XCTAssertEqual(third("Tf4A", "Apple M3 Max"), .cpu)
+        XCTAssertEqual(third("Tf14", "Apple M3"), .gpu)
+        XCTAssertEqual(third("Tf34", "Apple M3 Ultra"), .chip)
+        XCTAssertEqual(third("Tf04", "Apple M4"), .chip)
         XCTAssertNil(part("TC0P", true))
     }
 
