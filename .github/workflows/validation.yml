@@ -88,6 +88,12 @@ jobs:
             -test-timeouts-enabled YES -default-test-execution-time-allowance 60 \
             -maximum-test-execution-time-allowance 120 \
             -only-testing:BrisaTests test | tee app.log | grep --line-buffered -E 'error:|Test Case|Executed|\*\* '
+      # The interface takes minutes. What failed before it can be read without waiting.
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-log-${{ matrix.machine }}
+          path: app.log
       - name: Interface
         if: success() || failure()
         timeout-minutes: 25
