@@ -4,7 +4,7 @@ import SwiftUI
 /// to its value. Everything is short and stops when the person asks macOS to reduce motion.
 enum Motion {
     static let touch = Animation.spring(duration: 0.3, bounce: 0.35)
-    static let flow = Animation.smooth(duration: 0.45)
+    static let flow = Animation.smooth(duration: 0.38)
     static let reveal = Animation.smooth(duration: 0.9)
 }
 
@@ -39,7 +39,7 @@ private struct Entrance: ViewModifier {
         content.opacity(settled ? 1 : 0).offset(y: settled ? 0 : 14)
             .onAppear {
                 guard !settled else { return }
-                withAnimation(Motion.flow.delay(Double(index) * 0.045)) { shown = true }
+                withAnimation(Motion.flow.delay(Double(index) * 0.035)) { shown = true }
             }
     }
 }

@@ -361,7 +361,7 @@ final class LibraryModel {
 
     /// What is left of the shortest time the progress stays on screen.
     private static func shortest(_ spent: Duration) -> Duration? {
-        let least = Duration.milliseconds(1100)
+        let least = Duration.milliseconds(1400)
         return spent < least ? least - spent : nil
     }
 

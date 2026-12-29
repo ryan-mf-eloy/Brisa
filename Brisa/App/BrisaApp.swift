@@ -103,7 +103,6 @@ private struct Shell: View {
     @Environment(HeatMonitor.self) private var heat
     @Environment(\.still) private var still
     @AppStorage(Soundboard.setting) private var sounds = true
-    @Namespace private var space
 
     var body: some View {
         HStack(spacing: 0) {
@@ -142,8 +141,15 @@ private struct Shell: View {
         VStack(spacing: 6) {
             Image("Breeze").resizable().interpolation(.high).scaledToFit().frame(width: 42, height: 42)
                 .frame(height: 72).accessibilityLabel("Brisa")
-            ForEach(Destination.allCases) { screen in
-                NavItem(screen: screen, active: router.current == screen, space: space) { router.go(screen) }
+            ZStack(alignment: .top) {
+                // One capsule for the whole list: it slides to the chosen screen.
+                Capsule().fill(Ink.track).frame(width: 52, height: 34)
+                    .offset(y: CGFloat(Destination.allCases.firstIndex(of: router.current) ?? 0) * NavItem.step)
+                VStack(spacing: 0) {
+                    ForEach(Destination.allCases) { screen in
+                        NavItem(screen: screen, active: router.current == screen) { router.go(screen) }
+                    }
+                }
             }
             Spacer()
             activity.padding(.bottom, 4)
@@ -219,8 +225,8 @@ private struct Feedback: ViewModifier {
 private struct NavItem: View {
     let screen: Destination
     let active: Bool
-    let space: Namespace.ID
     let choose: () -> Void
+    static let step: CGFloat = 64
     @State private var hovering = false
     @Environment(\.still) private var still
     var body: some View {
@@ -230,14 +236,9 @@ private struct NavItem: View {
                     .foregroundStyle(active ? Ink.pink : hovering ? Ink.text : Ink.muted)
                     .scaleEffect(still ? 1 : active ? 1.1 : hovering ? 1.06 : 1)
                     .frame(width: 52, height: 34)
-                    .background {
-                        if active {
-                            Capsule().fill(Ink.track).matchedGeometryEffect(id: "active", in: space)
-                        }
-                    }
                 Text(screen.rawValue).font(Face.text(11, active ? .bold : .medium)).lineLimit(1)
                     .foregroundStyle(active || hovering ? Ink.text : Ink.muted)
-            }.frame(width: 84, height: 58).contentShape(Rectangle())
+            }.frame(width: 84, height: Self.step, alignment: .top).contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hovering = $0 }
         .animation(still ? nil : Motion.touch, value: hovering)

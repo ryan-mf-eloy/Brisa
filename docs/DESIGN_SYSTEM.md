@@ -1,6 +1,6 @@
 # Brisa · visual language
 
-The main reference is still **faxina_app.webp**, given in the conversation: dark theme, sidebar with line icons, a breeze as the mark, three metrics side by side and the colors below. Server names, addresses, numbers and brands of others are not copied. The logo guides the drawing.
+The main reference is still the image given at the start of the project: dark theme, sidebar with line icons, a breeze as the mark, three metrics side by side and the colors below. Server names, addresses, numbers and brands of others are not copied. The logo guides the drawing.
 
 ## Principles
 
@@ -79,7 +79,7 @@ Movement has a meaning, is short and stops with Reduce Motion.
 
 | What happens | How it moves |
 |---|---|
-| A screen opens | Its parts arrive in reading order, 45 ms apart |
+| A screen opens | Its parts arrive in reading order, 35 ms apart |
 | A figure changes | It runs to the new value |
 | Something is selected | The box bounces and the check is drawn |
 | A button is pressed | It gives in a little and comes back |

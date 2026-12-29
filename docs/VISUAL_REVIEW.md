@@ -1,80 +1,77 @@
-# Revisão visual do Brisa
+# Visual review
 
-**Resultado: aprovada nas telas capturadas, com pendências abaixo**
+**Result: approved on the screens captured, with the pending items below**
 
-As capturas vêm do próprio app em execução no macOS 15.8, feitas pelos testes de interface. O artefato de capturas de cada execução do fluxo [Validação](.github/workflows/validacao.yml) guarda todas elas. As métricas são da máquina de teste. Os arquivos são temporários e criados pelos testes. As regras conferidas estão na [linguagem visual](docs/DESIGN_SYSTEM.md).
+The pictures come from the app itself, running on macOS 15.8 and driven by the interface tests. Each run of the [Validation](../.github/workflows/validation.yml) workflow keeps all of them. The readings are from the test machine. The files are temporary and created by the tests. The rules are in the [visual language](DESIGN_SYSTEM.md).
 
-## Condições
+## Conditions
 
-- Tema escuro, escala 1×.
-- Janela padrão de 1200 × 800 pt no Mac Intel. No Apple Silicon, a tela da máquina a limita a 1024 × 681 pt.
-- A janela mínima foi capturada em 960 × 668 pt, com a barra de título.
+- Dark theme, scale 1×.
+- Default window of 1200 × 800 pt on Intel. On Apple Silicon the display of the machine limits it to 1024 × 681 pt.
+- The smallest window was captured at 960 × 668 pt, with the title bar.
+- Motion on, except in one test that keeps Reduce Motion as the test machine has it.
 
-## Medidas conferidas nas capturas
+## Measures checked in the pictures
 
-| Elemento | Esperado | Medido |
+| Element | Expected | Measured |
 |---|---|---|
-| Início do conteúdo, depois da lateral e da margem | 92 + 32 pt | 124 pt |
-| Botões, busca e menus | 34 pt de altura | 34 pt |
-| Medidor da visão geral | Encosta na margem direita, sem tocar os painéis | Sim, nos três tamanhos de janela |
-| Visão geral | Sem rolagem a partir da janela mínima | Sim |
+| Start of the content, after the sidebar and the margin | 92 + 32 pt | 124 pt |
+| Buttons, search and menus | 34 pt high | 34 pt |
+| Gauge of the overview | Reaches the right margin without touching the panels | Yes, in the three window sizes |
+| Overview | No scrolling from the smallest window | Yes |
 
-## Telas e estados vistos
+## Screens and states seen
 
-| Tela | Estados |
+| Screen | States |
 |---|---|
-| Visão geral | Sem análise, com análise e janela mínima |
-| Processos | Lista com dados reais, detalhes de um processo e janela mínima |
-| Temperatura | Com dados reais: resumo e sensores no Intel, e máquina sem sensores no Apple Silicon. Com dados de teste, identificados na tela: busca, janela mínima em °F e aquecimento |
-| Armazenamento | Análise rápida, análise profunda antes de iniciar, em andamento, cancelada, sem leitura e explorador |
-| Limpeza | Antes da análise, todas as categorias, filtros, cache por app, arquivos de um app, instaladores, janela mínima, análise cancelada e erro |
-| Confirmação e resultado | Item desmarcado na confirmação, itens na Lixeira e itens devolvidos |
-| Rede | Rota disponível |
+| Overview | Before and after a scan, smallest window and high heat |
+| Processes | List with real data, details of a process and smallest window |
+| Temperature | With real data: summary and sensors on Intel, and a machine without sensors on Apple Silicon. With test data, marked on the screen: search, smallest window in °F and high heat |
+| Storage | Quick scan, deep scan before starting, scan running, cancelled, failed, explorer and a folder opening |
+| Cleanup | Before a scan, everything, filters, cache by app, files of an app, installers, smallest window, cancelled scan and error |
+| Confirmation, move and result | Item cleared in the confirmation, items moving, items in the Trash and items restored |
+| Network | Route available |
 
-## Corrigido durante o redesenho
+## Corrected during this review
 
-- Instaladores aparecia cortado na lista de categorias.
-- A barra de proporção atrás de cada linha cortava os nomes no meio. Agora é um traço sob o texto.
-- O texto ao lado dos ícones começava em posições diferentes, porque cada símbolo tem uma largura.
-- Os filtros de risco e local usavam menus do sistema, com fundo branco e destaque próprio.
-- O botão Ajustes de Rede quase encostava no desenho.
-- O andamento da análise aparecia duas vezes na tela de Armazenamento.
-- Depois de desfazer, o resultado destacava “0 byte na Lixeira”. Agora diz quantos itens voltaram.
-- Uma falha de devolução mostrava também “Na Lixeira”, mesmo quando o item já não estava lá.
-- O texto de orientação da busca, desenhado pelo sistema, ficava escuro demais.
-- A data quebrava em duas linhas nos detalhes da Limpeza.
-- Uma análise cancelada mostrava o horário sem dizer que era o do cancelamento.
+- Long texts repeated in each row of the confirmation. The row keeps name, place, size, date and risk, and the rest is in its help.
+- The two scan types looked like tabs. They are now cards that explain themselves.
+- The network used the gauge for yes-or-no answers. It is now drawn as a way.
+- Identifiers of apps broke in the middle of a word. They now break after a dot.
+- Small labels on a panel had the same color as the panel.
+- With high heat in the smallest window, the button touched the names of the lines.
+- The motion had never been exercised by the tests, because test machines come with Reduce Motion on.
 
-## Corrigido antes do redesenho
+## Corrected before
 
-- O cartão de cache e o estado vazio da Limpeza estavam sem ícone, porque o símbolo usado não existe no macOS. A validação agora confere os nomes.
-- O ícone de risco mudava de posição conforme a largura da data.
-- O horário mostrava a hora com um dígito.
-- Os filtros de risco, local e limites ficavam abaixo das categorias, fora da vista em janelas menores. Agora abrem no botão Filtros.
-- O resultado da limpeza ainda tinha o título Revisar arquivos.
-- Uma pasta sem tamanho deixava o gráfico em branco. Agora mostra o anel vazio.
+- The proportion bar behind each row cut the names. It is now a line under the text.
+- Text beside icons started at different positions, because each symbol has its own width.
+- The filters used system menus with a white background.
+- After an undo, the result still pointed to “0 bytes in the Trash”.
+- The cache card and the empty Cleanup had no icon, because the symbol does not exist on macOS. The validation now checks the names.
+- Risk, folder and limits were below the categories, out of sight in smaller windows.
+- A folder without size left the chart blank. It now shows an empty ring.
 
-## Contraste
+## Contrast
 
-Calculado a partir das cores da paleta, sem medir a tela. O mínimo recomendado para texto comum é 4,5.
+Calculated from the palette, without measuring the display. The recommended minimum for common text is 4.5.
 
-| Par | Contraste |
+| Pair | Contrast |
 |---|---|
-| Texto principal sobre fundo, painel e elevado | 16,7 · 15,0 · 10,1 |
-| Texto secundário sobre fundo, painel e elevado | 8,8 · 7,9 · 5,3 |
-| Texto do botão rosa | 6,1 |
-| Rosa sobre fundo, em ações de texto | 6,1 |
-| Coral e dourado sobre painel, em avisos | 7,1 · 9,1 |
+| Main text on background, panel and raised | 16.7 · 15.0 · 10.1 |
+| Secondary text on background, panel and labels | 8.8 · 7.9 · 7.0 |
+| Text of the pink button | 6.1 |
+| Pink on background, in text actions | 6.1 |
+| Coral and gold on panel, in warnings | 7.1 · 9.1 |
 
-As linhas do medidor têm de 6,1 a 9,1 de contraste com o fundo. O trilho vazio é discreto de propósito, com 1,3, e o valor sempre aparece em texto.
+The lines of the gauge have from 6.1 to 9.1 of contrast with the background. The empty track is quiet on purpose, at 1.3, and the value always appears as text.
 
-## Pendente
+## Pending
 
-- Comparar lado a lado com a imagem de referência `faxina_app.webp`, que não está no repositório.
-- Tela Retina.
-- Temperatura com os sensores de um Mac com Apple Silicon.
-- Envio à Lixeira em andamento: rápido demais nos testes para ser capturado.
-- VoiceOver, textos ampliados e redução de movimento.
-- Animações: as capturas são estáticas.
+- Compare side by side with the reference image given at the start, which is not in the repository.
+- Retina display.
+- Temperature with the sensors of a physical Mac with Apple Silicon.
+- VoiceOver, larger text and Reduce Motion with a person.
+- Smoothness of the motion and the sounds, seen and heard on a Mac.
 
-A janela, os comandos locais, o logotipo de vento e os termos de sistema são adaptações deliberadas da referência.
+The window, the local commands, the breeze logo and the system terms are deliberate adaptations of the reference.

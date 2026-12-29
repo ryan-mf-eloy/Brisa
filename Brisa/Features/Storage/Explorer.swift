@@ -212,8 +212,8 @@ private struct Sunburst: View {
                     if let focus = hover?.entry ?? highlighted,
                         let arc = arcs.first(where: { $0.entry?.id == focus.id })
                     {
-                        Rings(arcs: [arc]).fill(color(arc))
-                        Rings(arcs: [arc]).stroke(Ink.text, lineWidth: 1.4)
+                        Rings(arcs: [arc], reveal: reveal).fill(color(arc))
+                        Rings(arcs: [arc], reveal: reveal).stroke(Ink.text, lineWidth: 1.4)
                     }
                 }.contentShape(Rectangle())
                     .onContinuousHover { phase in
