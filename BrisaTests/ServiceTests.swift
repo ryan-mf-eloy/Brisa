@@ -45,10 +45,9 @@ final class ServiceTests: XCTestCase {
         XCTAssertEqual(SignatureCheck.verdict("/System/Applications/Calculator.app", whole: true), .good)
         try f.file("plain.sh", text: "#!/bin/sh\necho hi\n")
         XCTAssertEqual(SignatureCheck.verdict(f.folder + "/plain.sh"), .unsigned)
-        // A signed program with some bytes changed in the middle.
+        // A signed program with some bytes changed. Many places, because part of the file is only filling.
         var data = try Data(contentsOf: URL(fileURLWithPath: "/bin/echo"))
-        let middle = data.count / 2
-        for index in middle..<(middle + 64) { data[index] ^= 0x5A }
+        for index in stride(from: 4096, to: data.count - 4096, by: 512) { data[index] ^= 0x5A }
         try data.write(to: URL(fileURLWithPath: f.folder + "/echo"))
         XCTAssertNotEqual(SignatureCheck.verdict(f.folder + "/echo"), .good)
     }

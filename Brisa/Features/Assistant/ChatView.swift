@@ -185,9 +185,13 @@ struct ChatView: View {
         @Bindable var talk = talk
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .bottom, spacing: 10) {
-                TextField("Ask about this Mac", text: $talk.draft, axis: .vertical).textFieldStyle(.plain).lineLimit(1...5)
-                    .font(Face.text(15)).focused($typing).onSubmit { ask(talk.draft) }.padding(.vertical, 8)
-                    .accessibilityIdentifier("chat-field")
+                TextField("", text: $talk.draft, prompt: Text(verbatim: ""), axis: .vertical).textFieldStyle(.plain)
+                    .lineLimit(1...5).font(Face.text(15)).focused($typing).onSubmit { ask(talk.draft) }
+                    .accessibilityLabel("Your question").accessibilityIdentifier("chat-field")
+                    .background(alignment: .leading) {
+                        // The system draws its own placeholder too dark for this background.
+                        if talk.draft.isEmpty { Text("Ask about this Mac").secondaryText(15).accessibilityHidden(true) }
+                    }.padding(.vertical, 8)
                 Button {
                     if talk.busy { talk.stop() } else { ask(talk.draft) }
                 } label: {

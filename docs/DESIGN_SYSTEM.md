@@ -1,6 +1,6 @@
 # Brisa · visual language
 
-The main reference is still the image given at the start of the project: dark theme, sidebar with line icons, a breeze as the mark, three metrics side by side and the colors below. Server names, addresses, numbers and brands of others are not copied. The logo guides the drawing.
+The main reference is still the image given at the start of the project: dark theme, sidebar with line icons, a breeze as the mark, three metrics side by side and the colors below. Server names, addresses, numbers and brands of the picture are not copied. The only marks of others are those of the assistants, to show which service is which. The logo guides the drawing.
 
 ## Principles
 
@@ -72,6 +72,8 @@ Outfit is round like the logo, and only appears where the eye should land first.
 | `Mark` and `MarkToggle` | Selection of an item, a group or a setting, with a mixed state |
 | `TierCard` and `TierBadge` | The advice about what was found: Recommended in mint, Check first in gold, High risk in coral and Protected in gray, always with symbol and word |
 | `AppIcon` and `ItemIcon` | The icon the Finder shows for an app, a folder or a kind of file. Symbols stay for actions and for what has no icon |
+| `AssistantLogo` | The mark of Claude, OpenAI or Gemini in its own color, on a quiet tile. Only where the person chooses or reads one of them |
+| `CheckButton` | The way from an item to the malware scan |
 | `LinkStyle` | An action written as a word, inside lists and panels |
 | `AskButton` | The way from a screen to a question about it |
 | `InfoTip` | An explanation on request, also read by VoiceOver |
@@ -123,6 +125,10 @@ The switch is in Settings and in the Go menu. Brisa also respects the macOS sett
 - **Lists.** The line under each row is its share: of the folder, of the largest process or of everything found.
 - **Temperature.** The gauge goes from 0 to 110 °C. The history uses one scale for all parts, with its limits beside it, and starts again after a pause. A number is never judged by color. Only the heat level of macOS is. In the list, each sensor has 22 dots of 5 °C, and a legend says how to read them. Parts with three sensors or more have a panel with the part as a whole, and the others share one.
 - **Network.** Download in mint and upload in violet, in one scale, for two minutes. The way out gains a violet shield when a VPN carries it, and a blue one when it carries only a part.
+- **Speed test.** One figure while it runs, mint for download and violet for upload, with its line below. At the end, three figures of the same size and what the connection is good for, with a check or a cross besides the color.
+- **Block.** Gold is waiting, coral is blocked and mint will open again, always with the word.
+- **Security.** Coral is only for known malware. Gold means worth a look. The figure counts files, because there is no honest percentage before the end.
+- **Chat.** Words of the person on a panel at the right, answers without a panel at the left with the mark of who wrote them. Suggestions are ordinary buttons.
 - **Cleanup.** The four groups share one bar, so that their size can be compared. Each kind shows its five largest items before the full list. [MacPaw](https://macpaw.com/support/cleanmymac/knowledgebase/large-and-old) guides categories, filters, selection, details and the fixed summary.
 
 No sample series when a value is missing: the line loses its color and the text says it. Time and scope are shown instead of ratings without a basis.

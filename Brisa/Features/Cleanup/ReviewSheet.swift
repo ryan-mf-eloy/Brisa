@@ -131,6 +131,8 @@ struct ReviewSheet: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.title).font(Face.text(14, .bold))
                     Text(Fmt.path(item.path, home: review.scope.home)).secondaryText(12).textSelection(.enabled)
+                    // What may be lost is read before it goes, not after.
+                    if item.tier == .high { Text(item.impact).font(Face.text(12)).foregroundStyle(Ink.coral) }
                 }.lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: 4) {
@@ -138,7 +140,7 @@ struct ReviewSheet: View {
                     Text(Fmt.date(item.date)).secondaryText(12)
                 }.fixedSize().frame(minWidth: 92, alignment: .trailing)
             }.opacity(kept ? 1 : 0.4)
-        }.padding(.horizontal, 10).frame(height: 54).rowSurface()
+        }.padding(.horizontal, 10).frame(height: item.tier == .high ? 74 : 54).rowSurface()
             .help(item.path + "\n" + reasons + ". " + item.impact)
     }
 

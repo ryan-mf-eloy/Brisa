@@ -44,14 +44,41 @@ jobs:
           exit(missing.isEmpty ? 0 : 1)
           END
           swift "$RUNNER_TEMP/symbols.swift" < "$RUNNER_TEMP/symbols.txt"
+      - name: Core in Debug and Release
+        run: |
+          set -o pipefail
+          core() { swift test --package-path BrisaCore "$@" 2>&1 | grep --line-buffered -E 'error:|failed|Executed|Rules:| MB in '; }
+          core
+          core -c release -Xswiftc -enable-testing
+      - name: Blocking on the real files of macOS
+        if: success() || failure()
+        run: |
+          # The same script the app runs with the password of the administrator, here with sudo, and then undone.
+          BRISA_SCRIPTS="$RUNNER_TEMP" swift test --package-path BrisaCore --filter testScriptsForTheSystem
+          set -x
+          reach() { curl -m 8 -so /dev/null "$1" && echo open || echo closed; }
+          cp /etc/hosts "$RUNNER_TEMP/hosts"
+          [ "$(reach https://example.com)$(reach https://1.1.1.1)" = openopen ]
+          sudo sh "$RUNNER_TEMP/apply.sh"
+          [ "$(reach https://example.com)$(reach https://1.1.1.1)$(reach https://www.apple.com)" = closedclosedopen ]
+          plutil -lint /Library/LaunchDaemons/org.brisa.blocker.plist
+          # As after a restart: the firewall is empty and only the saved item loads the list again.
+          sudo pfctl -q -a com.apple/org.brisa.blocker -F rules
+          [ "$(reach https://1.1.1.1)" = open ]
+          sudo launchctl bootstrap system /Library/LaunchDaemons/org.brisa.blocker.plist; sleep 2
+          [ "$(reach https://1.1.1.1)" = closed ]
+          sudo sh "$RUNNER_TEMP/remove.sh"
+          [ "$(reach https://example.com)$(reach https://1.1.1.1)" = openopen ]
+          diff /etc/hosts "$RUNNER_TEMP/hosts" && echo "Everything as it was"
       - name: App in Debug
+        if: success() || failure()
         timeout-minutes: 10
         run: |
           set -o pipefail
           xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' \
-            -derivedDataPath DerivedData build-for-testing \
-            OTHER_SWIFT_FLAGS='$(inherited) -Xfrontend -warn-long-function-bodies=1500' | tee build.log | grep --line-buffered -E 'error:|took [0-9]+ms|\*\* '
+            -derivedDataPath DerivedData build-for-testing | grep --line-buffered -E 'error:|\*\* '
       - name: App and macOS integration
+        if: success() || failure()
         # A test that never ends says its name instead of holding the machine.
         timeout-minutes: 12
         run: |
@@ -85,30 +112,6 @@ jobs:
             screenshots
             crashes
             *.log
-      - name: Core in Debug and Release
-        if: success() || failure()
-        run: |
-          swift test --package-path BrisaCore
-          swift test --package-path BrisaCore -c release -Xswiftc -enable-testing
-      - name: Blocking on the real files of macOS
-        if: success() || failure()
-        run: |
-          # The same script the app runs with the password of the administrator, here with sudo, and then undone.
-          BRISA_SCRIPTS="$RUNNER_TEMP" swift test --package-path BrisaCore --filter testScriptsForTheSystem
-          reach() { curl -m 8 -so /dev/null "$1" && echo open || echo closed; }
-          cp /etc/hosts "$RUNNER_TEMP/hosts"
-          [ "$(reach https://example.com)$(reach https://1.1.1.1)" = openopen ]
-          sudo sh "$RUNNER_TEMP/apply.sh"
-          [ "$(reach https://example.com)$(reach https://1.1.1.1)$(reach https://www.apple.com)" = closedclosedopen ]
-          plutil -lint /Library/LaunchDaemons/org.brisa.blocker.plist
-          # As after a restart: the firewall is empty and only the saved item loads the list again.
-          sudo pfctl -q -a com.apple/org.brisa.blocker -F rules
-          [ "$(reach https://1.1.1.1)" = open ]
-          sudo launchctl bootstrap system /Library/LaunchDaemons/org.brisa.blocker.plist; sleep 2
-          [ "$(reach https://1.1.1.1)" = closed ]
-          sudo sh "$RUNNER_TEMP/remove.sh"
-          [ "$(reach https://example.com)$(reach https://1.1.1.1)" = openopen ]
-          diff /etc/hosts "$RUNNER_TEMP/hosts" && echo "Everything as it was"
       - name: App in Release
         if: success() || failure()
         run: |

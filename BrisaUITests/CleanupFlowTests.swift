@@ -190,7 +190,8 @@ final class CleanupFlowTests: XCTestCase {
         sleep(1)
         capture(app, "12-cleanup-recommended")
         for (tier, count) in [("recommended", 8), ("check", 4), ("high", 5), ("protected", 1)] {
-            XCTAssertTrue(app.buttons["tier-" + tier].label.contains(", \(count) items"), tier)
+            let items = count == 1 ? "1 item" : "\(count) items"
+            XCTAssertTrue(app.buttons["tier-" + tier].label.contains(", \(items),"), app.buttons["tier-" + tier].label)
         }
         for tier in ["check", "high", "protected"] {
             app.buttons["tier-" + tier].click()

@@ -23,7 +23,8 @@ enum SignatureCheck {
         guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &code) == errSecSuccess, let code else {
             return .unknown
         }
-        let flags = whole ? kSecCSCheckNestedCode : kSecCSDoNotValidateResources
+        // Every processor the program was made for, and not only the one of this Mac.
+        let flags = kSecCSCheckAllArchitectures | (whole ? kSecCSCheckNestedCode : kSecCSDoNotValidateResources)
         switch SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: flags), nil) {
         case errSecSuccess: return .good
         case errSecCSUnsigned: return .unsigned
