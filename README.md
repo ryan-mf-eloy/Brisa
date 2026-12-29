@@ -196,7 +196,13 @@ In **Security**, choose **Quick scan**, **Full scan** or **Choose…**, or drop 
 
 The same screen shows whether Gatekeeper, System Integrity Protection, FileVault and the Firewall are on.
 
-Nothing leaves the Mac, and nothing moves to the Trash without your click. No scan proves that a Mac is safe: a clean result means that nothing known was found.
+Nothing leaves the Mac, and nothing moves to the Trash without your click. The result says how many files were read and how many were not:
+
+- A quick or full scan leaves out pictures, video and documents above 20 MB, which never run. Choose one by hand to read it too.
+- Without Full Disk Access, a full scan leaves out Mail, Messages, Photos and data of other apps.
+- Archives with a password stay closed.
+
+No scan proves that a Mac is safe. A clean result means that nothing known was found.
 
 ### Test the internet
 
@@ -275,7 +281,7 @@ Short, soft sounds follow the actions. Turn them off in **Settings** or with **G
 - **Apps are separate.** Removing an app has its own confirmation and does not include its files.
 - **You decide about processes.** Each stop is confirmed, and force comes only after a request without an answer.
 - **Assistants only read.** No assistant can stop a process, move a file or change a setting. In the chat they suggest, and a button takes you to the place where you decide.
-- **Nothing hidden in the system.** Blocking is the only change Brisa makes to macOS, with your password, and removing the last entry leaves everything as it was.
+- **Nothing hidden in the system.** Blocking is the only change Brisa makes to the files of macOS, with your password. After you remove the last entry, only a copy of the first `/etc/hosts` stays beside it.
 
 Space is freed only when you empty the Trash. **Undo** works while the result is open. After that, use **Put Back** in the Trash itself.
 
@@ -296,19 +302,19 @@ The app uses the Hardened Runtime and runs outside the App Sandbox, because it r
 
 ## Tests
 
-Rules for scanning, protection, cleanup and sensors:
+Rules for scanning, protection, cleanup, malware, blocking, chat and sensors:
 
 ```bash
 swift test --package-path BrisaCore
 ```
 
-The whole app, with real metrics, the real Trash and the interface:
+The whole app, with real metrics, the real Trash, real archives and the interface:
 
 ```bash
 xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' test
 ```
 
-The tests use only temporary files they create. The interface tests need a graphic session and the permission of macOS to control the Mac. To skip them, add `-only-testing:BrisaTests`.
+The tests use only temporary files they create, and none of them empties the Trash. The interface tests need a graphic session and the permission of macOS to control the Mac. To skip them, add `-only-testing:BrisaTests`.
 
 At each push, the [validation workflow](.github/workflows/validation.yml) builds and tests everything on macOS 15, on Apple Silicon and Intel, and keeps a picture of each screen. The `BrisaCore` package also runs on Linux with Swift 6 and SQLite 3.
 
@@ -323,7 +329,7 @@ Brisa/
 └── Services/       System readings, scans, blocking, chat and permissions
 BrisaCore/          Scanning, protection, malware rules, blocking and formulas, without interface
 BrisaTests/         App and macOS integration
-BrisaUITests/       Navigation, a complete cleanup and screenshots
+BrisaUITests/       Every screen, a complete cleanup and screenshots
 Tools/              Scripts for the interface sounds and the screenshots
 docs/               Specification, architecture, tests and report
 ```
