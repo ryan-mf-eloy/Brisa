@@ -1,98 +1,69 @@
-# Relatório da consolidação
+# Report
 
-Parte do código em `main` (`3981b11`), preservando arquitetura, identidade visual e comportamento conservador da limpeza. Os problemas encontrados, com evidências e prioridades, estão no [diagnóstico](DIAGNOSTICO.md).
+What changed since `main` at `3981b11`, keeping the architecture, the identity and the careful cleanup. The problems found, with evidence and priority, are in the [audit](AUDIT.md).
 
-## O que mudou
+## Cleanup and protection
 
-### Limpeza e proteção
+- **More is protected** — credentials (`.ovpn`, `.gpg` and others), downloads in progress, files of Git, Mercurial or Subversion projects and items synced with iCloud can no longer be selected.
+- **Cache by app** — files are grouped by the app that owns them, with its name and icon when it is installed. A whole app can be selected, or its files opened.
+- **Predictable selection** — nothing starts selected. Select all exists only in Cache, Empty and Installers. Clearing filters clears nothing else. If a new limit removes items from the selection, Brisa says how many.
+- **A confirmation that lets go** — the last screen shows place, size, date and risk, with high risk first, and accepts clearing items. It never accepts adding.
+- **Followed to the end** — progress, name of the item and a way to stop. What already went stays in the Trash, and the rest is not touched.
+- **Undo** — the result puts back one item or all of them. It checks that the file in the Trash is the same and fails if another one took its place.
+- **Clear reasons** — changed, missing, in use, without permission, volume without a Trash and lack of space have their own messages, with a way to the macOS setting when the cause is permission.
 
-- **Mais protegido** — credenciais (`.ovpn`, `.gpg` e outras), downloads em andamento, arquivos de projetos com Git, Mercurial ou Subversion e itens sincronizados com o iCloud não podem mais ser marcados.
-- **Cache por app** — os arquivos aparecem agrupados pelo app de origem, com nome e ícone quando ele está instalado. Dá para marcar um app inteiro ou abrir a lista de arquivos.
-- **Seleção previsível** — nada começa marcado. Marcar todos existe só em Cache, Vazios e Instaladores. Limpar filtros não desmarca nada. Se um limite novo retirar itens da seleção, o Brisa avisa quantos.
-- **Confirmação que permite retirar** — a última tela mostra caminho, tamanho, risco e motivo, com os itens de risco alto primeiro, e aceita desmarcar. Não aceita acrescentar.
-- **Envio acompanhado** — barra de progresso, nome do item e botão Interromper. O que já foi enviado fica na Lixeira, e o resto não é tocado.
-- **Desfazer** — o relatório devolve um item ou todos ao local original. A devolução confere se o arquivo na Lixeira é o mesmo e falha se já houver outro no destino.
-- **Motivos claros** — item alterado, removido, em uso, sem permissão, volume sem Lixeira ou falta de espaço têm textos próprios, com atalho para o ajuste do macOS quando a causa é permissão.
+## Search and scan
 
-### Busca e análise
+- Search ignores accents and case. In the explorer it compares only the names of the open level.
+- Order by name uses the name, not the path.
+- Each category shows its size and its share.
+- Folders can be dropped from the Finder and taken off the list. A link chosen as a folder is explained, never followed.
 
-- A busca ignora acentos e maiúsculas. No explorador, compara só os nomes do nível aberto.
-- A ordem por nome usa o nome, não o caminho.
-- Cada categoria mostra quantidade e tamanho.
-- Avisos de leitura em português. Pastas podem ser arrastadas do Finder e retiradas da lista.
-- Um link escolhido como pasta gera uma explicação, sem ser seguido.
+## Readings
 
-### Novo visual
+- **Overview** with the free space, the next step and the gauge of CPU, memory and disk.
+- **Temperature** with the hottest point, average, ten minutes of history, fans, the heat level of macOS and every known sensor with its low and high. It only reads.
+- Refreshing twice or getting repeated counters from macOS no longer erases the chart. The CPU of processes appears in about one second.
+- The volume shows apart what macOS can reclaim by itself, which explains the difference from the Finder.
+- The app no longer quits when drawing charts on a virtual Intel Mac.
 
-A interface foi redesenhada sobre a mesma identidade: tema escuro, paleta e marca de vento. As regras estão na [linguagem visual](DESIGN_SYSTEM.md).
+## Interface
 
-- **O logo virou o medidor.** Na visão geral, três linhas de vento se curvam conforme o uso de CPU, memória e disco. Durante a análise e o envio à Lixeira, o mesmo desenho mostra o trabalho em andamento. Em telas vazias, aparece em repouso.
-- **Um foco por tela.** A visão geral destaca o espaço livre e a próxima ação, e cabe sem rolagem também na janela mínima.
-- **Menos elementos.** Saíram a barra de título, a barra superior fixa, as abas e o caminho repetidos, os contornos dos cartões e as linhas divisórias. A busca só aparece onde filtra uma lista.
-- **Explicações sob demanda.** Os limites de cada medida abrem no botão de informação. Avisos de risco, proteção e Lixeira continuam visíveis.
-- **Listas com proporção.** Um traço sob cada linha compara tamanhos de pastas e consumo de processos. No armazenamento, apontar a lista destaca o gráfico, e o contrário também.
-- **Cores com papel fixo.** CPU é coral, memória é violeta, disco é menta e rosa indica ação ou seleção. A ordem das cores do gráfico radial foi verificada para daltonismo.
-- **Controles próprios.** Botões, busca, menus, seletores e caixas de marcação seguem um só desenho. A confirmação continua com caminhos completos.
-- **Movimento curto**, desligado com Reduzir Movimento.
+The rules are in the [visual language](DESIGN_SYSTEM.md).
 
-### Temperatura
+- **The logo is the gauge.** Lines of wind curl with the use of the Mac, show work in progress and rest on empty screens.
+- **New type.** Outfit for titles and figures and Figtree for reading, with one job for each size.
+- **Less text.** Scan types are cards, risk and heat are meters, the confirmation shows the steps ahead and the network is drawn as a way from the Mac. Explanations wait in the information button.
+- **Motion with meaning.** Screens arrive in order, figures run to their value, checks are drawn, the folder chart unrolls and items leave as small leaves on the way to the Trash. Reduce Motion turns it off.
+- **Ten soft sounds**, made for Brisa by a script in the repository, follow the actions. They can be turned off in the app or in macOS.
+- **English everywhere**: app, numbers and dates, documents, tests and workflow.
 
-- **Tela própria** com o ponto mais quente, a média, até três partes no medidor, o histórico de dez minutos, as ventoinhas e a condição térmica do macOS.
-- **Todos os sensores reconhecidos**, por parte do Mac, com valor atual, mínima e máxima da sessão, busca, °C ou °F e cópia para planilha.
-- **Leitura honesta.** Os sensores não são documentados pela Apple. O código original aparece ao lado do nome, valores impossíveis são descartados e códigos sem descrição pública são apenas contados. Sem sensor, a tela diz isso.
-- **Sem julgar pelo número.** O aviso de calor vem só da condição térmica do macOS e leva aos processos que mais usam a CPU.
-- **Só leitura.** O Brisa não altera ventoinhas nem ajustes de energia.
+## Validation
 
-### Monitoramento e interface
+The results of the current version are being collected. The last complete run, before the changes in motion, sound, type and language, is [52536691183](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52536691183): approved on macOS 15.8, on virtual Apple Silicon and Intel machines, with 42 tests of the app, 6 of the interface and 35 of the core in Debug and in Release.
 
-- **Próximo passo** na visão geral: analisar, acompanhar, revisar, continuar a seleção ou ver o resultado.
-- As três leituras ficam lado a lado também na janela mínima. A barra lateral ganhou nomes.
-- O volume separa o espaço que o macOS pode liberar sozinho, o que explica a diferença em relação ao Finder.
-- Atualizar duas vezes seguidas ou receber contadores repetidos do macOS não apaga mais o gráfico. A CPU dos processos aparece em cerca de 1 segundo.
-- Números, tamanhos e datas sempre em pt-BR.
-- Vazio, erro, espera e cancelamento seguem um só padrão, com uma ação quando ela existe.
-- Setas, espaço e retorno funcionam na lista da Limpeza.
-- Risco, local e limites ficam no botão Filtros, sempre à vista.
-- O cartão de cache e o estado vazio da Limpeza passaram a ter ícone.
-- O app não fecha mais ao desenhar gráficos em um Mac Intel virtual. Histórico, medidor, barras e gráfico radial usam formas do SwiftUI, com o mesmo aspecto.
+The screens are in the [visual review](VISUAL_REVIEW.md). Every cleanup test uses files created by the test in temporary folders. The items sent to the Trash came back by restoring. No personal file was scanned or removed.
 
-## Validação
+## Known limits
 
-| Verificação | Ambiente | Resultado |
-|---|---|---|
-| Compilação Debug e Release do app | macOS 15.8, Xcode 16.4 | Aprovada. A versão original não compilava |
-| App em Release aberto por 20 segundos | macOS 15.8 | Continua aberto |
-| App, Lixeira real, métricas comparadas ao sistema, sensores e geometria do medidor | macOS 15.8 | 42 testes, 0 falhas |
-| Interface: telas, temperatura, limpeza, desfazer, teclado, cancelamento e erro | macOS 15.8 | 6 testes, 0 falhas |
-| Núcleo em Debug e Release | macOS 15.8 | 35 testes em cada, 0 falhas |
-| Núcleo em Debug | Ubuntu 24.04, Swift 6 | 35 testes, 0 falhas |
-| Análise de 302 mil itens sintéticos | Ubuntu 24.04 | 13 s de leitura. Cada consulta em até 0,35 s |
+- Undo works while the result is open. After another scan, or after closing Brisa, use Put Back in the Trash.
+- Bulk selection goes up to 50 thousand items at a time. Brisa says when it reaches the limit.
+- Keyboard navigation in the folder chart depends on the keyboard access of macOS. The list has the same information.
+- The app is not signed for distribution or notarized. Build it with Xcode.
+- There is a small interval between the last check and the move. Avoid changing the same folder during a cleanup.
 
-As linhas de macOS valem para Apple Silicon e Intel, ambos em máquinas virtuais. Execução completa mais recente, com o novo visual e o monitor de temperatura: [52533386543](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52533386543), no commit `308c3c5`.
+## What could not be validated
 
-As telas estão na [revisão visual](../design-qa.md).
+- How the sounds feel. Their length, level and spectrum were measured, and they load and play on macOS, but nobody has listened to them on a Mac yet.
+- How smooth the motion is. It was seen in sequences of pictures, not on a screen.
+- Sensors of a physical Mac with Apple Silicon. The virtual one reports none. On Intel, 17 real sensors of the host were read, but the fan showed 0 rpm and was not compared with another monitor.
+- macOS permission requests for personal folders, both allowed and denied.
+- Reading and restoring from the Trash without Full Disk Access.
+- iCloud Drive items, above all those available only in the cloud.
+- macOS 14, physical Macs and Retina displays.
+- The reference image, which is not in the repository.
+- Removing an installed app, including the App Management request.
+- A deep scan of a disk in use.
+- VoiceOver with a person who uses it, and energy use in Instruments.
 
-Todos os testes de limpeza usam arquivos criados por eles em pastas temporárias. Os itens enviados à Lixeira voltaram por devolução. Nenhum arquivo pessoal foi analisado ou removido.
-
-## Problemas restantes
-
-- A devolução vale enquanto o resultado estiver aberto. Depois de outra análise ou de fechar o Brisa, use Colocar de Volta na Lixeira.
-- A marcação em massa vai até 50 mil itens por vez. O Brisa avisa ao atingir o limite.
-- No explorador radial, a navegação por teclado depende do acesso por teclado do macOS.
-- O app não tem assinatura de distribuição nem notarização. Compile pelo Xcode.
-- Existe um intervalo mínimo entre a última verificação e o envio. Evite reorganizar a mesma pasta durante a limpeza.
-
-## O que não foi possível validar
-
-- Sensores de um Mac com Apple Silicon, inclusive os eventos de temperatura e a bateria. A máquina virtual não informa nenhum. No Intel, a leitura foi conferida com 17 sensores reais do Mac que hospeda a máquina virtual, mas a ventoinha apareceu com 0 rpm e não foi comparada com outro monitor.
-- Pedidos de permissão do macOS para pastas pessoais, com aceitar e negar.
-- Leitura e devolução pela Lixeira sem Acesso Total ao Disco.
-- Itens do iCloud Drive, em especial os disponíveis só na nuvem.
-- macOS 14 e Macs físicos. Os testes rodaram em máquinas virtuais.
-- Tela Retina.
-- Comparação com a imagem de referência, que não está no repositório.
-- Remoção de um aplicativo instalado, inclusive o pedido de Gerenciamento de Apps.
-- Análise profunda de um disco em uso.
-- VoiceOver com uma pessoa usuária, fluidez das animações e consumo de energia no Instruments.
-
-O [roteiro de testes](TESTES.md) traz os passos para conferir cada ponto em um Mac.
+The [validation steps](TESTING.md) say how to check each point on a Mac.
