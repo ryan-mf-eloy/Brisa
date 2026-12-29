@@ -15,8 +15,14 @@ struct StorageView: View {
                 Text("Armazenamento").pageTitle()
                 Spacer()
                 if model.status.skipped > 0 {
-                    Button("\(model.status.skipped) locais ignorados") { issues = true }
-                        .buttonStyle(ActionStyle())
+                    Button {
+                        issues = true
+                    } label: {
+                        Label(
+                            model.status.skipped == 1
+                                ? "1 local ignorado" : Fmt.count(model.status.skipped) + " locais ignorados",
+                            systemImage: "exclamationmark.triangle")
+                    }.buttonStyle(ActionStyle())
                 }
                 if model.hasResults {
                     Button("Nova análise") {
@@ -33,7 +39,12 @@ struct StorageView: View {
             }
             if let error = model.errorText { Note(error, symbol: "exclamationmark.triangle", tint: Ink.coral) }
             if model.cleaning {
-                ProgressView("Movendo itens para a Lixeira…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                EmptyPane(
+                    symbol: "trash", title: "Enviando itens à Lixeira",
+                    text: "Uma nova análise fica disponível quando o envio terminar.", tint: Ink.mint
+                ) {
+                    Button("Acompanhar envio") { router.go(.cleanup) }.buttonStyle(ActionStyle(primary: true))
+                }
             } else if model.busy {
                 progress
             } else if model.hasResults {
@@ -61,11 +72,7 @@ struct StorageView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 if let volume = monitor.disk {
-                    HStack {
-                        Stat(title: "Espaço usado", value: Fmt.bytes(volume.used))
-                        Stat(title: "Espaço livre", value: Fmt.bytes(volume.free), tint: Ink.mint)
-                        Stat(title: "Capacidade", value: Fmt.bytes(volume.total))
-                    }.padding(20).card()
+                    VolumeStats(volume: volume).padding(20).card()
                 }
                 HStack(spacing: 16) {
                     mode(false, "Análise rápida", "Escolha pastas específicas.", "folder")
@@ -107,9 +114,22 @@ struct StorageView: View {
                                 }.toggleStyle(.checkbox)
                                 Spacer()
                                 Text(path).secondaryText(12).lineLimit(1).truncationMode(.middle).help(path)
+                                if model.extra.contains(path) {
+                                    Button {
+                                        model.removeExtra(path)
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill").foregroundStyle(Ink.muted)
+                                    }.buttonStyle(.plain).help("Retirar da lista")
+                                        .accessibilityLabel("Retirar \(display(path)) da lista")
+                                }
                             }.frame(height: 24)
                         }
+                        Text("Também é possível arrastar pastas do Finder para cá.").secondaryText(12)
                     }.padding(20).card()
+                        .dropDestination(for: URL.self) { urls, _ in
+                            model.add(urls)
+                            return true
+                        }
                     Note(
                         "O macOS poderá pedir acesso aos locais marcados ao iniciar. Uma negativa não impede a leitura dos demais."
                     )
@@ -168,9 +188,10 @@ struct StorageView: View {
                 Text(model.scope?.roots.joined(separator: "\n") ?? "").secondaryText()
                 ProgressView().progressViewStyle(.linear)
                 HStack {
-                    Stat(title: "Itens examinados", value: String(model.status.visited))
+                    Stat(title: "Itens examinados", value: Fmt.count(model.status.visited))
                     Stat(title: "Contabilizado", value: Fmt.bytes(model.status.bytes))
-                    Stat(title: "Acessos negados", value: String(model.status.denied), tint: Ink.coral)
+                    Stat(title: "Acessos negados", value: Fmt.count(model.status.denied),
+                        tint: model.status.denied > 0 ? Ink.coral : Ink.text)
                 }
                 Text(model.status.path).secondaryText().lineLimit(2).truncationMode(.middle)
                 Note(
@@ -190,7 +211,10 @@ struct StorageView: View {
                     title: info.cancelled
                         ? "Cancelada · só leitura" : (info.skipped > 0 ? "Cobertura parcial" : "Contabilizado"),
                     value: Fmt.bytes(info.bytes), tint: Ink.violet)
-                Stat(title: "Examinados", value: "\(info.visited) itens")
+                if let ready = model.overview {
+                    Stat(title: "Para revisar", value: Fmt.bytes(ready.eligibleBytes), tint: Ink.mint)
+                }
+                Stat(title: "Examinados", value: Fmt.items(info.visited))
                 if model.deep, let disk = monitor.disk {
                     Stat(title: "Diferença para o usado", value: Fmt.bytes(abs(disk.used - info.bytes)))
                 }
@@ -209,7 +233,7 @@ struct StorageView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Cobertura da análise").pageTitle()
             Text(
-                "\(model.status.denied) acessos negados · \(model.status.skipped) ocorrências. Exibindo até 100 exemplos e a primeira negativa."
+                "\(Fmt.count(model.status.skipped)) ocorrências, \(Fmt.count(model.status.denied)) por acesso negado. A lista mostra até 100 exemplos."
             ).secondaryText()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
@@ -225,17 +249,14 @@ struct StorageView: View {
                         Note(
                             "Em Privacidade e Segurança, confira Arquivos e Pastas. Para locais protegidos, Acesso Total ao Disco é opcional e dá ao Brisa leitura ampla. Reabra o app e analise novamente. Certos locais continuarão protegidos."
                         )
-                        Button("Abrir Privacidade e Segurança") {
-                            if let url = URL(
-                                string: "x-apple.systempreferences:com.apple.preference.security?Privacy")
-                            {
-                                NSWorkspace.shared.open(url)
-                            }
-                        }
+                        HStack {
+                            Button("Arquivos e Pastas") { PrivacyPane.files.open() }
+                            Button("Acesso Total ao Disco") { PrivacyPane.disk.open() }
+                        }.buttonStyle(ActionStyle())
                     }.padding(.top, 8)
                 }
             }
-            Button("Fechar") { issues = false }.keyboardShortcut(.cancelAction)
-        }.frame(width: 560, height: 440).padding(24).background(Ink.background)
+            Button("Fechar") { issues = false }.buttonStyle(ActionStyle()).keyboardShortcut(.cancelAction)
+        }.frame(width: 560, height: 440).padding(24).background(Ink.background).foregroundStyle(Ink.text)
     }
 }

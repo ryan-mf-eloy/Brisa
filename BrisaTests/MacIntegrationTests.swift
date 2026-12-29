@@ -21,8 +21,7 @@ final class MacIntegrationTests: XCTestCase {
 
     func testTrashAndRestoreOnlyOurFixture() async throws {
         let fm = FileManager.default
-        let root = fm.temporaryDirectory.resolvingSymlinksInPath()
-            .appendingPathComponent("Brisa-" + UUID().uuidString, isDirectory: true)
+        let root = try realTemporaryDirectory().appendingPathComponent("Brisa-" + UUID().uuidString, isDirectory: true)
         let downloads = root.appendingPathComponent("Downloads", isDirectory: true)
         try fm.createDirectory(at: downloads, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
@@ -43,6 +42,7 @@ final class MacIntegrationTests: XCTestCase {
             let returned = try XCTUnwrap(trashed) as URL
             XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
             try FileManager.default.moveItem(at: returned, to: test)
+            return nil
         }
         let outcome = service.perform(review, confirmed: true, appsConfirmed: false)
         XCTAssertEqual(outcome.count, 1)

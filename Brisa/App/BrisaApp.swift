@@ -84,23 +84,26 @@ private struct Shell: View {
                     Button {
                         router.go(screen)
                     } label: {
-                        Image(systemName: screen.symbol).font(.system(size: 17, weight: .medium))
-                            .foregroundStyle(router.current == screen ? Ink.text : Ink.muted)
-                            .frame(width: 44, height: 44)
-                            .background(
-                                router.current == screen ? Ink.raised : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 12)
-                            )
-                            .contentShape(Rectangle())
-                            .overlay(alignment: .topTrailing) {
-                                if screen == .storage && library.busy {
-                                    Circle().fill(Ink.mint).frame(width: 8, height: 8)
+                        VStack(spacing: 4) {
+                            Image(systemName: screen.symbol).font(.system(size: 17, weight: .medium))
+                                .frame(width: 44, height: 40)
+                                .background(
+                                    router.current == screen ? Ink.raised : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 12)
+                                )
+                                .overlay(alignment: .topTrailing) {
+                                    if (screen == .storage && library.busy) || (screen == .cleanup && library.cleaning) {
+                                        Circle().fill(Ink.mint).frame(width: 8, height: 8)
+                                    }
                                 }
-                            }
+                            Text(screen.rawValue).font(.system(size: 10, weight: .medium)).lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }.frame(width: 84).foregroundStyle(router.current == screen ? Ink.text : Ink.muted)
+                            .contentShape(Rectangle())
                     }.buttonStyle(.plain).help(screen.rawValue).accessibilityLabel(screen.rawValue)
                         .accessibilityIdentifier("nav-" + screen.symbol)
                         .accessibilityAddTraits(router.current == screen ? .isSelected : [])
-                        .padding(.vertical, 5)
+                        .padding(.vertical, 6)
                 }
                 Spacer()
                 Button {
@@ -131,6 +134,9 @@ private struct Shell: View {
                     Spacer()
                     if library.busy && router.current != .storage {
                         Button("Ver análise em andamento") { router.go(.storage) }.buttonStyle(.plain)
+                            .foregroundStyle(Ink.mint)
+                    } else if library.cleaning && router.current != .cleanup {
+                        Button("Ver envio à Lixeira") { router.go(.cleanup) }.buttonStyle(.plain)
                             .foregroundStyle(Ink.mint)
                     }
                 }.padding(.horizontal, 24).frame(height: 56)
@@ -171,7 +177,8 @@ private struct Shell: View {
                         if router.current == .overview || router.current == .network
                             || (router.current == .storage && !library.hasResults)
                         {
-                            let query = router.search
+                            let query = router.search.trimmingCharacters(in: .whitespaces)
+                            guard !query.isEmpty else { return }
                             if let screen = Destination.allCases.first(where: {
                                 $0.rawValue.localizedCaseInsensitiveContains(query)
                             }) {

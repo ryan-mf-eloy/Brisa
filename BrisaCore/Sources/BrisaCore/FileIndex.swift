@@ -27,7 +27,7 @@ final class Database {
                 id INTEGER PRIMARY KEY, parent INTEGER, path TEXT, kind INTEGER, bytes INTEGER,
                 logical INTEGER, risk INTEGER, cache INTEGER, empty INTEGER, installer INTEGER,
                 incomplete INTEGER, device INTEGER, inode INTEGER, modified INTEGER, changed INTEGER,
-                owner INTEGER, links INTEGER
+                owner INTEGER, links INTEGER, project INTEGER, origin TEXT, name TEXT, folded TEXT
             );
             CREATE INDEX hierarchy ON files(parent, bytes DESC);
             CREATE TABLE seen(device INTEGER, inode INTEGER, PRIMARY KEY(device,inode)) WITHOUT ROWID;
@@ -45,9 +45,10 @@ final class Database {
     enum Value {
         case int(Int64)
         case text(String)
+        case null
     }
 
-    private func execute(_ sql: String, _ args: [Value], row: (OpaquePointer) -> Void = { _ in }) throws {
+    func execute(_ sql: String, _ args: [Value], row: (OpaquePointer) -> Void = { _ in }) throws {
         var handle = statements[sql]
         if handle == nil {
             guard sqlite3_prepare_v2(connection, sql, -1, &handle, nil) == SQLITE_OK else {
@@ -64,6 +65,7 @@ final class Database {
             let position = Int32(i + 1)
             let status =
                 switch arg {
+                case .null: sqlite3_bind_null(handle, position)
                 case .int(let value): sqlite3_bind_int64(handle, position, value)
                 case .text(let value):
                     sqlite3_bind_text(
@@ -86,13 +88,15 @@ final class Database {
     }
 
     func insert(_ e: Entry) throws {
+        let ascii = e.path.utf8.allSatisfy { $0 < 0x80 }
         try execute(
-            "INSERT INTO files VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO files VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
                 .int(e.id), .int(e.parent), .text(e.path), .int(Int64(e.kind.rawValue)), .int(e.bytes),
                 .int(e.logical), .int(Int64(e.risk.rawValue)), .int(e.cache ? 1 : 0), .int(e.empty ? 1 : 0),
                 .int(e.installer ? 1 : 0), .int(e.incomplete ? 1 : 0), .int(e.device), .int(e.inode),
-                .int(e.modified), .int(e.changed), .int(e.owner), .int(e.links),
+                .int(e.modified), .int(e.changed), .int(e.owner), .int(e.links), .int(e.project ? 1 : 0),
+                .text(e.origin), .text(fold(e.name)), ascii ? .null : .text(fold(e.path)),
             ])
     }
 
@@ -105,7 +109,8 @@ final class Database {
                     id: n(0), parent: n(1), path: String(cString: sqlite3_column_text(stmt, 2)),
                     kind: Kind(rawValue: Int(n(3))) ?? .package, bytes: n(4), logical: n(5),
                     risk: Risk(rawValue: Int(n(6))) ?? .protected, cache: n(7) != 0, empty: n(8) != 0,
-                    installer: n(9) != 0, incomplete: n(10) != 0, device: n(11), inode: n(12),
+                    installer: n(9) != 0, incomplete: n(10) != 0, project: n(17) != 0,
+                    origin: String(cString: sqlite3_column_text(stmt, 18)), device: n(11), inode: n(12),
                     modified: n(13), changed: n(14), owner: n(15), links: n(16)))
         }
         return result
@@ -127,6 +132,21 @@ public struct Page: Sendable {
     public init() {}
 }
 
+/// Totals for one category or cache folder, with the part that can be marked for removal.
+public struct Tally: Sendable, Equatable {
+    public var count = 0
+    public var bytes: Int64 = 0
+    public var eligible = 0
+    public var eligibleBytes: Int64 = 0
+    public init() {}
+}
+
+public struct CacheGroup: Sendable, Identifiable, Equatable {
+    public let origin: String
+    public let tally: Tally
+    public var id: String { origin }
+}
+
 public struct Arc: Sendable {
     public let entry: Entry?
     public let start, end: Double
@@ -142,36 +162,124 @@ public actor FileIndex {
     public func children(_ parent: Int64, search: String = "", offset: Int = 0, limit: Int = 100) throws -> Page {
         var condition = "WHERE parent=?"
         var args: [Database.Value] = [.int(parent)]
-        if !search.isEmpty {
-            condition += " AND instr(lower(path),lower(?))>0"
-            args.append(.text(search))
+        let text = fold(search.trimmingCharacters(in: .whitespacesAndNewlines))
+        if !text.isEmpty {
+            // Siblings share the parent path. Matching it would return the whole level.
+            condition += " AND instr(name,?)>0"
+            args.append(.text(text))
         }
         return try page(condition, args, order: .size, offset: offset, limit: limit)
     }
 
-    public func candidates(_ query: Query, offset: Int = 0, limit: Int = 100) throws -> Page {
-        let fields: [(Category, String, [Database.Value])] = [
+    private static let selectable = "(risk<>0 AND incomplete=0)"
+
+    private func rules(_ criteria: Criteria) -> [(Category, String, [Database.Value])] {
+        [
             (.cache, "cache=1", []), (.empty, "empty=1", []), (.installer, "installer=1", []),
-            (.old, "(kind=0 AND modified>0 AND modified<=?)", [.int(query.criteria.cutoff)]),
-            (.large, "(kind=0 AND bytes>=?)", [.int(query.criteria.bytes)]), (.apps, "kind=2", []),
+            (.old, "(kind=0 AND modified>0 AND modified<=?)", [.int(criteria.cutoff)]),
+            (.large, "(kind=0 AND bytes>=?)", [.int(criteria.bytes)]), (.apps, "kind=2", []),
         ]
-        let rules = fields.filter { query.category == .all || $0.0 == query.category }
-        var condition = "WHERE parent<>0 AND (" + rules.map(\.1).joined(separator: " OR ") + ")"
-        var args = rules.flatMap(\.2)
-        if query.eligibleOnly { condition += " AND risk<>0 AND incomplete=0" }
+    }
+
+    /// Every filter except the category.
+    private func filters(_ query: Query) -> (String, [Database.Value]) {
+        var condition = "parent<>0"
+        var args = [Database.Value]()
+        if query.eligibleOnly { condition += " AND " + Self.selectable }
         if let risk = query.risk {
             condition += " AND risk=?"
             args.append(.int(Int64(risk.rawValue)))
         }
-        if !query.text.isEmpty {
-            condition += " AND instr(lower(path),lower(?))>0"
-            args.append(.text(query.text))
+        let text = fold(query.text.trimmingCharacters(in: .whitespacesAndNewlines))
+        if !text.isEmpty {
+            condition += " AND instr(coalesce(folded,lower(path)),?)>0"
+            args.append(.text(text))
         }
         if !query.location.isEmpty && query.location != "/" {
             condition += " AND (path=? OR instr(path,?)=1)"
             args += [.text(query.location), .text(query.location + "/")]
         }
-        return try page(condition, args, order: query.order, offset: offset, limit: limit)
+        if !query.origin.isEmpty {
+            condition += " AND origin=?"
+            args.append(.text(query.origin))
+        }
+        return (condition, args)
+    }
+
+    private func condition(_ query: Query) -> (String, [Database.Value]) {
+        let active = rules(query.criteria).filter { query.category == .all || $0.0 == query.category }
+        let base = filters(query)
+        return (
+            "WHERE " + base.0 + " AND (" + active.map(\.1).joined(separator: " OR ") + ")",
+            base.1 + active.flatMap(\.2)
+        )
+    }
+
+    public func candidates(_ query: Query, offset: Int = 0, limit: Int = 100) throws -> Page {
+        let (clause, args) = condition(query)
+        return try page(clause, args, order: query.order, offset: offset, limit: limit)
+    }
+
+    /// Everything that may be marked under the current filters, up to `limit` items.
+    public func eligible(_ query: Query, limit: Int) throws -> [Entry] {
+        var query = query
+        query.eligibleOnly = true
+        let (clause, args) = condition(query)
+        return try db.rows(clause + " ORDER BY bytes DESC, id LIMIT ?", args + [.int(Int64(limit))])
+    }
+
+    /// Size of each category under the other active filters, in a single pass over the index.
+    public func summary(_ query: Query) throws -> [Category: Tally] {
+        let list = rules(query.criteria)
+        let all = list.map(\.1).joined(separator: " OR ")
+        let columns = [(Category.all, all, list.flatMap(\.2))] + list
+        var fields = [String]()
+        var args = [Database.Value]()
+        for (_, rule, values) in columns {
+            for amount in ["1", "bytes"] {
+                fields.append("coalesce(sum(CASE WHEN (\(rule)) THEN \(amount) END),0)")
+                fields.append("coalesce(sum(CASE WHEN (\(rule)) AND \(Self.selectable) THEN \(amount) END),0)")
+                args += values + values
+            }
+        }
+        let base = filters(query)
+        var result = [Category: Tally]()
+        try db.execute(
+            "SELECT " + fields.joined(separator: ",") + " FROM files WHERE " + base.0, args + base.1
+        ) { row in
+            for (index, column) in columns.enumerated() {
+                var tally = Tally()
+                let first = Int32(index * 4)
+                tally.count = Int(sqlite3_column_int64(row, first))
+                tally.eligible = Int(sqlite3_column_int64(row, first + 1))
+                tally.bytes = sqlite3_column_int64(row, first + 2)
+                tally.eligibleBytes = sqlite3_column_int64(row, first + 3)
+                result[column.0] = tally
+            }
+        }
+        return result
+    }
+
+    /// Cache files gathered by the folder of the app that owns them, largest first.
+    public func cacheGroups(_ query: Query) throws -> [CacheGroup] {
+        var query = query
+        query.category = .cache
+        query.origin = ""
+        let (clause, args) = condition(query)
+        let ok = Self.selectable
+        var result = [CacheGroup]()
+        try db.execute(
+            "SELECT origin, count(*), sum(bytes), sum(\(ok)), sum(CASE WHEN \(ok) THEN bytes ELSE 0 END) FROM files "
+                + clause + " AND origin<>'' GROUP BY origin ORDER BY 3 DESC, 1", args
+        ) { row in
+            var tally = Tally()
+            tally.count = Int(sqlite3_column_int64(row, 1))
+            tally.bytes = sqlite3_column_int64(row, 2)
+            tally.eligible = Int(sqlite3_column_int64(row, 3))
+            tally.eligibleBytes = sqlite3_column_int64(row, 4)
+            result.append(CacheGroup(origin: String(cString: sqlite3_column_text(row, 0)), tally: tally))
+        }
+        return result
     }
 
     private func page(_ condition: String, _ args: [Database.Value], order: Query.Order, offset: Int, limit: Int)
@@ -180,7 +288,7 @@ public actor FileIndex {
         let sort =
             switch order {
             case .size: "bytes DESC"
-            case .name: "path COLLATE NOCASE"
+            case .name: "name, path"
             case .oldest: "modified ASC"
             case .newest: "modified DESC"
             }

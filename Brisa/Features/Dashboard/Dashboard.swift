@@ -9,23 +9,15 @@ struct Dashboard: View {
 
     var body: some View {
         GeometryReader { geo in
-            let columns = geo.size.width >= 950 ? 3 : 2
+            // The three metrics always share one row, also at the minimum window size.
+            let columns = 3
             let w = (geo.size.width - CGFloat(columns + 1) * 24) / CGFloat(columns)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     hero.padding(.horizontal, 24).padding(.top, 12)
                     tabs.padding(.top, 30)
                     VStack(alignment: .leading, spacing: 23) {
-                        HStack {
-                            Text("Métricas").sectionTitle().accessibilityIdentifier("metrics-heading")
-                            Spacer()
-                            Button {
-                                router.go(.storage)
-                            } label: {
-                                Label("Analisar disco", systemImage: "internaldrive")
-                            }
-                            .buttonStyle(ActionStyle())
-                        }
+                        Text("Métricas").sectionTitle().accessibilityIdentifier("metrics-heading")
                         LazyVGrid(
                             columns: Array(repeating: GridItem(.flexible(), spacing: 24), count: columns),
                             spacing: 24
@@ -56,19 +48,94 @@ struct Dashboard: View {
                         .foregroundStyle(Ink.muted).padding(.horizontal, 9).padding(.vertical, 5)
                         .background(Ink.raised, in: RoundedRectangle(cornerRadius: 4))
                 }
-                HStack(spacing: 12) {
-                    Text("macOS " + String(ProcessInfo.processInfo.operatingSystemVersion.majorVersion))
-                    Divider().frame(height: 16)
-                    Button("Ver processos  ›") { router.go(.processes) }
-                    Divider().frame(height: 16)
-                    Button("Revisar arquivos  ›") { router.go(.cleanup) }
-                }.buttonStyle(.plain).secondaryText(14)
+                Text(Self.machine).secondaryText(14).lineLimit(1)
             }
+            Spacer(minLength: 12)
+            next.frame(maxWidth: 430)
         }
     }
+
+    private static let machine: String = {
+        let system = ProcessInfo.processInfo.operatingSystemVersion
+        var parts = ["macOS \(system.majorVersion).\(system.minorVersion)"]
+        var size = 0
+        if sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0) == 0, size > 1 {
+            var name = [UInt8](repeating: 0, count: size)
+            if sysctlbyname("machdep.cpu.brand_string", &name, &size, nil, 0) == 0 {
+                parts.append(String(decoding: name.prefix { $0 != 0 }, as: UTF8.self))
+            }
+        }
+        return parts.joined(separator: "  ·  ")
+    }()
+
+    private struct Step {
+        let title, detail, button: String
+        let screen: Destination
+        var rescan = false
+    }
+
+    /// One suggestion at a time, always from the current state: analyze, review, clean and check the result.
+    private var step: Step {
+        if library.cleaning {
+            return Step(
+                title: "Enviando à Lixeira", detail: "\(Fmt.count(library.moveDone)) de \(Fmt.items(library.moveTotal))",
+                button: "Acompanhar", screen: .cleanup)
+        }
+        if library.busy {
+            return Step(
+                title: "Análise em andamento", detail: Fmt.items(library.status.visited) + " examinados",
+                button: "Acompanhar", screen: .storage)
+        }
+        if !library.report.isEmpty {
+            return Step(
+                title: "Limpeza concluída", detail: "Confira o que foi para a Lixeira ou desfaça o envio.",
+                button: "Ver resultado", screen: .cleanup)
+        }
+        if library.canReview {
+            if !library.selected.isEmpty {
+                return Step(
+                    title: "Seleção em revisão",
+                    detail: Fmt.items(library.selected.count) + " · " + Fmt.bytes(library.selectedBytes),
+                    button: "Continuar", screen: .cleanup)
+            }
+            if library.isStale() {
+                return Step(
+                    title: "A análise ficou antiga", detail: "Feita às \(Fmt.time(library.status.finished)).",
+                    button: "Analisar de novo", screen: .storage, rescan: true)
+            }
+            if let ready = library.overview, ready.eligible > 0 {
+                return Step(
+                    title: "\(Fmt.bytes(ready.eligibleBytes)) para revisar",
+                    detail: Fmt.items(ready.eligible) + ". Você escolhe o que sai.", button: "Revisar",
+                    screen: .cleanup)
+            }
+            return Step(
+                title: "Nada para revisar", detail: "A última análise não encontrou candidatos.",
+                button: "Ver o disco", screen: .storage)
+        }
+        return Step(
+            title: "Descubra o que ocupa espaço", detail: "A análise só lê. Nada é removido sem a sua revisão.",
+            button: "Analisar disco", screen: .storage)
+    }
+
+    private var next: some View {
+        let step = step
+        return HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(step.title).font(.system(size: 14, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.85)
+                Text(step.detail).secondaryText(12).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Button(step.button) {
+                if step.rescan { library.scan() }
+                router.go(step.screen)
+            }.buttonStyle(ActionStyle(primary: true)).accessibilityIdentifier("next-step")
+        }.monospacedDigit().padding(.horizontal, 16).padding(.vertical, 12).card()
+    }
+
     private var tabs: some View {
         HStack(spacing: 0) {
-            ForEach([Destination.overview, .processes, .storage, .network]) { screen in
+            ForEach(Destination.allCases) { screen in
                 Button {
                     router.go(screen)
                 } label: {
@@ -77,7 +144,7 @@ struct Dashboard: View {
                         systemImage: screen == .overview ? "chart.bar.xaxis" : screen.symbol
                     )
                     .foregroundStyle(screen == .overview ? Ink.text : Ink.muted)
-                    .padding(.horizontal, 26).frame(height: 44).contentShape(Rectangle())
+                    .padding(.horizontal, 20).frame(height: 44).contentShape(Rectangle())
                     .overlay(alignment: .bottom) {
                         if screen == .overview { Rectangle().fill(Ink.pink).frame(height: 2) }
                     }
@@ -144,7 +211,7 @@ struct Dashboard: View {
     }
 
     private var cache: some View {
-        let stale = library.status.finished.map { Date().timeIntervalSince($0) >= 900 } ?? false
+        let stale = library.isStale()
         let caption =
             library.busy
             ? "Análise em andamento"
@@ -159,7 +226,7 @@ struct Dashboard: View {
             subtitle: Fmt.time(library.status.finished),
             action: {
                 if library.cache != nil {
-                    library.query = Query()
+                    library.query.clearFilters()
                     library.query.category = .cache
                     router.go(.cleanup)
                 } else {
@@ -199,12 +266,11 @@ struct Dashboard: View {
                 Button("Explorar") { router.go(.storage) }.buttonStyle(ActionStyle())
             }
             if let volume = monitor.disk {
-                BarPlot(values: [volume.used, volume.free], colors: [Ink.violet, Ink.raised]).frame(height: 16)
-                HStack {
-                    Stat(title: "Usado", value: Fmt.bytes(volume.used))
-                    Stat(title: "Livre", value: Fmt.bytes(volume.free), tint: Ink.mint)
-                    Stat(title: "Capacidade do volume", value: Fmt.bytes(volume.total))
-                }
+                BarPlot(
+                    values: [volume.used - volume.purgeable, volume.purgeable, volume.free],
+                    colors: [Ink.violet, Ink.sky, Ink.raised]
+                ).frame(height: 16)
+                VolumeStats(volume: volume)
             } else {
                 Note(
                     monitor.diskAttempted
@@ -212,6 +278,22 @@ struct Dashboard: View {
                 )
             }
         }.padding(24).card()
+    }
+}
+
+/// The same capacity numbers wherever the volume appears. They always add up to the total.
+struct VolumeStats: View {
+    let volume: Volume
+    var body: some View {
+        HStack {
+            Stat(title: "Usado", value: Fmt.bytes(volume.used - volume.purgeable), tint: Ink.violet)
+            if volume.purgeable > 0 {
+                Stat(title: "Liberável pelo macOS", value: Fmt.bytes(volume.purgeable), tint: Ink.sky)
+                    .help("Espaço que o macOS pode liberar sozinho quando precisar. O Finder já o soma ao disponível.")
+            }
+            Stat(title: "Livre", value: Fmt.bytes(volume.free), tint: Ink.mint)
+            Stat(title: "Capacidade", value: Fmt.bytes(volume.total))
+        }
     }
 }
 

@@ -1,0 +1,163 @@
+import BrisaCore
+import Foundation
+import XCTest
+
+/// The flow behind the screens, on real macOS. Each test creates its own temporary home and Brisa only sees that.
+/// Items sent to the Trash are returned by Brisa itself. Nothing in the Trash is ever deleted here.
+@MainActor
+final class LibraryFlowTests: XCTestCase {
+    func testAnalyzeReviewCleanAndUndo() async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        let mark = UUID().uuidString
+        try cache(f, "org.exemplo.app", files: 3)
+        try cache(f, "com.apple.exemplo", files: 2)
+        try f.file(mark + ".dmg", text: "instalador")
+        try f.file(mark + ".key", text: "chave")
+        let model = LibraryModel(home: f.home)
+        let monitor = Monitor()
+        XCTAssertEqual(model.defaults, [f.home + "/Library/Caches", f.folder])
+        model.scan()
+        try await wait { !model.busy }
+        XCTAssertNil(model.errorText)
+        XCTAssertTrue(model.canReview)
+        XCTAssertTrue(model.selected.isEmpty, "Nada pode vir marcado depois da análise")
+        XCTAssertEqual(model.overview?.eligible, 4)
+        XCTAssertNil(model.review())
+
+        var query = Query()
+        query.category = .cache
+        await model.markAll(query)
+        XCTAssertEqual(model.markedOrigins, ["org.exemplo.app": 3])
+        query.category = .old
+        await model.markAll(query)
+        XCTAssertEqual(model.selected.count, 3, "Arquivos pessoais não aceitam marcação em massa")
+        query.category = .installer
+        await model.markAll(query)
+        XCTAssertEqual(model.selected.count, 4)
+        XCTAssertEqual(model.selectedBytes, model.selected.values.reduce(0) { $0 + $1.bytes })
+        model.query.clearFilters()
+        XCTAssertEqual(model.selected.count, 4)
+
+        let review = try XCTUnwrap(model.review())
+        let kept = try XCTUnwrap(review.items.first { $0.origin == "org.exemplo.app" })
+        model.clean(try XCTUnwrap(review.removing([kept.id])), appsConfirmed: false, monitor: monitor)
+        XCTAssertTrue(model.cleaning)
+        try await wait { !model.cleaning && !model.report.isEmpty }
+        XCTAssertEqual(model.report.map(\.failure), [nil, nil, nil])
+        XCTAssertTrue(model.report.allSatisfy(\.canRestore))
+        XCTAssertTrue(f.fm.fileExists(atPath: kept.path))
+        XCTAssertTrue(f.fm.fileExists(atPath: f.folder + "/" + mark + ".key"))
+        XCTAssertFalse(f.fm.fileExists(atPath: f.folder + "/" + mark + ".dmg"))
+        XCTAssertFalse(model.canReview, "O inventário antigo não pode ser reutilizado")
+
+        model.restore(Set(model.report.map(\.id)), monitor: monitor)
+        try await wait { !model.restoring }
+        XCTAssertEqual(model.report.map(\.failure), [nil, nil, nil])
+        XCTAssertEqual(model.report.map(\.state), [.restored, .restored, .restored])
+        XCTAssertEqual(try String(contentsOfFile: f.folder + "/" + mark + ".dmg", encoding: .utf8), "instalador")
+        XCTAssertEqual(try f.fm.subpathsOfDirectory(atPath: f.home + "/Library/Caches/org.exemplo.app").count, 3)
+    }
+
+    func testChangingLimitsTellsWhatLeftTheSelection() async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        try f.file("antigo.txt", text: "x")
+        try f.fm.setAttributes(
+            [.modificationDate: Date(timeIntervalSinceNow: -200 * 86400)], ofItemAtPath: f.folder + "/antigo.txt")
+        let model = LibraryModel(home: f.home)
+        model.scan()
+        try await wait { !model.busy }
+        let index = try XCTUnwrap(model.db)
+        let page = try await index.candidates(model.query)
+        model.select(try XCTUnwrap(page.items.first), true)
+        XCTAssertEqual(model.selected.count, 1)
+        model.query.criteria.days = 360
+        XCTAssertTrue(model.selected.isEmpty)
+        XCTAssertEqual(model.selectedBytes, 0)
+        XCTAssertNotNil(model.notice)
+    }
+
+    func testDeniedMissingAndCancelledScans() async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        try f.dir("fechada")
+        try f.file("vazio")
+        try f.fm.setAttributes([.posixPermissions: 0], ofItemAtPath: f.folder + "/fechada")
+        defer { try? f.fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: f.folder + "/fechada") }
+        let model = LibraryModel(home: f.home)
+        model.chosen = [f.folder]
+        model.scan()
+        try await wait { !model.busy }
+        XCTAssertEqual(model.status.denied, 1)
+        XCTAssertTrue(model.canReview, "Uma negativa não impede a revisão do restante")
+
+        model.reset()
+        model.chosen = [f.home + "/Library/Caches"]
+        model.scan()
+        try await wait { !model.busy }
+        XCTAssertFalse(model.canReview)
+        XCTAssertNotNil(model.errorText)
+
+        model.chosen = [f.folder]
+        model.scan()
+        model.cancel()
+        try await wait { !model.busy }
+        XCTAssertTrue(model.status.cancelled)
+        XCTAssertFalse(model.canReview)
+    }
+
+    func testLinksAreNotAcceptedAsFolders() throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        try f.dir("real")
+        try f.fm.createSymbolicLink(atPath: f.folder + "/atalho", withDestinationPath: f.folder + "/real")
+        let model = LibraryModel(home: f.home)
+        model.add([URL(fileURLWithPath: f.folder + "/atalho")])
+        XCTAssertTrue(model.extra.isEmpty)
+        XCTAssertNotNil(model.errorText)
+        model.add([URL(fileURLWithPath: f.folder + "/real", isDirectory: true)])
+        XCTAssertEqual(model.extra, [f.folder + "/real"])
+        XCTAssertNil(model.errorText)
+    }
+
+    // MARK: Metrics
+
+    /// The same numbers read by other means, so that a wrong unit or formula does not go unnoticed.
+    func testMetricsAgreeWithTheSystem() throws {
+        let volume = try XCTUnwrap(SystemProbe().volume())
+        let data = try FileManager.default.attributesOfFileSystem(forPath: "/")
+        XCTAssertEqual(volume.total, try XCTUnwrap(data[.systemSize] as? Int64))
+        XCTAssertEqual(
+            Double(volume.free), Double(try XCTUnwrap(data[.systemFreeSize] as? Int64)), accuracy: 2e9)
+        XCTAssertTrue((0...volume.used).contains(volume.purgeable))
+        XCTAssertEqual(SystemProbe().read().total, Int64(ProcessInfo.processInfo.physicalMemory))
+    }
+
+    func testUpdatingTwiceKeepsTheChart() async throws {
+        let monitor = Monitor()
+        await monitor.update()
+        try await Task.sleep(for: .milliseconds(1100))
+        await monitor.update()
+        XCTAssertEqual(monitor.history.count, 1)
+        await monitor.update()
+        XCTAssertNotNil(monitor.reading?.cpu)
+        XCTAssertEqual(monitor.history.count, 1)
+        XCTAssertNotNil(monitor.disk)
+    }
+
+    // MARK: Helpers
+
+    private func cache(_ f: Fixture, _ origin: String, files: Int) throws {
+        let folder = f.home + "/Library/Caches/" + origin
+        try f.fm.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        for i in 0..<files {
+            try Data(repeating: 1, count: 20_000).write(to: URL(fileURLWithPath: "\(folder)/dado-\(i)"))
+        }
+    }
+
+    private func wait(_ done: () -> Bool) async throws {
+        for _ in 0..<400 where !done() { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertTrue(done(), "A operação não terminou em 10 segundos")
+    }
+}

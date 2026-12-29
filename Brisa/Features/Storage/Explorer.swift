@@ -17,7 +17,7 @@ struct Explorer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Button("Raiz") { navigate([]) }.buttonStyle(.plain).foregroundStyle(Ink.mint)
+                Button("Início") { navigate([]) }.buttonStyle(.plain).foregroundStyle(Ink.mint)
                 if model.trail.count > 3 {
                     Button("…") { navigate(Array(model.trail.dropLast(3))) }.accessibilityLabel(
                         "Subir três níveis")
@@ -72,14 +72,14 @@ struct Explorer: View {
 
     private var list: some View {
         VStack(spacing: 0) {
-            if loading {
-                Spacer()
-                ProgressView()
-                Spacer()
+            if loading && page.items.isEmpty {
+                ProgressView("Lendo pasta…").controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if page.count == 0 {
-                ContentUnavailableView(
-                    "Sem itens visíveis", systemImage: "folder",
-                    description: Text("Confira a busca e os locais ignorados."))
+                EmptyPane(
+                    symbol: "folder", title: router.search.isEmpty ? "Pasta sem itens visíveis" : "Nada encontrado aqui",
+                    text: router.search.isEmpty
+                        ? "Ela pode estar vazia ou ter sido ignorada na leitura."
+                        : "A busca considera só os nomes deste nível.")
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
@@ -115,7 +115,7 @@ struct Explorer: View {
                             Divider()
                         }
                     }
-                }.id(offset)
+                }.id("\(parent)-\(offset)").opacity(loading ? 0.55 : 1)
             }
             Divider()
             PageBar(offset: offset, count: page.count) { offset = $0 }
@@ -149,10 +149,8 @@ struct Explorer: View {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)])
     }
     private func review(_ item: Entry) {
-        model.query.eligibleOnly = false
+        model.query.clearFilters()
         model.query.location = item.path
-        model.query.category = .all
-        model.query.risk = nil
         router.go(.cleanup)
     }
 }

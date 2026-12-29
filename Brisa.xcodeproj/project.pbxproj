@@ -92,6 +92,26 @@
 			isa = PBXBuildFile;
 			fileRef = BAAAAAAAAAAAAAAAAAAAAA22;
 		};
+		BAAAAAAAAAAAAAAAAAAAAA61 = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAA60;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA62 = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAA17;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA63 = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAAA8;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA66 = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAA64;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA67 = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAA65;
+		};
 		BAAAAAAAAAAAAAAAAAAAAA53 = {
 			isa = PBXContainerItemProxy;
 			containerPortal = BAAAAAAAAAAAAAAAAAAAAAA2; proxyType = 1; remoteGlobalIDString = BAAAAAAAAAAAAAAAAAAAAAA3; remoteInfo = Brisa;
@@ -172,6 +192,18 @@
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift; path = "MetricsTests.swift"; sourceTree = "<group>";
 		};
+		BAAAAAAAAAAAAAAAAAAAAA60 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift; path = "CleanupTests.swift"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA64 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift; path = "LibraryFlowTests.swift"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA65 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift; path = "CleanupFlowTests.swift"; sourceTree = "<group>";
+		};
 		BAAAAAAAAAAAAAAAAAAAAA2D = {
 			isa = PBXFileReference;
 			explicitFileType = wrapper.application; includeInIndex = 0; path = Brisa.app; sourceTree = BUILT_PRODUCTS_DIR;
@@ -242,15 +274,15 @@
 		};
 		BAAAAAAAAAAAAAAAAAAAAA21 = {
 			isa = PBXGroup;
-			children = (BAAAAAAAAAAAAAAAAAAAAA20,); path = "BrisaTests"; sourceTree = "<group>";
+			children = (BAAAAAAAAAAAAAAAAAAAAA64, BAAAAAAAAAAAAAAAAAAAAA20,); path = "BrisaTests"; sourceTree = "<group>";
 		};
 		BAAAAAAAAAAAAAAAAAAAAA23 = {
 			isa = PBXGroup;
-			children = (BAAAAAAAAAAAAAAAAAAAAA22,); path = "BrisaUITests"; sourceTree = "<group>";
+			children = (BAAAAAAAAAAAAAAAAAAAAA65, BAAAAAAAAAAAAAAAAAAAAA22,); path = "BrisaUITests"; sourceTree = "<group>";
 		};
 		BAAAAAAAAAAAAAAAAAAAAA26 = {
 			isa = PBXGroup;
-			children = (BAAAAAAAAAAAAAAAAAAAAA24, BAAAAAAAAAAAAAAAAAAAAA25,); path = "BrisaCoreTests"; sourceTree = "<group>";
+			children = (BAAAAAAAAAAAAAAAAAAAAA60, BAAAAAAAAAAAAAAAAAAAAA24, BAAAAAAAAAAAAAAAAAAAAA25,); path = "BrisaCoreTests"; sourceTree = "<group>";
 		};
 		BAAAAAAAAAAAAAAAAAAAAA27 = {
 			isa = PBXGroup;
@@ -314,11 +346,11 @@
 		};
 		BAAAAAAAAAAAAAAAAAAAAA4C = {
 			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647; files = (BAAAAAAAAAAAAAAAAAAAAA47, BAAAAAAAAAAAAAAAAAAAAA48, BAAAAAAAAAAAAAAAAAAAAA49, BAAAAAAAAAAAAAAAAAAAAA4A, BAAAAAAAAAAAAAAAAAAAAA4B,); runOnlyForDeploymentPostprocessing = 0;
+			buildActionMask = 2147483647; files = (BAAAAAAAAAAAAAAAAAAAAA47, BAAAAAAAAAAAAAAAAAAAAA48, BAAAAAAAAAAAAAAAAAAAAA49, BAAAAAAAAAAAAAAAAAAAAA4A, BAAAAAAAAAAAAAAAAAAAAA4B, BAAAAAAAAAAAAAAAAAAAAA61, BAAAAAAAAAAAAAAAAAAAAA62, BAAAAAAAAAAAAAAAAAAAAA63, BAAAAAAAAAAAAAAAAAAAAA66,); runOnlyForDeploymentPostprocessing = 0;
 		};
 		BAAAAAAAAAAAAAAAAAAAAA56 = {
 			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647; files = (BAAAAAAAAAAAAAAAAAAAAA55,); runOnlyForDeploymentPostprocessing = 0;
+			buildActionMask = 2147483647; files = (BAAAAAAAAAAAAAAAAAAAAA55, BAAAAAAAAAAAAAAAAAAAAA67,); runOnlyForDeploymentPostprocessing = 0;
 		};
 		BAAAAAAAAAAAAAAAAAAAAA54 = {
 			isa = PBXTargetDependency;

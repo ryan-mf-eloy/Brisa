@@ -13,8 +13,8 @@ struct ProcessView: View {
                 && (router.search.isEmpty || row.name.localizedCaseInsensitiveContains(router.search)
                     || "\(row.id.pid)".contains(router.search))
         }.sorted { a, b in
-            if router.processByCPU { return (a.cpu ?? -1) > (b.cpu ?? -1) }
-            return a.bytes > b.bytes
+            if router.processByCPU, (a.cpu ?? -1) != (b.cpu ?? -1) { return (a.cpu ?? -1) > (b.cpu ?? -1) }
+            return a.bytes == b.bytes ? a.id.pid < b.id.pid : a.bytes > b.bytes
         }
     }
     var body: some View {
@@ -57,11 +57,24 @@ struct ProcessView: View {
                     }.secondaryText(12).padding(14)
                     Divider()
                     if rows.isEmpty {
-                        ContentUnavailableView(
-                            monitor.processesAt == nil
-                                ? "Lendo processos"
-                                : monitor.rows.isEmpty ? "Sem acesso aos processos" : "Nenhum resultado",
-                            systemImage: "cpu")
+                        if monitor.processesAt == nil {
+                            ProgressView("Lendo processos…").controlSize(.small)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else if monitor.rows.isEmpty {
+                            EmptyPane(
+                                symbol: "cpu", title: "Processos indisponíveis",
+                                text: "O macOS não informou os processos. Tente atualizar a leitura.", tint: Ink.coral)
+                        } else {
+                            EmptyPane(
+                                symbol: "magnifyingglass", title: "Nenhum processo encontrado",
+                                text: "Confira a busca e o grupo escolhido."
+                            ) {
+                                Button("Mostrar todos") {
+                                    group = "Todos"
+                                    router.search = ""
+                                }.buttonStyle(ActionStyle())
+                            }
+                        }
                     } else {
                         ScrollView {
                             LazyVStack(spacing: 0) {
@@ -99,7 +112,7 @@ struct ProcessView: View {
                 Note(message)
             } else {
                 Text(
-                    "\(rows.count) visíveis · \(monitor.unavailable) inacessíveis ou já encerrados · Grupos estimados a partir da sessão e dos apps visíveis."
+                    "\(Fmt.count(rows.count)) visíveis · \(Fmt.count(monitor.unavailable)) inacessíveis ou já encerrados · Grupos estimados a partir da sessão e dos apps visíveis."
                 ).secondaryText(12)
             }
         }.padding(.horizontal, 24).padding(.bottom, 22)
@@ -125,7 +138,11 @@ struct ProcessView: View {
                     TileIcon(symbol: "cpu")
                     Text(row.name).sectionTitle()
                     Text(row.group).secondaryText()
-                    Text("PID \(row.id.pid)").textSelection(.enabled)
+                    Text("PID " + String(row.id.pid)).textSelection(.enabled)
+                    HStack {
+                        Stat(title: "CPU", value: row.cpu.map(Fmt.percent) ?? "—", tint: Ink.coral)
+                        Stat(title: "Residente", value: Fmt.bytes(row.bytes), tint: Ink.violet)
+                    }
                     if row.consecutive >= 3 { Note("Consumo elevado em leituras consecutivas.", tint: Ink.coral) }
                     if row.mayQuit {
                         Button("Mostrar aplicativo") { _ = monitor.application(row)?.activate(options: []) }

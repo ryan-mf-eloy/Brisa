@@ -1,6 +1,7 @@
 import AppKit
 import BrisaCore
 import Observation
+import os
 
 // Values captured on the main actor. No NSWorkspace objects cross into the scanner.
 struct AppPolicy: Sendable {
@@ -39,15 +40,39 @@ struct AppPolicy: Sendable {
             let key = folder.lowercased()
             return !active.contains(where: { key == $0 || key.hasPrefix($0 + ".") })
         }
-        return true
+        // Removing a synchronized file here would also remove it from the other devices.
+        let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.isUbiquitousItemKey])
+        return values?.isUbiquitousItem != true
+    }
+}
+
+/// Open apps are read again for each application and at most once per second for cache files, so that
+/// thousands of small files do not keep the main thread busy.
+private final class LivePolicy: Sendable {
+    private let caches: String
+    private let last = OSAllocatedUnfairLock<(policy: AppPolicy, time: ContinuousClock.Instant)?>(initialState: nil)
+    init(caches: String) { self.caches = caches }
+
+    func permits(_ path: String, _ kind: Kind) -> Bool {
+        if kind != .application, let recent = last.withLock({ $0 }), recent.time.duration(to: .now) < .seconds(1) {
+            return recent.policy.permits(path, kind)
+        }
+        let caches = caches
+        let policy = DispatchQueue.main.sync { MainActor.assumeIsolated { AppPolicy(caches: caches) } }
+        last.withLock { $0 = (policy, .now) }
+        return policy.permits(path, kind)
     }
 }
 
 @MainActor @Observable
 final class LibraryModel {
-    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    static let bulkLimit = 50_000
+    let home: String
+    private let isolated: Bool
+    /// Suggested folders. `~/Applications` is optional on macOS, so only existing ones are offered.
     var defaults: [String] {
-        [home + "/Library/Caches", home + "/Downloads", "/Applications", home + "/Applications"]
+        let list = [home + "/Library/Caches", home + "/Downloads"] + (isolated ? [] : ["/Applications"])
+        return list + [home + "/Applications"].filter { FileManager.default.fileExists(atPath: $0) }
     }
     var extra = [String]()
     var chosen = Set<String>()
@@ -58,27 +83,61 @@ final class LibraryModel {
     var started = Date()
     var busy = false
     var cancelling = false
-    var cleaning = false
     var errorText: String?
     var cache: [Int64]?
+    /// Everything that can be reviewed after the last analysis, before any filter.
+    var overview: Tally?
     var trail = [Entry]()
     var query = Query() {
         didSet {
-            if query.criteria != oldValue.criteria {
-                selected = selected.filter { !$0.value.reasons(query.criteria).isEmpty }
-            }
+            guard query.criteria != oldValue.criteria else { return }
+            let kept = selected.filter { !$0.value.reasons(query.criteria).isEmpty }
+            let dropped = selected.count - kept.count
+            guard dropped > 0 else { return }
+            selected = kept
+            selectedBytes = kept.values.reduce(0) { $0 + $1.bytes }
+            markedOrigins = Self.origins(kept.values)
+            notice =
+                dropped == 1
+                ? "1 item saiu da seleção porque não atende mais aos limites."
+                : "\(Fmt.count(dropped)) itens saíram da seleção porque não atendem mais aos limites."
         }
     }
-    var selected = [Int64: Entry]()
+    private(set) var selected = [Int64: Entry]()
+    private(set) var selectedBytes: Int64 = 0
+    /// Marked files per cache folder, kept up to date so that large selections stay cheap to draw.
+    private(set) var markedOrigins = [String: Int]()
+    /// A short message about the selection. Cleared on the next change.
+    var notice: String?
+
+    var cleaning = false
+    var stopping = false
+    var restoring = false
+    var moveDone = 0
+    var moveTotal = 0
+    var moveName = ""
     var report = [Outcome]()
     var scanID = UUID()
     private var task: Task<Void, Never>?
+    private var cleanup: Task<[Outcome], Never>?
 
-    init() { chosen = Set(defaults.prefix(3)) }
+    init(home: String? = nil) {
+        var folder = home
+        #if DEBUG
+            // Lets the interface tests run against disposable files. Not compiled into Release.
+            folder = folder ?? ProcessInfo.processInfo.environment["BRISA_TEST_HOME"]
+        #endif
+        isolated = folder != nil
+        self.home = folder ?? FileManager.default.homeDirectoryForCurrentUser.path
+        chosen = Set(defaults.filter { $0 != self.home + "/Applications" })
+    }
     var hasResults: Bool { db != nil && !busy && status.finished != nil && status.readableRoots > 0 }
     var canReview: Bool { hasResults && !cleaning && !status.cancelled }
-    var selectedBytes: Int64 { selected.values.reduce(0) { $0 + $1.bytes } }
     var cacheTotal: Int64? { cache?.reduce(0, +) }
+    /// File sizes on a live system drift quickly. After this interval the interface suggests a new analysis.
+    func isStale(at date: Date = Date()) -> Bool {
+        status.finished.map { date.timeIntervalSince($0) >= 900 } ?? false
+    }
 
     func choose() {
         let panel = NSOpenPanel()
@@ -88,20 +147,37 @@ final class LibraryModel {
         panel.resolvesAliases = false
         panel.prompt = "Incluir na análise"
         panel.message = "Escolha pastas locais. O Brisa só consultará o inventário ao iniciar a análise."
-        if panel.runModal() == .OK {
-            for url in panel.urls {
-                let path = url.path
-                guard path != "/", !path.hasPrefix("/Volumes/"), !path.hasPrefix("/System/Volumes/"),
-                    (try? url.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal) == true
-                else {
-                    errorText =
-                        "Escolha uma pasta local no disco de inicialização. Para examinar o disco, use a análise profunda."
-                    continue
-                }
-                if !defaults.contains(path) && !extra.contains(path) { extra.append(path) }
-                chosen.insert(path)
+        if panel.runModal() == .OK { add(panel.urls) }
+    }
+
+    func add(_ urls: [URL]) {
+        errorText = nil
+        for url in urls {
+            let values = try? url.resourceValues(forKeys: [
+                .volumeIsLocalKey, .canonicalPathKey, .isSymbolicLinkKey, .isDirectoryKey,
+            ])
+            // The canonical form avoids system aliases such as /var, which the scanner refuses as links.
+            guard let values, values.isSymbolicLink != true, values.isDirectory == true,
+                let path = values.canonicalPath
+            else {
+                errorText = "“\(url.lastPathComponent)” é um link ou não está acessível. Escolha a pasta original."
+                continue
             }
+            guard path != "/", !path.hasPrefix("/Volumes/"), !path.hasPrefix("/System/Volumes/"),
+                values.volumeIsLocal == true
+            else {
+                errorText =
+                    "Escolha uma pasta local no disco de inicialização. Para examinar o disco, use a análise profunda."
+                continue
+            }
+            if !defaults.contains(path) && !extra.contains(path) { extra.append(path) }
+            chosen.insert(path)
         }
+    }
+
+    func removeExtra(_ path: String) {
+        extra.removeAll { $0 == path }
+        chosen.remove(path)
     }
 
     func reset() {
@@ -109,9 +185,11 @@ final class LibraryModel {
         db = nil
         status = ProgressInfo()
         cache = nil
+        overview = nil
         trail = []
-        selected = [:]
+        unmarkAll()
         query = Query()
+        notice = nil
         report = []
         scope = nil
         scanID = UUID()
@@ -119,7 +197,7 @@ final class LibraryModel {
     }
 
     func scan() {
-        guard !busy && !cleaning else { return }
+        guard !busy && !cleaning && !restoring else { return }
         reset()
         let roots = Scope(home: home, roots: Array(chosen), deep: deep)
         let policy = AppPolicy(caches: roots.caches)
@@ -137,7 +215,7 @@ final class LibraryModel {
                 let index = try FileIndex()
                 let result = try await index.scan(roots, allowed: { path, kind in policy.permits(path, kind) }) {
                     [weak self] value in
-                    Task { @MainActor in
+                    Task { @MainActor [weak self] in
                         if let self, self.scanID == id && self.busy && self.status.finished == nil {
                             self.status = value
                         }
@@ -150,14 +228,16 @@ final class LibraryModel {
                     if roots.count == 1 { trail = roots.items }
                 }
                 if cancelling { status.cancelled = true }
-                if result.cacheRead && !status.cancelled {
-                    cache = try await index.cacheBreakdown(root: roots.caches)
+                if !status.cancelled {
+                    if result.cacheRead { cache = try await index.cacheBreakdown(root: roots.caches) }
+                    overview = try await index.summary(query)[.all]
                 }
                 if cancelling {
                     status.cancelled = true
                     cache = nil
+                    overview = nil
                 }
-                if result.readableRoots == 0 && !result.cancelled {
+                if result.readableRoots == 0 && !status.cancelled {
                     errorText = "Não foi possível ler os locais marcados. Confira os acessos abaixo."
                 }
                 query.criteria.reference = Date()
@@ -173,41 +253,120 @@ final class LibraryModel {
         task?.cancel()
     }
 
-    func select(_ item: Entry, _ value: Bool) {
-        guard canReview && item.canSelect && !item.reasons(query.criteria).isEmpty else { return }
-        selected[item.id] = value ? item : nil
+    // MARK: Selection
+
+    func select(_ item: Entry, _ value: Bool) { select([item], value) }
+
+    func select(_ items: [Entry], _ value: Bool) {
+        guard canReview else { return }
+        notice = nil
+        for item in items where item.canSelect && !item.reasons(query.criteria).isEmpty {
+            guard (selected[item.id] != nil) != value else { continue }
+            selected[item.id] = value ? item : nil
+            selectedBytes += value ? item.bytes : -item.bytes
+            if !item.origin.isEmpty { markedOrigins[item.origin, default: 0] += value ? 1 : -1 }
+        }
     }
+
+    private static func origins(_ items: some Sequence<Entry>) -> [String: Int] {
+        items.reduce(into: [:]) { if !$1.origin.isEmpty { $0[$1.origin, default: 0] += 1 } }
+    }
+
+    func unmarkAll() {
+        selected = [:]
+        selectedBytes = 0
+        markedOrigins = [:]
+        notice = nil
+    }
+
+    /// Marks every item allowed by the filter, on all pages. Only for categories without personal files.
+    func markAll(_ filter: Query) async {
+        guard filter.category.allowsBulkSelection, let index = db else { return }
+        do {
+            let items = try await index.eligible(filter, limit: Self.bulkLimit)
+            guard db === index else { return }
+            select(items, true)
+            if items.count == Self.bulkLimit {
+                notice = "Foram marcados os \(Fmt.count(Self.bulkLimit)) maiores itens. Repita após a limpeza."
+            }
+        } catch { errorText = error.localizedDescription }
+    }
+
+    func unmark(origin: String) {
+        select(selected.values.filter { $0.origin == origin }, false)
+    }
+
+    // MARK: Cleaning
 
     func review() -> Review? {
         guard let scope, canReview else { return nil }
-        return Review(
+        let review = Review(
             items: selected.values.sorted { $0.path < $1.path }, criteria: query.criteria, scope: scope,
             scan: status)
+        if review == nil { notice = "A seleção não pode mais ser confirmada. Marque os itens novamente." }
+        return review
     }
 
     func clean(_ review: Review, appsConfirmed: Bool, monitor: Monitor) {
-        guard canReview, !review.hasApps || appsConfirmed, review.items.count == selected.count,
+        guard canReview, !review.hasApps || appsConfirmed, !review.items.isEmpty,
             review.items.allSatisfy({ selected[$0.id] == $0 })
         else { return }
         cleaning = true
-        let caches = review.scope.caches
+        stopping = false
+        moveDone = 0
+        moveTotal = review.items.count
+        moveName = ""
+        let policy = LivePolicy(caches: review.scope.caches)
+        let work = Task.detached(priority: .userInitiated) {
+            let service = TrashService(
+                allowed: { path, kind in policy.permits(path, kind) },
+                move: { url in
+                    var target: NSURL?
+                    try FileManager.default.trashItem(at: url, resultingItemURL: &target)
+                    return target as URL?
+                })
+            return service.perform(
+                review, confirmed: true, appsConfirmed: appsConfirmed, stop: { Task.isCancelled },
+                progress: { [weak self] done, item in
+                    let name = item.name
+                    Task { @MainActor [weak self] in
+                        guard let self, self.cleaning, done >= self.moveDone else { return }
+                        self.moveDone = done
+                        self.moveName = name
+                    }
+                })
+        }
+        cleanup = work
         Task {
-            let result = await Task.detached(priority: .userInitiated) {
-                let service = TrashService(
-                    allowed: { path, kind in
-                        if kind != .application && !path.hasPrefix(caches + "/") { return true }
-                        let current = DispatchQueue.main.sync { AppPolicy(caches: caches) }
-                        return current.permits(path, kind)
-                    },
-                    move: { url in
-                        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
-                    })
-                return service.perform(review, confirmed: true, appsConfirmed: appsConfirmed)
-            }.value
+            let result = await work.value
+            cleanup = nil
             cleaning = false
+            stopping = false
+            // The inventory no longer matches the disk. The chosen folders stay for the next analysis.
             reset()
             report = result
-            await monitor.update()
+            await monitor.refreshVolume()
+        }
+    }
+
+    func stopCleaning() {
+        stopping = true
+        cleanup?.cancel()
+    }
+
+    /// Returns items from the Trash to their original folders and updates the report in place.
+    func restore(_ ids: Set<Int64>, monitor: Monitor) {
+        guard !restoring && !busy && !cleaning else { return }
+        let targets = report.filter { ids.contains($0.id) && $0.canRestore }
+        guard !targets.isEmpty else { return }
+        restoring = true
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                Dictionary(uniqueKeysWithValues: targets.map { ($0.id, TrashService.restore($0)) })
+            }.value
+            report = report.map { result[$0.id] ?? $0 }
+            restoring = false
+            await monitor.refreshVolume()
         }
     }
 }

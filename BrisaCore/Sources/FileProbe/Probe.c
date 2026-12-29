@@ -1,4 +1,8 @@
+#ifdef __linux__
+#define _GNU_SOURCE
+#endif
 #include "FileProbe.h"
+#include <stdio.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -78,4 +82,13 @@ const char *br_next(DIR *stream, int *error) {
 
 int br_writable(int parent, const char *name) {
     return !faccessat(parent, ".", W_OK | X_OK, 0) && !faccessat(parent, name, W_OK, AT_SYMLINK_NOFOLLOW);
+}
+
+// Never replaces an existing destination, even if it appears between the check and the rename.
+int br_rename(int from, const char *name, int to, const char *target) {
+#ifdef __APPLE__
+    return renameatx_np(from, name, to, target, RENAME_EXCL) ? errno : 0;
+#else
+    return renameat2(from, name, to, target, RENAME_NOREPLACE) ? errno : 0;
+#endif
 }
