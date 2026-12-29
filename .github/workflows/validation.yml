@@ -47,7 +47,7 @@ jobs:
       - name: Core in Debug and Release
         run: |
           set -o pipefail
-          core() { swift test --package-path BrisaCore "$@" 2>&1 | grep --line-buffered -E 'error:|failed|Executed|Rules:| MB in '; }
+          core() { swift test --package-path BrisaCore "$@" 2>&1 | grep --line-buffered -E 'error:|failed|Executed|Rules:| [KM]B in '; }
           core
           core -c release -Xswiftc -enable-testing
       - name: Blocking on the real files of macOS

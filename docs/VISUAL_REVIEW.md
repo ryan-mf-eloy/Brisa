@@ -27,14 +27,21 @@ The pictures come from the app itself, running on macOS 15.8 and driven by the i
 | Overview | Before and after a search, smallest window and high heat |
 | Processes | List with real data, details of a program that can stop, protected ones and smallest window |
 | Temperature | With real data: summary and sensors on Intel, and a machine without sensors on Apple Silicon. With test data, marked on the screen: search, smallest window in °F and high heat |
-| Storage | Quick scan, deep scan before starting, scan running, cancelled, failed, explorer and a folder opening |
+| Storage | Quick scan, deep scan before starting, scan running, cancelled, failed, explorer, a folder opening and a folder selected |
 | Cleanup | Before a search, each of the four groups, filters, one click on the recommended ones, files of an app, installers, smallest window, cancelled scan and error |
-| Confirmation, move and result | Item cleared in the confirmation, items moving, items in the Trash and items restored |
-| Network | Connected, without a VPN, in the default and smallest windows |
-| Ask AI | Two questions, with the text in full, and smallest window |
+| Confirmation, move and result | Item cleared in the confirmation, a whole folder, items moving, items in the Trash, the question before emptying it and items restored |
+| Security | Before a scan, a threat found and the question before the Trash |
+| Network | Connected, without a VPN, in the default and smallest windows. Speed test before, during and after. Block with two entries waiting and one refused |
+| Ask AI | Choice of who answers, chat empty and with an answer written for the test, what goes along, connection of one assistant, a question ready for other apps and smallest window |
+| Permissions | With full access, as the test machines have |
 | Menu bar | Panel with the window closed, before and after a search, and the settings |
 
 ## Corrected during this review
+
+- Groups without items showed a dash, as if the number was missing. They now say None.
+- Only one of the three assistants had its mark, and the others had a globe.
+- The confirmation named a high risk item without saying what could be lost. The reason is now in its row.
+- The text inside the empty field of the chat was darker than the rest of the secondary text.
 
 - Cleanup opened with one button to another screen. It now searches by itself and explains what the search separates.
 - With a whole disk read, the list mixed hundreds of thousands of items and marked danger only with a small sign. The groups come first, and each kind shows its largest items.
