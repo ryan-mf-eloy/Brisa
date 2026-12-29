@@ -49,7 +49,8 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' \
-            -derivedDataPath DerivedData build-for-testing | grep --line-buffered -E 'error:|\*\* '
+            -derivedDataPath DerivedData build-for-testing \
+            OTHER_SWIFT_FLAGS='$(inherited) -Xfrontend -warn-long-function-bodies=1500' | tee build.log | grep --line-buffered -E 'error:|took [0-9]+ms|\*\* '
       - name: App and macOS integration
         # A test that never ends says its name instead of holding the machine.
         timeout-minutes: 12

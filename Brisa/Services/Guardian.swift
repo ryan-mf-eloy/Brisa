@@ -129,7 +129,8 @@ enum SignatureCheck {
     }
 
     private nonisolated static func startFolders(_ home: String, _ isolated: Bool) -> [String] {
-        (isolated ? [] : ["/Library/LaunchAgents", "/Library/LaunchDaemons"]) + [home + "/Library/LaunchAgents"]
+        let own = home + "/Library/LaunchAgents"
+        return isolated ? [own] : ["/Library/LaunchAgents", "/Library/LaunchDaemons", own]
     }
 
     private nonisolated static func openers(home: String, isolated: Bool) -> [OpenerState] {
@@ -150,8 +151,11 @@ enum SignatureCheck {
     // MARK: Scan
 
     func quick() {
-        let base = isolated ? [] : ["/Applications", "/Library/PrivilegedHelperTools"]
-        begin(.quick, base + [home + "/Applications", home + "/Downloads", home + "/Desktop"] + Self.startFolders(home, isolated) + openers.compactMap(\.opener.program))
+        var places: [String] = isolated ? [] : ["/Applications", "/Library/PrivilegedHelperTools"]
+        for folder in ["Applications", "Downloads", "Desktop"] { places.append("\(home)/\(folder)") }
+        places.append(contentsOf: Self.startFolders(home, isolated))
+        places.append(contentsOf: openers.compactMap(\.opener.program))
+        begin(.quick, places)
     }
     func full() {
         begin(.full, isolated ? [home] : [home, "/Applications", "/Library", "/usr/local", "/opt", "/Users/Shared", "/private/tmp"])
@@ -293,7 +297,12 @@ enum SignatureCheck {
     private nonisolated static func digest(_ kind: MalwareRules.Digest, _ data: UnsafeRawBufferPointer) -> String {
         func text(_ bytes: some Sequence<UInt8>) -> String {
             let digits = Array("0123456789abcdef")
-            return String(bytes.flatMap { [digits[Int($0 >> 4)], digits[Int($0 & 15)]] })
+            var result = ""
+            for byte in bytes {
+                result.append(digits[Int(byte >> 4)])
+                result.append(digits[Int(byte & 15)])
+            }
+            return result
         }
         switch kind {
         case .sha1:

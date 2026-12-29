@@ -245,10 +245,14 @@ struct SecurityView: View {
         switch guardian.mode {
         case .quick: "Quick scan"
         case .full: "Full scan"
-        case .chosen:
-            (guardian.targets.first.map { ($0 as NSString).lastPathComponent } ?? "")
-                + (guardian.targets.count > 1 ? " and \(guardian.targets.count - 1) more" : "")
+        case .chosen: chosen
         }
+    }
+
+    private var chosen: String {
+        guard let first = guardian.targets.first else { return "" }
+        let name = (first as NSString).lastPathComponent
+        return guardian.targets.count > 1 ? "\(name) and \(guardian.targets.count - 1) more" : name
     }
 
     private func row(_ finding: Finding) -> some View {

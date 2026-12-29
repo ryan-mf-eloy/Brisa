@@ -11,7 +11,14 @@ struct BlockView: View {
     /// Addresses the connection needs to go on working.
     private var needed: [String] {
         guard let now = network.snapshot else { return [] }
-        return [now.router].compactMap { $0 } + now.dns + now.outgoing + now.connections.flatMap { $0.ipv4 + $0.ipv6 }
+        var list: [String] = now.dns
+        list.append(contentsOf: now.outgoing)
+        if let router = now.router { list.append(router) }
+        for link in now.connections {
+            list.append(contentsOf: link.ipv4)
+            list.append(contentsOf: link.ipv6)
+        }
+        return list
     }
 
     var body: some View {

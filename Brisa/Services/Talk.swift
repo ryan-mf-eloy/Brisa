@@ -126,8 +126,9 @@ struct Vault: Sendable {
     func look() async {
         guard !isolated else { return }
         let home = NSHomeDirectory()
-        let places = Chat.codexPlaces.map { $0.hasPrefix("/") ? $0 : home + "/" + $0 }
-            + ["/Applications/Codex.app/Contents/Resources/codex", "/Applications/ChatGPT.app/Contents/Resources/codex"]
+        var places: [String] = Chat.codexPlaces.map { $0.hasPrefix("/") ? $0 : "\(home)/\($0)" }
+        places.append("/Applications/Codex.app/Contents/Resources/codex")
+        places.append("/Applications/ChatGPT.app/Contents/Resources/codex")
         codex = places.first { FileManager.default.isExecutableFile(atPath: $0) }
         guard let codex else {
             signedIn = false
