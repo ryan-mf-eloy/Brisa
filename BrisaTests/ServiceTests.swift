@@ -128,7 +128,7 @@ final class ServiceTests: XCTestCase {
             XCTAssertTrue(finding.reason.contains("Inside, in " + place), finding.reason)
         }
         XCTAssertEqual(guardian.opened, 6)
-        XCTAssertGreaterThanOrEqual(guardian.count.unread, 1, "A file that does not open is told, not hidden")
+        XCTAssertEqual(guardian.count.unread, 1, "Only the file that is not an archive, and it is told")
         let left = try fm.contentsOfDirectory(atPath: fm.temporaryDirectory.path).filter { $0.hasPrefix("Brisa-scan-") }
         XCTAssertEqual(left, [], "Nothing stays behind")
         let mounted = await Command.run("/sbin/mount", [])

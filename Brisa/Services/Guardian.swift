@@ -284,7 +284,7 @@ enum SignatureCheck {
             }
             let roots = places().filter { FileManager.default.fileExists(atPath: $0) }.map {
                 // A link the person chose stands for what it shows.
-                mode == .chosen ? URL(fileURLWithPath: $0).resolvingSymlinksInPath().path : $0
+                mode == .chosen ? Self.real($0) : $0
             }
             targets = roots
             guard !roots.isEmpty else {
@@ -383,9 +383,7 @@ enum SignatureCheck {
         named: @escaping @Sendable (Finding, String) -> Finding
     ) async {
         // In the form without links, as every path of the scan.
-        guard let base = realpath(FileManager.default.temporaryDirectory.path, nil) else { return }
-        let folder = String(cString: base) + "/Brisa-scan-" + UUID().uuidString
-        free(base)
+        let folder = Self.real(FileManager.default.temporaryDirectory.path) + "/Brisa-scan-" + UUID().uuidString
         folders.append(folder)
         let inside = await unpack(path, parcel, into: folder)
         if let inside {
@@ -409,6 +407,13 @@ enum SignatureCheck {
         }
         await Task.detached(priority: .utility) { Self.erase(folder) }.value
         folders.removeAll { $0 == folder }
+    }
+
+    /// The path without any link. Foundation has a function for this that puts back the link of /tmp and /var.
+    private nonisolated static func real(_ path: String) -> String {
+        guard let result = realpath(path, nil) else { return path }
+        defer { free(result) }
+        return String(cString: result)
     }
 
     private func use(_ program: String, _ arguments: [String], input: String? = nil) async -> Command.Answer {
