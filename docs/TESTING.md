@@ -1,0 +1,36 @@
+# Validation steps
+
+Use Xcode 16 or later on macOS 14 or later. Begin with a test account and disposable files. Do not grant Full Disk Access in the first test. Never use personal documents or installed apps to test removal.
+
+## Automation
+
+Run `swift test --package-path BrisaCore` and `xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' test`. The first covers the core. The second needs a graphic session and permission for XCUITest to control the Mac. Check the Release build too.
+
+The [Validation](../.github/workflows/validation.yml) workflow does the same on macOS 15, on Apple Silicon and Intel, at each push. The screenshots are in the artifacts `screenshots-macos-15` and `screenshots-macos-15-intel`.
+
+| Set | What it covers | Files it uses |
+|---|---|---|
+| `InventoryTests`, `CleanupTests`, `MetricsTests`, `SensorTests` | Scan, protection, search, grouping, selection, stop, restore, failure reasons, formulas and sensor decoding | Its own temporary folder and a simulated Trash |
+| `LibraryFlowTests`, `MacIntegrationTests` | The whole flow of the app, denied permissions, cancellation, real Trash, metrics against the system, sensors of the machine, gauge geometry, fonts and sounds | Its own temporary folder. What goes to the Trash comes back by restoring. Nothing in the Trash is deleted |
+| `NavigationTests`, `CleanupFlowTests` | Screens, selection, confirmation, move, undo, keyboard, cancelled scan, error, temperature and screenshots in the default and smallest windows | A disposable folder given by `BRISA_TEST_HOME`, accepted only in Debug |
+
+If a Trash test is interrupted, a test file with a random name or `Editor 1.dmg` may stay there. It can be deleted.
+
+The virtual Intel machine reports the sensors of the Mac that hosts it, and the Apple Silicon one reports none. Pictures `08` and `09` show what each one reported. Pictures `30` to `35` use values made up by the test, through `BRISA_TEST_SENSORS`, accepted only in Debug, and the screen shows Test data.
+
+## By hand, on a Mac
+
+1. Open Brisa and compare CPU, memory, pressure and disk with Activity Monitor and the Finder, at rest and with an app in use. Check that a process on several cores can pass 100%. Minimize for a minute, restore and check that the chart starts again without a false interval.
+2. Open an editor with a disposable unsaved document. Ask it to quit from Brisa, cancel in the editor and check that the document stays. Confirm that essential processes do not offer this action.
+3. With the test account, deny Downloads in the first scan. Check the skipped list, the advice and that the other folders were read. Repeat with permission. A deep scan may ask for more. Check that protection does not change when access grows.
+4. In Downloads, create a BrisaTest folder with an empty file, a text file, a test file changed 200 days ago, an empty folder, a folder with a hidden file, a link to another disposable folder and two hard links. Scan only that folder. Check counts, totals, categories, list and chart. No link may be followed. Cancel a large scan, check that the partial result changes nothing on disk and start another.
+5. Select disposable candidates, hide them with a filter, review them all and cancel. Confirm that nothing changed. In another round, replace a file before the confirmation and check that it is ignored. Move a single disposable file, find it in the Trash, use Undo in Brisa and check its content. Repeat with Put Back in the Finder. Do both with and without Full Disk Access. Stop a move of many test files and check what went and what stayed. Test a folder that is no longer empty. Force a permission error in one item and check its report. The Trash must not be emptied.
+6. Use only a test `.app` made for this in ~/Applications. Check that it is blocked while open, that it has its own confirmation when closed and that its data stays. Restore it from the Trash.
+7. With an account that uses iCloud Drive, create in Documents a test folder with a synced file and another available only in the cloud. Check that neither can be selected and that nothing is downloaded. Create a test project with `git init` and an empty file inside. Check that it is protected.
+8. Turn the connection off and on in System Settings. Check the route without test traffic or changes by the app.
+9. In Temperature, compare the hottest point and the fans with another monitor, at rest and during a build or a video export. Check that the value follows the load, that the names make sense for the model and that no sensor is stuck at an unlikely value. Use Copy readings and keep the result with the model of the Mac. Check °C and °F, the pause with the window hidden and a MacBook without fans.
+10. Listen to the sounds at a normal volume: select and clear items, start, cancel and finish a scan, move, undo and force an error. Turn them off in the sidebar, and also in System Settings › Sound › Play user interface sound effects.
+11. Check the movement on a Retina display: open a folder in the chart, watch a scan and a move of many files, and change screens quickly. Turn on Reduce Motion and check that everything still works without movement.
+12. Test the keyboard (arrows, space and return in the Cleanup list), VoiceOver, 960 × 640 and 1200 × 800. Use Instruments to check the processor at rest and memory during a deep scan. Record version, model, results, failures and screenshots without personal paths.
+
+Do not publish or distribute a build without validating the real system operations and the handling of errors.

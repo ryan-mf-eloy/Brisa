@@ -77,7 +77,7 @@ struct RollingFigure: View {
         let parts: Parts
         let final: String
         let size: CGFloat
-        var animatableData: Double {
+        nonisolated var animatableData: Double {
             get { value }
             set { value = newValue }
         }

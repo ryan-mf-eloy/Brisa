@@ -1,82 +1,119 @@
-# Brisa · linguagem visual
+# Brisa · visual language
 
-A referência principal continua sendo **faxina_app.webp**, fornecida na conversa: tema escuro, lateral com ícones lineares, marca de vento, três métricas lado a lado e as cores abaixo. Não copiar o nome do servidor, URLs, números ou marcas de terceiros. Nesta versão, a interface ficou mais limpa e o logo passou a orientar o desenho.
+The main reference is still **faxina_app.webp**, given in the conversation: dark theme, sidebar with line icons, a breeze as the mark, three metrics side by side and the colors below. Server names, addresses, numbers and brands of others are not copied. The logo guides the drawing.
 
-## Princípios
+## Principles
 
-1. **Um foco por tela.** O espaço livre na visão geral, o gráfico radial no armazenamento, a lista na limpeza, o contador durante uma análise.
-2. **O logo é o medidor.** As linhas de vento que se curvam em círculo mostram dados reais ou um trabalho em andamento. Sem leitura, aparecem em repouso, sem cor.
-3. **Separar com espaço e tom.** Sem contornos, sem linhas entre itens e sem cartão dentro de cartão.
-4. **Dizer uma vez só.** O título da tela não se repete em caminho, abas ou cartões.
-5. **Explicar quando a pessoa pede.** Limites de uma medida ficam no botão de informação. Avisos que afetam uma decisão, como risco, proteção e Lixeira, ficam sempre visíveis.
+1. **One focus per screen.** The free space in the overview, the folder chart in Storage, the list in Cleanup, the counter during a scan.
+2. **The logo is the gauge.** The lines of wind that curl into a circle show real data or work in progress. Without a reading they rest, with no color.
+3. **Show before telling.** A symbol, a figure or a meter first, then a few words. A sentence only when a decision depends on it.
+4. **Say it once.** The title of a screen is the name in the sidebar and does not repeat in paths, tabs or cards.
+5. **Explain on request.** The limits of a reading wait in the information button. Risk, protection and the Trash are always visible.
+6. **Separate with space and tone.** No outlines, no lines between items and no card inside a card.
 
-## Medidas
+## Type
 
-| Elemento | Medida |
+Two open families, bundled with the app and registered only for its process.
+
+| Role | Family | Size |
+|---|---|---|
+| Main figure | Outfit SemiBold | 50–66, with the unit at half the size and lighter |
+| Panel figure | Outfit SemiBold | 30–36 |
+| Screen title | Outfit SemiBold | 27 |
+| Section or item title | Outfit SemiBold | 16–21 |
+| Name in a list, value | Figtree SemiBold | 13–14 |
+| Text | Figtree Regular or Medium | 13–15 |
+| Support | Figtree Regular, secondary color | 11–12 |
+
+Outfit is round like the logo, and only appears where the eye should land first. Figtree is for reading and has figures of fixed width, used in columns and counters. In each block the order is the same: figure, title, details.
+
+## Colors
+
+| Role | sRGB |
 |---|---|
-| Janela inicial e mínima | 1200 × 800 e 960 × 640 pt, sem barra de título aparente |
-| Lateral | 92 pt, sem divisória |
-| Margem do conteúdo | 32 pt |
-| Cabeçalho da tela | 40 pt de altura, título à esquerda e controles à direita |
-| Painel | Raio 20, preenchimento sem contorno, respiro 18–20 |
-| Botões, busca e menus | Cápsula de 34 pt |
-| Linhas de lista | 36–52 pt, raio 10 ao apontar ou selecionar |
+| Background · panel · empty track · raised | #18181C · #212226 · #2A2B31 · #3B3E46 |
+| Main text · secondary | #F8F8FA · #B4B6C0 |
+| Brand, main action and selection | #FA6195 |
+| CPU · memory · disk | #FD8E78 · #A596FF · #49CFB2 |
+| Graphics (GPU) and folder chart | #69ABFA |
+| Caution · high risk and error | #E3BF77 · #FD8E78 |
 
-A visão geral cabe sem rolagem a partir da janela mínima. O medidor ocupa cerca de 60% da altura e os três painéis ficam com o restante.
+- Color follows the subject: CPU is coral, memory is violet and disk is mint on every screen.
+- The value keeps the color of the text. A dot beside it names the series.
+- In the folder chart the order is violet, mint, coral, blue, pink and gold. In this order neighbors stay distinct also for people with color blindness.
 
-## Tipografia
+## Measures
 
-SF Pro do sistema. Títulos, números grandes e resumos usam a forma arredondada, que acompanha as pontas do logo. Textos e listas usam a forma comum. Título de tela 25, título de seção 17, número principal 44–62, números de painel 28, texto 13, apoio 11–12. A unidade do número grande é menor e mais clara que o valor. Algarismos de largura fixa só em colunas e contadores.
-
-## Cores
-
-| Papel | sRGB |
+| Element | Measure |
 |---|---|
-| Fundo · painel · trilho vazio · elevado | #18181C · #212226 · #2A2B31 · #3B3E46 |
-| Texto principal · secundário | #F8F8FA · #B4B6C0 |
-| Marca, ação principal e seleção | #FA6195 |
-| CPU · memória · disco | #FD8E78 · #A596FF · #49CFB2 |
-| Atenção · risco alto e erro | #E3BF77 · #FD8E78 |
-| Gráficos (GPU) e gráfico radial | #69ABFA |
+| First and smallest window | 1200 × 800 and 960 × 640 pt, without a visible title bar |
+| Sidebar | 92 pt, without a divider |
+| Margin of the content | 32 pt |
+| Panel | Radius 20, filled, without an outline |
+| Buttons, search and menus | Capsule of 34 pt |
+| List rows | 34–54 pt, radius 10 when pointed at or selected |
 
-- A cor acompanha o assunto: CPU é coral, memória é violeta e disco é menta em todas as telas.
-- O valor fica na cor do texto. Um ponto colorido ao lado identifica a série.
-- No gráfico radial, a ordem das cores é violeta, menta, coral, azul, rosa e dourado. Nessa ordem, vizinhas continuam distintas também para pessoas com daltonismo.
+## Shared components
 
-## Componentes compartilhados
-
-| Componente | Uso |
+| Component | Use |
 |---|---|
-| `WindGauge` | Até três leituras em linhas paralelas. Só a curva representa o valor, de 0 a 270°. O trecho reto liga o rótulo à curva |
-| `WindProgress` | O logo em movimento. Corre enquanto o total é desconhecido e se preenche quando há uma porcentagem |
-| `WindRest` | O medidor em repouso, com o símbolo da situação no centro. Só em telas vazias, de espera ou de erro |
-| `PageHeader` | Título e controles da tela, sempre na mesma posição |
-| `SearchField` | Só aparece onde há uma lista para filtrar. ⌘F leva o foco até ela |
-| `ActionStyle` | Botões. Um só botão rosa por área. A variante `quiet` serve a ações que não competem |
-| `Segmented` e `PillMenu` | Escolha entre visões e menus, no lugar dos controles azuis do sistema |
-| `Figure`, `Stat` e `Fact` | Número grande, número com rótulo e leitura em linha |
-| `rowSurface` | Fundo de linha ao apontar, selecionada e, quando útil, com a proporção em um traço de 3 pt sob o texto |
-| `InfoTip` | Explicação sob demanda, também lida pelo VoiceOver |
-| `Mark` e `MarkToggle` | Marcação de item, grupo ou ajuste, com estado parcial |
-| `RiskBadge` | Protegido em cinza, Atenção em dourado, Risco alto em coral, sempre com símbolo e texto |
-| `EmptyPane` | Vazio, bloqueio e espera em tela cheia: medidor em repouso, título, explicação curta e ação |
-| `VolumeStats` | Capacidade do volume. As parcelas sempre somam o total |
-| `Fmt` | Números, tamanhos, datas e caminhos em pt-BR, qualquer que seja o idioma do Mac |
+| `WindGauge` | Up to three readings in parallel lines. Only the curl carries the value, from 0 to 270° |
+| `WindProgress` | The logo in motion, with leaves carried to the symbol in the center: a lens while scanning, the Trash while cleaning |
+| `WindRest` | The gauge at rest, for empty, waiting and error screens |
+| `RollingFigure` | A figure that runs to its value. The unit does not change on the way |
+| `DoneMark` | The end of a job: the ring closes and the check is drawn |
+| `ChoiceCard` | A choice that explains itself: symbol, name and a few words |
+| `Chip` | A fact in two or three words, with a symbol |
+| `Meter` | A level in blocks, for risk and heat, always with its name |
+| `Steps` | What happens now and next, as in the confirmation |
+| `Fact`, `Stat` and `Figure` | A value in a line, with a label or alone |
+| `Segmented`, `PillMenu` and `SearchField` | Views, menus and search. Search appears only where there is a list |
+| `Mark` and `MarkToggle` | Selection of an item, a group or a setting, with a mixed state |
+| `RiskBadge` | Protected in gray, Caution in gold, High risk in coral, always with symbol and word |
+| `InfoTip` | An explanation on request, also read by VoiceOver |
+| `Note` | A problem or advice that needs attention now |
 
-## Visualizações
+## Motion
 
-- **CPU.** Linha coral sobre área translúcida, até cinco minutos. O painel mostra a média e o pico do período, porque o valor atual já está no medidor.
-- **Memória.** Bytes em uso, pressão informada pelo macOS e 24 marcas.
-- **Cache.** Barra com a parte que pode ser revisada em rosa e a protegida em cinza.
-- **Armazenamento.** Arcos concêntricos com ângulo proporcional ao peso e, ao lado, a mesma informação em lista. O [DaisyDisk](https://daisydiskapp.com/img/home/intro-ss2.png) orienta só os arcos e a navegação. Apontar um arco destaca a linha, e apontar a linha destaca o arco.
-- **Processos.** O traço de cada linha compara o processo com o maior da lista, na medida escolhida para ordenar.
-- **Temperatura.** O medidor vai de 0 a 110 °C e mostra até três partes. O histórico usa uma só escala para todas, com os limites escritos ao lado, e recomeça depois de uma pausa. A cor nunca julga um número: dourado e coral só aparecem com a condição térmica do macOS.
-- **Limpeza.** A [MacPaw](https://macpaw.com/support/cleanmymac/knowledgebase/large-and-old) orienta categorias, filtros, seleção, detalhes e resumo fixo.
+Movement has a meaning, is short and stops with Reduce Motion.
 
-Sem séries de exemplo quando um dado faltar: a linha do medidor perde a cor e o texto diz o motivo. Usar hora e escopo em vez de avaliações sem base.
+| What happens | How it moves |
+|---|---|
+| A screen opens | Its parts arrive in reading order, 45 ms apart |
+| A figure changes | It runs to the new value |
+| Something is selected | The box bounces and the check is drawn |
+| A button is pressed | It gives in a little and comes back |
+| A folder opens | The chart unrolls from the top, like the wind |
+| A scan runs | Gusts run along the lines and leaves go to the lens |
+| Items are moved | The lines fill and the leaves end in the Trash. The screen stays for at least a second, so that a small batch can be seen |
+| A cleanup ends | The ring closes, the check is drawn and the rows arrive |
+| Readings are refreshed | One gust runs along the gauge |
+| There is a network route | The wind runs from the Mac to the network |
 
-Todo desenho usa formas do SwiftUI. Canvas e Swift Charts encerram o app em Macs Intel virtuais, porque dependem de Metal.
+Everything uses SwiftUI shapes at up to 30 frames per second in continuous movement. Canvas, Swift Charts, symbol effects and shaders are out, because they need Metal and end the app on a virtual Intel Mac.
 
-## Movimento e acesso
+## Sound
 
-A curva cresce ao abrir a tela e acompanha cada leitura. A tela entra em 0,3 s. A cápsula da lateral desliza até a seção escolhida. Com Reduzir Movimento, nada disso se anima. Usar texto e símbolos ao lado das cores, rótulos de acessibilidade, navegação por teclado e foco visível. Calibrar em capturas reais de macOS e anotar diferenças em design-qa.md.
+Ten sounds made by [`Tools/make_sounds.py`](../Tools/make_sounds.py), in two families: air for what moves and light bells for what is selected or done. The bells share one scale, so that two of them agree when they overlap. All are short, without hiss and with peaks between −28 and −14 dBFS.
+
+| Sound | When |
+|---|---|
+| `mark` · `unmark` | An item is selected or cleared, with a light tap on trackpads that have one |
+| `glide` | The screen changes. The quietest of all |
+| `scan-start` · `scan-done` | The wind rises · two bells |
+| `clean-start` · `clean-done` | The wind falls and something light lands · three bells |
+| `restore` | The wind comes back, with two notes going up |
+| `stop` | A scan is cancelled: two notes going down |
+| `notice` | A failure or a high heat level: two low notes |
+
+The switch is at the bottom of the sidebar and in the Go menu. Brisa also respects the macOS setting for interface sound effects.
+
+## Data on screen
+
+- **Processor.** Coral line over a light area, up to five minutes. The panel shows the average and the peak, because the current value is in the gauge.
+- **Storage.** Rings with angles in proportion to size and the same information in a list. [DaisyDisk](https://daisydiskapp.com/img/home/intro-ss2.png) guides only the rings and the navigation. Pointing at a ring lights the row, and the other way around.
+- **Lists.** The line under each row is its share: of the folder, of the largest process or of everything found.
+- **Temperature.** The gauge goes from 0 to 110 °C. The history uses one scale for all parts, with its limits beside it, and starts again after a pause. A number is never judged by color. Only the heat level of macOS is.
+- **Cleanup.** [MacPaw](https://macpaw.com/support/cleanmymac/knowledgebase/large-and-old) guides categories, filters, selection, details and the fixed summary.
+
+No sample series when a value is missing: the line loses its color and the text says it. Time and scope are shown instead of ratings without a basis.
