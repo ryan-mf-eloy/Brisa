@@ -10,7 +10,9 @@ final class CleanupFlowTests: XCTestCase {
         let home = try temporaryHome()
         let app = launch(home)
         XCTAssertTrue(app.staticTexts["metrics-heading"].waitForExistence(timeout: 10))
-        sleep(8)
+        XCTAssertTrue(
+            app.descendants(matching: .any)["Histórico de CPU da sessão"].firstMatch.waitForExistence(timeout: 20))
+        sleep(4)
         capture(app, "01-visao-geral")
         app.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -900)
         sleep(1)

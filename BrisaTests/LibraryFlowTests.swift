@@ -146,6 +146,18 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertNotNil(monitor.disk)
     }
 
+    /// Between two samples the curve may not suggest a value that was not read.
+    func testHistoryCurveStaysBetweenTheSamples() {
+        let samples = [(0, 5), (3, 5), (6, 80), (9, 78), (12, 0), (15, 0)].map { CGPoint(x: $0.0, y: $0.1) }
+        let rect = CGRect(x: 0, y: 0, width: 150, height: 100)
+        let curve = HistoryCurve(samples: samples, top: 100, filled: false).path(in: rect)
+        XCTAssertEqual(curve.boundingRect.minY, 20, accuracy: 0.001)
+        XCTAssertEqual(curve.boundingRect.maxY, 100, accuracy: 0.001)
+        XCTAssertEqual(curve.boundingRect.width, 150, accuracy: 0.001)
+        XCTAssertTrue(HistoryCurve(samples: [samples[0]], top: 100, filled: true).path(in: rect).isEmpty)
+        XCTAssertTrue(HistoryCurve(samples: [], top: 100, filled: true).path(in: rect).isEmpty)
+    }
+
     func testNumbersAndTimesFollowPortuguese() throws {
         let morning = try XCTUnwrap(
             Calendar.current.date(from: DateComponents(year: 2026, month: 3, day: 9, hour: 7, minute: 5, second: 2)))

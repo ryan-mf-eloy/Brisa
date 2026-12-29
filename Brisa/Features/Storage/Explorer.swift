@@ -228,7 +228,6 @@ private struct Sunburst: View {
     }
 }
 
-/// A shape, unlike a canvas, also draws on Macs without a supported GPU.
 private struct Rings: Shape {
     let arcs: [Arc]
     func path(in rect: CGRect) -> Path {
