@@ -13,14 +13,14 @@ enum Preference {
     /// The app stays in the menu bar after the window closes, unless the person turned it off.
     static var staysInMenuBar: Bool { UserDefaults.standard.object(forKey: menuBar) as? Bool ?? true }
     static var showsNumber: Bool {
-        let value = UserDefaults.standard.string(forKey: menuValue).flatMap(MenuValue.init) ?? .none
-        return staysInMenuBar && value != .none
+        let value = UserDefaults.standard.string(forKey: menuValue).flatMap(MenuValue.init(rawValue:)) ?? .icon
+        return staysInMenuBar && value != .icon
     }
 }
 
 /// A number beside the symbol in the menu bar.
 enum MenuValue: String, CaseIterable, Identifiable {
-    case none = "Icon only"
+    case icon = "Icon only"
     case cpu = "CPU"
     case memory = "Memory"
     case temperature = "Temperature"
@@ -122,7 +122,7 @@ enum MenuValue: String, CaseIterable, Identifiable {
 /// The switches of the app, in the Settings window and in the panels.
 struct Preferences: View {
     @AppStorage(Preference.menuBar) private var menuBar = true
-    @AppStorage(Preference.menuValue) private var value = MenuValue.none
+    @AppStorage(Preference.menuValue) private var value = MenuValue.icon
     @AppStorage(Preference.fahrenheit) private var fahrenheit = false
     @AppStorage(Soundboard.setting) private var sounds = true
     @State private var login = LoginItem()

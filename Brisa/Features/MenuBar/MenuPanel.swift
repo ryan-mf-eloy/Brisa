@@ -3,12 +3,12 @@ import SwiftUI
 
 /// The symbol in the menu bar, with a number beside it when the person wants one.
 struct MenuLabel: View {
-    @AppStorage(Preference.menuValue) private var value = MenuValue.none
+    @AppStorage(Preference.menuValue) private var value = MenuValue.icon
     @AppStorage(Preference.fahrenheit) private var fahrenheit = false
     private var number: String? {
         let engine = Engine.shared
         switch value {
-        case .none: return nil
+        case .icon: return nil
         case .cpu: return engine.monitor.reading?.cpu.map(Fmt.percent)
         case .memory:
             return engine.monitor.reading.flatMap { reading in

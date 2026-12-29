@@ -15,16 +15,18 @@ from pathlib import Path
 
 PICTURES = {
     "overview": "11-overview-scanned",
-    "scan": "02-storage-start",
     "scanning": "22-scan-running-1",
     "storage": "10-explorer",
-    "cleanup": "13-cleanup-cache",
+    "cleanup": "13-cleanup-selected",
+    "high-risk": "12-cleanup-high",
     "confirm": "16-confirm",
     "result": "17-result",
     "temperature": "08-temperature-real",
     "sensors": "09-sensors-real",
     "processes": "05-processes-detail",
     "network": "04-network",
+    "assistant": "40-assistant",
+    "menu-bar": "52-menu-panel",
 }
 
 

@@ -98,6 +98,7 @@ final class CleanupFlowTests: XCTestCase {
         app.buttons["Find"].firstMatch.click()
         sleep(3)
         screen("51-menu-panel-found")
+        panel(title, app.buttons["open-brisa"], "52-menu-panel")
         app.buttons["open-brisa"].click()
         XCTAssertTrue(app.buttons["nav-trash"].waitForExistence(timeout: 5))
         app.buttons["nav-trash"].click()
@@ -339,6 +340,20 @@ final class CleanupFlowTests: XCTestCase {
     /// The whole screen, for what is outside the window.
     private func screen(_ name: String) {
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    /// Only the panel, found by its first and last lines.
+    private func panel(_ first: XCUIElement, _ last: XCUIElement, _ name: String) {
+        let whole = XCUIScreen.main.screenshot().image
+        guard let picture = whole.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+        let scale = CGFloat(picture.width) / whole.size.width
+        let top = first.frame.midY - 30
+        let area = CGRect(x: first.frame.minX - 48, y: top, width: 330, height: last.frame.maxY + 16 - top)
+        guard let cut = picture.cropping(to: area.applying(CGAffineTransform(scaleX: scale, y: scale))) else { return }
+        let shot = XCTAttachment(image: NSImage(cgImage: cut, size: area.size))
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)

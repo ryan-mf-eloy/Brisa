@@ -580,14 +580,7 @@ struct CleanupView: View {
         let count = model.selected.count
         let ready = model.tiers[.recommended]?[.cache] ?? Tally()
         return HStack(spacing: 14) {
-            ZStack {
-                Circle().fill(Ink.track)
-                Circle().fill(Ink.pink).scaleEffect(count == 0 ? 0.2 : 1).opacity(count == 0 ? 0 : 1)
-                Image(systemName: "hand.tap").foregroundStyle(Ink.muted).opacity(count == 0 ? 1 : 0)
-                CheckLine().trim(from: 0, to: count == 0 ? 0 : 1)
-                    .stroke(Ink.background, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
-                    .padding(11)
-            }.frame(width: 36, height: 36).accessibilityHidden(true)
+            hand(count > 0)
             VStack(alignment: .leading, spacing: 2) {
                 Text(count == 0 ? "Nothing selected" : "\(Fmt.count(count)) selected · \(Fmt.bytes(model.selectedBytes))")
                     .font(count == 0 ? Face.text(14, .medium) : Face.display(20)).monospacedDigit()
@@ -596,17 +589,7 @@ struct CleanupView: View {
                 if let notice = model.notice {
                     Text(notice).font(Face.text(12)).foregroundStyle(Ink.gold)
                 } else if count > 0 {
-                    HStack(spacing: 12) {
-                        ForEach([Tier.recommended, .check, .high]) { tier in
-                            if let part = model.selectedTiers[tier], part > 0 {
-                                HStack(spacing: 5) {
-                                    Circle().fill(tier.color).frame(width: 7, height: 7)
-                                    Text(Fmt.count(part) + " " + tier.label.lowercased()).secondaryText(12)
-                                        .monospacedDigit()
-                                }
-                            }
-                        }
-                    }
+                    mix
                 }
             }.lineLimit(1).steady()
             Spacer()
@@ -614,18 +597,45 @@ struct CleanupView: View {
                 Button("Clear") { model.unmarkAll() }.buttonStyle(ActionStyle(quiet: true))
                     .accessibilityIdentifier("clear-selection").transition(.opacity)
             } else if ready.count > 0 {
-                Button("Select recommended · " + Fmt.bytes(ready.bytes)) {
-                    marking = true
-                    Task {
-                        await model.markRecommended()
-                        marking = false
-                    }
-                }.buttonStyle(ActionStyle(primary: true)).disabled(marking)
+                Button("Select recommended · " + Fmt.bytes(ready.bytes)) { recommend() }
+                    .buttonStyle(ActionStyle(primary: true)).disabled(marking)
                     .accessibilityIdentifier("select-recommended").transition(.opacity)
             }
             Button("Review cleanup") { modal = model.review() }.buttonStyle(ActionStyle(primary: count > 0))
                 .disabled(count == 0 || marking).accessibilityIdentifier("review-selection")
         }.padding(.horizontal, 14).frame(height: 64).card(32)
             .animation(still ? nil : Motion.touch, value: count == 0)
+    }
+
+    private func recommend() {
+        marking = true
+        Task {
+            await model.markRecommended()
+            marking = false
+        }
+    }
+
+    private func hand(_ full: Bool) -> some View {
+        ZStack {
+            Circle().fill(Ink.track)
+            Circle().fill(Ink.pink).scaleEffect(full ? 1 : 0.2).opacity(full ? 1 : 0)
+            Image(systemName: "hand.tap").foregroundStyle(Ink.muted).opacity(full ? 0 : 1)
+            CheckLine().trim(from: 0, to: full ? 1 : 0)
+                .stroke(Ink.background, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                .padding(11)
+        }.frame(width: 36, height: 36).accessibilityHidden(true)
+    }
+
+    private var mix: some View {
+        HStack(spacing: 12) {
+            ForEach([Tier.recommended, .check, .high]) { tier in
+                if let part = model.selectedTiers[tier], part > 0 {
+                    HStack(spacing: 5) {
+                        Circle().fill(tier.color).frame(width: 7, height: 7)
+                        Text(Fmt.count(part) + " " + tier.label.lowercased()).secondaryText(12).monospacedDigit()
+                    }
+                }
+            }
+        }
     }
 }
