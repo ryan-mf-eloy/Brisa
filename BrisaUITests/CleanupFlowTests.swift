@@ -122,10 +122,17 @@ final class CleanupFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["copy-readings"].waitForExistence(timeout: 5))
         sleep(1)
         capture(app, "31-temperature-sensors")
+        // Recent chips have many sensors in one part. The rest waits for a click.
+        let window = app.windows.firstMatch
+        XCTAssertFalse(window.descendants(matching: .any)["sensor-Tp0j"].firstMatch.exists)
+        app.buttons["Show all 12"].click()
+        XCTAssertTrue(window.descendants(matching: .any)["sensor-Tp0j"].firstMatch.waitForExistence(timeout: 5))
+        sleep(1)
+        capture(app, "31-temperature-sensors-all")
+        app.buttons["Show less"].click()
         app.typeKey("f", modifierFlags: .command)
         app.typeText("battery")
         // By identifier: a search by value reads every element of the app, menus included, and may time out.
-        let window = app.windows.firstMatch
         XCTAssertTrue(window.descendants(matching: .any)["sensor-TB0T"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertFalse(window.descendants(matching: .any)["sensor-Tp01"].firstMatch.exists)
         capture(app, "32-temperature-search")

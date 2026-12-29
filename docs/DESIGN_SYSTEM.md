@@ -65,6 +65,7 @@ Outfit is round like the logo, and only appears where the eye should land first.
 | `ChoiceCard` | A choice that explains itself: symbol, name and a few words |
 | `Chip` | A fact in two or three words, with a symbol |
 | `Meter` | A level in blocks, for risk and heat, always with its name |
+| `DotScale` | A value on a scale of dots, for sensors and fans. The filled dots are now, and the faint ones go up to the highest value of the session |
 | `Steps` | What happens now and next, as in the confirmation |
 | `Fact`, `Stat` and `Figure` | A value in a line, with a label or alone |
 | `Segmented`, `PillMenu` and `SearchField` | Views, menus and search. Search appears only where there is a list |
@@ -120,7 +121,7 @@ The switch is in Settings and in the Go menu. Brisa also respects the macOS sett
 - **Processor.** Coral line over a light area, up to five minutes. The panel shows the average and the peak, because the current value is in the gauge.
 - **Storage.** Rings with angles in proportion to size and the same information in a list. [DaisyDisk](https://daisydiskapp.com/img/home/intro-ss2.png) guides only the rings and the navigation. Pointing at a ring lights the row, and the other way around.
 - **Lists.** The line under each row is its share: of the folder, of the largest process or of everything found.
-- **Temperature.** The gauge goes from 0 to 110 °C. The history uses one scale for all parts, with its limits beside it, and starts again after a pause. A number is never judged by color. Only the heat level of macOS is.
+- **Temperature.** The gauge goes from 0 to 110 °C. The history uses one scale for all parts, with its limits beside it, and starts again after a pause. A number is never judged by color. Only the heat level of macOS is. In the list, each sensor has 22 dots of 5 °C, and a legend says how to read them. Parts with three sensors or more have a panel with the part as a whole, and the others share one.
 - **Network.** Download in mint and upload in violet, in one scale, for two minutes. The way out gains a violet shield when a VPN carries it, and a blue one when it carries only a part.
 - **Cleanup.** The four groups share one bar, so that their size can be compared. Each kind shows its five largest items before the full list. [MacPaw](https://macpaw.com/support/cleanmymac/knowledgebase/large-and-old) guides categories, filters, selection, details and the fixed summary.
 

@@ -171,7 +171,10 @@ final class HeatMonitor {
         }
         func read() async -> HeatReading {
             let labels = SensorCatalog.labels(
-                controller: ["Tp01", "Tp05", "Tp09", "Tp0D", "Tg0f", "Tg0j", "Tm02", "TB0T", "TW0P", "Ts0P"],
+                controller: [
+                    "Tp01", "Tp05", "Tp09", "Tp0D", "Tp0H", "Tp0L", "Tp0P", "Tp0T", "Tp0X", "Tp0b", "Tp0f", "Tp0j",
+                    "Tg0f", "Tg0j", "Tg0n", "Tg0r", "Tm02", "TB0T", "TW0P", "Ts0P",
+                ],
                 events: ["NAND CH0 temp", "PMU tdie1", "PMU tdev1"], appleSilicon: true)
             let now = Date()
             let wave = sin(now.timeIntervalSinceReferenceDate / 5)

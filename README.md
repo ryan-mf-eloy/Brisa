@@ -86,8 +86,8 @@ Brisa is a native macOS app. It follows CPU, memory, temperature, disk and netwo
 <br><b>In the menu bar</b><br>Readings and quick actions, also with the window closed.
 </td>
 <td valign="top">
-<img src="docs/images/sensors.png" alt="List of sensors with current, low and high values">
-<br><b>Sensors</b><br>Every known sensor with its low and high, in °C or °F.
+<img src="docs/images/sensors.png" alt="Sensors by part of the Mac, each with a scale of dots, its low and its high">
+<br><b>Sensors</b><br>Each dot is 5 °C: filled for now, faint for the highest value. By part, in °C or °F.
 </td>
 </tr>
 </table>

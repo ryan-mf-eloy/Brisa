@@ -220,6 +220,48 @@ struct Meter: View {
     }
 }
 
+/// A scale made of dots. The filled ones are the value now, and the faint ones go up to the highest value seen.
+struct DotScale: View {
+    /// From 0 to 1.
+    let value: Double
+    var peak: Double?
+    var count = 22
+    let color: Color
+    @Environment(\.still) private var still
+    var body: some View {
+        ZStack {
+            Dots(filled: Double(count), count: count).fill(Ink.raised.opacity(0.75))
+            if let peak { Dots(filled: dots(peak), count: count).fill(color.opacity(0.36)) }
+            Dots(filled: dots(value), count: count).fill(color)
+        }
+        .frame(height: 8).animation(still ? nil : Motion.flow, value: value).accessibilityHidden(true)
+    }
+    private func dots(_ part: Double) -> Double { (min(1, max(0, part)) * Double(count)).rounded() }
+}
+
+/// One shape for the whole line keeps a screen with dozens of sensors light. The last dot grows into place.
+struct Dots: Shape {
+    var filled: Double
+    let count: Int
+    var animatableData: Double {
+        get { filled }
+        set { filled = newValue }
+    }
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        guard count > 1, rect.width > 0 else { return path }
+        let side = min(rect.height, rect.width / CGFloat(count) * 0.64)
+        let step = (rect.width - side) / CGFloat(count - 1)
+        for index in 0..<count {
+            let size = side * CGFloat(min(1, max(0, filled - Double(index))))
+            guard size > 0 else { break }
+            let center = rect.minX + side / 2 + step * CGFloat(index)
+            path.addEllipse(in: CGRect(x: center - size / 2, y: rect.midY - size / 2, width: size, height: size))
+        }
+        return path
+    }
+}
+
 /// A choice big enough to explain itself: a symbol, a name and a few words.
 struct ChoiceCard: View {
     let symbol, title, text: String
