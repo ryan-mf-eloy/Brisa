@@ -201,7 +201,7 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertEqual(Fmt.temperature(61.4), "61\u{00A0}°C")
         XCTAssertEqual(Fmt.temperature(100, fahrenheit: true), "212\u{00A0}°F")
         XCTAssertEqual(Fmt.rpm(1849.6), "1.850\u{00A0}rpm")
-        XCTAssertEqual(Fmt.rpm(0), "Parada")
+        XCTAssertEqual(Fmt.rpm(0), "0\u{00A0}rpm")
         XCTAssertEqual(Fmt.path("/Users/ab/Downloads", home: "/Users/a"), "/Users/ab/Downloads")
     }
 

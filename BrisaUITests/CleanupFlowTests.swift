@@ -35,7 +35,15 @@ final class CleanupFlowTests: XCTestCase {
         app.buttons["nav-thermometer.medium"].click()
         XCTAssertTrue(app.staticTexts["Temperatura"].waitForExistence(timeout: 5))
         sleep(2)
+        XCTAssertFalse(app.staticTexts["Dados de teste"].exists)
         capture(app, "08-temperatura-desta-maquina")
+        // Only machines that report sensors have the list.
+        if app.buttons["Sensores"].exists {
+            app.buttons["Sensores"].click()
+            sleep(1)
+            capture(app, "09-sensores-desta-maquina")
+            app.buttons["Resumo"].click()
+        }
         app.buttons["nav-cpu"].click()
         sleep(4)
         capture(app, "05-processos")
@@ -53,7 +61,8 @@ final class CleanupFlowTests: XCTestCase {
         app.terminate()
     }
 
-    /// Virtual machines have no sensors. These pictures use values made for the test, and the screen has to say so.
+    /// Not every virtual machine has sensors, and none overheats on request. These pictures use values made for the
+    /// test, and the screen has to say so.
     func testTemperatureWithTestData() throws {
         let home = try temporaryHome()
         var app = launch(home, sensors: "normal")

@@ -73,7 +73,7 @@ struct TemperatureView: View {
         EmptyPane(
             symbol: "thermometer.medium", title: "Condição térmica " + reading.state.name.lowercased(),
             text: reading.state.guidance
-                + " Este Mac não informou a temperatura de nenhum sensor conhecido, o que é comum em máquinas virtuais.",
+                + " Este Mac não informou a temperatura de nenhum sensor conhecido, o que acontece em algumas máquinas virtuais.",
             tint: reading.state.color
         ) {
             if reading.state >= .serious { heavy }

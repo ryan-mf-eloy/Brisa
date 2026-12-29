@@ -43,9 +43,7 @@ enum Fmt {
         return value.formatted(.number.precision(.fractionLength(0)).locale(locale)) + "\u{00A0}°"
             + (fahrenheit ? "F" : "C")
     }
-    static func rpm(_ value: Double) -> String {
-        value < 1 ? "Parada" : count(Int(value.rounded())) + "\u{00A0}rpm"
-    }
+    static func rpm(_ value: Double) -> String { count(Int(value.rounded())) + "\u{00A0}rpm" }
     static func time(_ date: Date?) -> String {
         date?.formatted(
             Date.FormatStyle(locale: locale).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).second(.twoDigits))

@@ -166,8 +166,9 @@ final class HeatMonitor {
 }
 
 #if DEBUG
-    /// Invented values for the pictures of the interface tests, because virtual machines have no sensors. Only Debug
-    /// builds have this code, it needs a variable set by the test, and the screen says that the data is for testing.
+    /// Invented values for the interface tests, because the Apple Silicon virtual machine has no sensors and no machine
+    /// overheats on request. Only Debug builds have this code, it needs a variable set by the test, and the screen says
+    /// that the data is for testing.
     struct SampleHeat: HeatProviding {
         let hot: Bool
         static var requested: (any HeatProviding)? {

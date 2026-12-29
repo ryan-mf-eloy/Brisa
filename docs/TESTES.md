@@ -30,6 +30,6 @@ Se um teste da Lixeira for interrompido no meio, pode restar nela um arquivo de 
 
 10. Em Temperatura, comparar o ponto mais quente e as ventoinhas com outro monitor, em repouso e durante uma compilação ou exportação de vídeo. Conferir se o valor sobe e desce com a carga, se os nomes fazem sentido para o modelo e se nenhum sensor fica parado em um valor improvável. Usar Copiar leituras e guardar o resultado com o modelo do Mac. Conferir °C e °F, a pausa com a janela oculta e um MacBook sem ventoinha.
 
-As máquinas virtuais da automação não têm sensores. As capturas `30` a `35` usam valores inventados pelo teste, com a variável `BRISA_TEST_SENSORS`, aceita só em Debug, e a tela mostra Dados de teste.
+Na automação, a máquina Intel informa os sensores do Mac que a hospeda, e a Apple Silicon não informa nenhum. As capturas `08` e `09` mostram o que cada uma informou. As capturas `30` a `35` usam valores inventados pelo teste, com a variável `BRISA_TEST_SENSORS`, aceita só em Debug, e a tela mostra Dados de teste.
 
 Não publicar nem distribuir uma compilação sem validar as operações reais de sistema e o tratamento de erros.

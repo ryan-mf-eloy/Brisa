@@ -78,7 +78,7 @@ public enum HeatState: Int, Sendable, CaseIterable, Comparable {
     }
     public var guidance: String {
         switch self {
-        case .nominal: "O calor não está afetando o desempenho."
+        case .nominal: "O macOS considera o calor dentro do normal."
         case .fair: "Um pouco acima do normal. As ventoinhas podem ficar mais audíveis."
         case .serious: "O macOS pode reduzir o desempenho para esfriar o Mac."
         case .critical: "O macOS está reduzindo o desempenho. Deixe o Mac esfriar."

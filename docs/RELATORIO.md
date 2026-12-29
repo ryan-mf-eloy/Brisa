@@ -84,7 +84,7 @@ Todos os testes de limpeza usam arquivos criados por eles em pastas temporárias
 
 ## O que não foi possível validar
 
-- Temperaturas e ventoinhas de um Mac físico. As máquinas virtuais não têm sensores, e as capturas com valores usam dados de teste identificados na tela.
+- Sensores de um Mac com Apple Silicon, inclusive os eventos de temperatura e a bateria. A máquina virtual não informa nenhum. No Intel, a leitura foi conferida com 17 sensores reais do Mac que hospeda a máquina virtual, mas a ventoinha apareceu com 0 rpm e não foi comparada com outro monitor.
 - Pedidos de permissão do macOS para pastas pessoais, com aceitar e negar.
 - Leitura e devolução pela Lixeira sem Acesso Total ao Disco.
 - Itens do iCloud Drive, em especial os disponíveis só na nuvem.
