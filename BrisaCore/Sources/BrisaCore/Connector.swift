@@ -67,6 +67,11 @@ public enum Connector: String, CaseIterable, Sendable, Identifiable {
 
     public func adding(_ text: String, program: String) throws -> String {
         if self == .codex {
+            // Written in one line, the table cannot grow, and a second one would make the whole file invalid.
+            let closed = text.split(whereSeparator: \.isNewline).contains {
+                $0.range(of: #"^\s*"?mcp_servers"?\s*(=|\.\s*"?brisa"?\s*(=|\.))"#, options: .regularExpression) != nil
+            }
+            guard !closed else { throw Problem.unreadable }
             let rest = try removing(text)
             let gap = rest.isEmpty || rest.hasSuffix("\n\n") ? "" : rest.hasSuffix("\n") ? "\n" : "\n\n"
             return rest + gap + "[mcp_servers.brisa]\ncommand = \(Self.quoted(program))\nargs = [\"mcp\"]\n"
@@ -110,16 +115,19 @@ public enum Connector: String, CaseIterable, Sendable, Identifiable {
     /// From the title of the table of Brisa to the next one, which may not be of Brisa.
     private static func table(_ text: String) -> Range<String.Index>? {
         var start: String.Index?
+        // Comments right before the next table are about that one.
+        var last = text.startIndex
         var place = text.startIndex
         while place < text.endIndex {
             let end = text[place...].firstIndex(of: "\n").map { text.index(after: $0) } ?? text.endIndex
             let line = text[place..<end].trimmingCharacters(in: .whitespacesAndNewlines)
             if line.hasPrefix("[") {
                 let own = line == "[mcp_servers.brisa]" || line.hasPrefix("[mcp_servers.brisa.")
-                if start == nil && own { start = place } else if let start, !own { return start..<place }
+                if start == nil && own { start = place } else if let start, !own { return start..<last }
             }
+            if !line.isEmpty && !line.hasPrefix("#") { last = end }
             place = end
         }
-        return start.map { $0..<text.endIndex }
+        return start.map { $0..<last }
     }
 }

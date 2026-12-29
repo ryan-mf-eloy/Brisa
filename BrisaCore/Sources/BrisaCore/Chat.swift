@@ -118,6 +118,7 @@ public enum Chat {
     public struct Failure: Error, Sendable, Equatable {
         public let text: String
         public init(_ text: String) { self.text = text }
+        public static let signedOut = Failure("Codex is signed out of ChatGPT. Sign in again to go on.")
     }
 
     /// What the assistant is and what it may do. The readings come last, because they change with each question.
@@ -316,7 +317,7 @@ public enum Chat {
         }
         if let text, !text.isEmpty { return text }
         if errors.contains("Not logged in") || problem?.contains("401") == true {
-            throw Failure("Codex is signed out. Open the settings of the chat and press Sign in.")
+            throw Failure.signedOut
         }
         problem = problem ?? errors.split(separator: "\n").last { $0.hasPrefix("Error: ") }.map { String($0.dropFirst(7)) }
         throw Failure(problem.map { "Codex stopped. " + String($0.prefix(240)) } ?? "Codex did not answer. Try again.")
@@ -333,6 +334,8 @@ public struct SpeedResult: Sendable, Codable, Equatable, Identifiable {
     public let latency: Double?
     /// Round trips per minute while the network is busy. Apple calls it responsiveness.
     public let busy: Double?
+    /// Whether a VPN carried it.
+    public var tunnel: Bool?
     public init(date: Date, down: Double, up: Double, latency: Double?, busy: Double?) {
         self.date = date
         self.down = down

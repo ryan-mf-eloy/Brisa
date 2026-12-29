@@ -80,7 +80,7 @@ struct SecurityView: View {
         }
         text += ". It opens archives, installers and disk images that you choose or keep in Downloads and on the Desktop, looks at who signed each app and at what opens by itself. "
         text += guardian.clam == nil ? "With ClamAV installed, chosen items are checked by it too. " : "ClamAV also checks the items you choose. "
-        return text + "Nothing leaves the Mac. A clean result means that nothing known was found, not that the Mac is proven safe."
+        return text + "Nothing leaves the Mac. Pictures, video and large documents are left out of a wide scan. A clean result means that nothing known was found, not that the Mac is proven safe."
     }
 
     // MARK: Before
@@ -236,7 +236,22 @@ struct SecurityView: View {
         let malware = guardian.findings.count { $0.level == .malware }
         if malware > 0 { return malware == 1 ? "1 threat found" : Fmt.count(malware) + " threats found" }
         if !guardian.findings.isEmpty { return "Worth a look" }
-        return guardian.stopped ? "Scan stopped" : "Nothing found"
+        if guardian.stopped { return "Scan stopped" }
+        return guardian.count.read == 0 ? "Not checked" : "Nothing found"
+    }
+
+    /// Only what was really checked, and what was not.
+    private var clean: String {
+        if guardian.stopped { return "What was checked until now looks clean." }
+        if guardian.count.read == 0 { return "macOS did not let Brisa read it, or there are no files to read." }
+        var parts = ["Nothing here matches the rules of Apple."]
+        if guardian.signed > 0 && guardian.untold == 0 {
+            parts.append(guardian.signed == 1 ? "The app is signed." : "The \(Fmt.count(guardian.signed)) apps are signed.")
+        } else if guardian.untold > 0 {
+            parts.append("macOS could not tell who made \(guardian.untold == 1 ? "one app" : "\(guardian.untold) apps").")
+        }
+        if guardian.count.unread > 0 { parts.append("\(Fmt.items(guardian.count.unread)) could not be read.") }
+        return parts.joined(separator: " ")
     }
 
     private var result: some View {
@@ -246,6 +261,8 @@ struct SecurityView: View {
             HStack(spacing: 20) {
                 if malware {
                     DoneMark(color: Ink.coral, symbol: "exclamationmark")
+                } else if guardian.findings.isEmpty && !guardian.stopped && count.read == 0 {
+                    DoneMark(color: Ink.gold, symbol: "questionmark")
                 } else if !guardian.findings.isEmpty || guardian.stopped {
                     DoneMark(color: Ink.gold, symbol: guardian.findings.isEmpty ? "stop.fill" : "eye.fill")
                 } else {
@@ -259,6 +276,9 @@ struct SecurityView: View {
                 HStack(spacing: 22) {
                     Fact("Files", Fmt.count(count.seen))
                     Fact("Read", Fmt.bytes(count.bytes))
+                    if count.passed > 0 {
+                        Fact("Left out", Fmt.count(count.passed)).help("Pictures, video and large documents, which never run. Choose one by hand to read it too.")
+                    }
                     if guardian.opened > 0 { Fact("Opened", Fmt.count(guardian.opened)) }
                     if count.unread > 0 { Fact("Not read", Fmt.count(count.unread), tint: Ink.gold) }
                     if guardian.usedClam { Fact("With", "ClamAV", tint: Ink.sky) }
@@ -272,10 +292,9 @@ struct SecurityView: View {
             }
             if guardian.findings.isEmpty {
                 EmptyPane(
-                    symbol: guardian.stopped ? "stop.circle" : "checkmark.shield",
-                    title: guardian.stopped ? "It did not finish" : "No known malware",
-                    text: guardian.stopped ? "What was checked until now looks clean." : "Nothing here matches the rules of Apple, and the apps are signed.",
-                    tint: guardian.stopped ? Ink.gold : Ink.mint)
+                    symbol: guardian.stopped ? "stop.circle" : guardian.count.read == 0 ? "questionmark.circle" : "checkmark.shield",
+                    title: guardian.stopped ? "It did not finish" : guardian.count.read == 0 ? "Nothing was read" : "No known malware",
+                    text: clean, tint: guardian.stopped || guardian.count.read == 0 ? Ink.gold : Ink.mint)
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {

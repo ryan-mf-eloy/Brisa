@@ -130,6 +130,46 @@ final class CleanupTests: XCTestCase {
         XCTAssertFalse(inside.contains(where: \.canSelect))
     }
 
+    /// Git and many tools leave read-only files. They are of the person all the same.
+    func testReadOnlyFilesOfThePersonCanGo() async throws {
+        try f.dir("Project/.git/objects")
+        try f.file("Project/.git/objects/ab12", text: "x")
+        try f.dir("Project/module")
+        try f.file("Project/module/code", text: "x")
+        try f.fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: f.folder + "/Project/.git/objects/ab12")
+        try f.fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: f.folder + "/Project/module")
+        defer { try? f.fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: f.folder + "/Project/module") }
+        let (index, _, _) = try await scan()
+        let root = try await index.children(0).items[0].id
+        let level = try await index.children(root).items
+        let project = try XCTUnwrap(level.first { $0.name == "Project" })
+        XCTAssertTrue(project.canSelect, project.impact)
+        let inside = try await index.children(project.id).items
+        XCTAssertTrue(inside.allSatisfy(\.canSelect))
+        // What a closed folder holds cannot leave it alone, and says why. Root ignores permissions.
+        let module = try XCTUnwrap(inside.first { $0.name == "module" })
+        let code = try await index.children(module.id).items[0]
+        if geteuid() != 0 { XCTAssertEqual(code.care, .closed) }
+    }
+
+    /// What appeared after the scan was never seen by the person, so the folder waits for another scan.
+    func testFolderWithSomethingNewIsRefused() async throws {
+        try f.dir("trip/photos")
+        try f.file("trip/photos/a.jpg", text: "a")
+        let (index, scope, info) = try await scan()
+        let root = try await index.children(0).items[0].id
+        let level = try await index.children(root).items
+        let trip = try XCTUnwrap(level.first { $0.name == "trip" })
+        let review = try XCTUnwrap(Review(items: [trip], criteria: Criteria(), scope: scope, scan: info, picked: [trip.id]))
+        try await Task.sleep(for: .milliseconds(20))
+        try f.file("trip/photos/thesis.docx", text: "new")
+        let (move, _) = try fakeTrash()
+        let result = try XCTUnwrap(service(move).perform(review, confirmed: true, appsConfirmed: false).first)
+        XCTAssertEqual(result.state, .refused)
+        XCTAssertTrue(result.failure?.contains("changed after the scan") == true)
+        XCTAssertTrue(f.fm.fileExists(atPath: trip.path + "/photos/thesis.docx"))
+    }
+
     /// A folder goes as one thing, only when the person picks it, and comes back as one thing.
     func testPickedFolderGoesWholeAndComesBack() async throws {
         try f.dir("trip/photos")

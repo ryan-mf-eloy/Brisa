@@ -26,7 +26,7 @@ import Observation
     var last: SpeedResult? { history.first }
 
     /// - Parameter interface: the connection that carries the route, to follow it while the test runs.
-    func start(_ interface: String?) {
+    func start(_ interface: String?, tunnel: Bool) {
         guard !running else { return }
         running = true
         phase = .start
@@ -44,7 +44,8 @@ import Observation
             meter.cancel()
             running = false
             guard !Task.isCancelled else { return }
-            if let result = SpeedResult(Data(answer.out.utf8)) {
+            if var result = SpeedResult(Data(answer.out.utf8)) {
+                result.tunnel = tunnel
                 history = Array(([result] + history).prefix(12))
                 store?.set(try? JSONEncoder().encode(history), forKey: Self.key)
             } else {

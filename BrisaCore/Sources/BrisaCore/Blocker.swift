@@ -169,10 +169,11 @@ public struct BlockPlan: Sendable {
 
     /// What is blocked now, read from the same files. It needs no password.
     public func current() -> BlockList {
-        let text = (try? String(contentsOfFile: hosts, encoding: .utf8)) ?? ""
+        // Other tools may leave Windows line endings or odd bytes in the file.
+        let text = FileManager.default.contents(atPath: hosts).map { String(decoding: $0, as: UTF8.self) } ?? ""
         var inside = false
         var sites = [String]()
-        for line in text.split(separator: "\n") {
+        for line in text.split(whereSeparator: \.isNewline) {
             if line == Self.begin { inside = true }
             if line == Self.end { inside = false }
             // Only the names the person wrote. The ones that go along are below each of them.

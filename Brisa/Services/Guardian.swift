@@ -34,9 +34,9 @@ enum SignatureCheck {
         }
     }
 
-    static func finding(_ path: String, whole: Bool) -> Finding? {
+    static func finding(_ path: String, _ verdict: Verdict) -> Finding? {
         let name = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
-        switch verdict(path, whole: whole) {
+        switch verdict {
         case .good, .unknown: return nil
         case .unsigned:
             return Finding(path: path, name: name, level: .suspicious, reason: "Not signed, so nobody answers for it.")
@@ -55,6 +55,8 @@ enum SignatureCheck {
     struct Library: Sendable {
         let rules: MalwareRules
         let version: String?
+        let path: String
+        let date: Date?
     }
     struct Last: Codable, Sendable {
         let date: Date
@@ -82,6 +84,9 @@ enum SignatureCheck {
     /// Folders macOS would ask about one by one were left out, because full access is off.
     private(set) var partial = false
     private(set) var opened = 0
+    /// Apps with a good signature, and the ones whose signature macOS could not tell.
+    private(set) var signed = 0
+    private(set) var untold = 0
     private(set) var shields = [Shield: Bool]()
     var problem: String?
 
@@ -89,6 +94,8 @@ enum SignatureCheck {
     private let isolated: Bool
     private var flag = OSAllocatedUnfairLock(initialState: false)
     private var tool: Task<Command.Answer, Never>?
+    /// Folders in use now, to close and delete them even when Brisa quits in the middle.
+    private var folders = [String]()
 
     init(home: String? = nil) {
         var folder = home
@@ -105,12 +112,15 @@ enum SignatureCheck {
     // MARK: What it knows
 
     func prepare() async {
-        guard !loaded else { return }
+        // Brisa stays open for weeks. The rules are read again when macOS updates them, and the rest every time.
         let home = home
         let isolated = isolated
+        let known = library
+        let first = !loaded
         let (library, clam, openers) = await Task.detached(priority: .userInitiated) {
-            (
-                Self.load(), ClamAV.places.first { FileManager.default.isExecutableFile(atPath: $0) },
+            if first { Self.sweep() }
+            return (
+                Self.load(known), ClamAV.places.first { FileManager.default.isExecutableFile(atPath: $0) },
                 Self.openers(home: home, isolated: isolated)
             )
         }.value
@@ -118,6 +128,36 @@ enum SignatureCheck {
         self.clam = clam
         self.openers = openers
         loaded = true
+    }
+
+    /// What a scan that ended in the middle may have left, as after a power cut.
+    private nonisolated static func sweep() {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.path
+        for name in (try? fm.contentsOfDirectory(atPath: base)) ?? [] where name.hasPrefix("Brisa-scan-") {
+            erase(base + "/" + name)
+        }
+    }
+
+    /// Closes an image that is still open and deletes the folder, never the content of an image.
+    private nonisolated static func erase(_ folder: String) {
+        let fm = FileManager.default
+        func device(_ path: String) -> Int? { (try? fm.attributesOfItem(atPath: path)[.systemNumber]) as? Int }
+        let inside = folder + "/inside"
+        if let own = device(inside), own != device(folder) {
+            _ = Command.wait("/usr/bin/hdiutil", ["detach", inside, "-force"])
+            guard device(inside) == nil || device(inside) == device(folder) else { return }
+        }
+        // An archive may bring folders that do not let anything out.
+        _ = Command.wait("/bin/chmod", ["-R", "u+rwX", folder])
+        try? fm.removeItem(atPath: folder)
+    }
+
+    /// Before Brisa quits.
+    func leave() {
+        flag.withLock { $0 = true }
+        tool?.cancel()
+        folders.reversed().forEach(Self.erase)
     }
 
     /// Asks each tool of macOS whether its protection is on. None of them needs a password.
@@ -143,14 +183,17 @@ enum SignatureCheck {
     }
 
     /// macOS keeps two copies and updates the first one more often.
-    nonisolated static func load() -> Library? {
+    nonisolated static func load(_ known: Library? = nil) -> Library? {
         let bundles = ["/private/var/protected/xprotect/XProtect.bundle", "/Library/Apple/System/Library/CoreServices/XProtect.bundle"]
         for bundle in bundles {
-            guard let data = FileManager.default.contents(atPath: bundle + "/Contents/Resources/XProtect.yara") else { continue }
+            let path = bundle + "/Contents/Resources/XProtect.yara"
+            let date = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate]) as? Date
+            if let known, known.path == path, known.date == date { return known }
+            guard let data = FileManager.default.contents(atPath: path) else { continue }
             let rules = MalwareRules(String(decoding: data, as: UTF8.self))
             guard rules.count > 0 else { continue }
             let info = NSDictionary(contentsOfFile: bundle + "/Contents/Info.plist")
-            return Library(rules: rules, version: info?["CFBundleShortVersionString"] as? String)
+            return Library(rules: rules, version: info?["CFBundleShortVersionString"] as? String, path: path, date: date)
         }
         return nil
     }
@@ -239,7 +282,10 @@ enum SignatureCheck {
                 busy = false
                 stopping = false
             }
-            let roots = places().filter { FileManager.default.fileExists(atPath: $0) }
+            let roots = places().filter { FileManager.default.fileExists(atPath: $0) }.map {
+                // A link the person chose stands for what it shows.
+                mode == .chosen ? URL(fileURLWithPath: $0).resolvingSymlinksInPath().path : $0
+            }
             targets = roots
             guard !roots.isEmpty else {
                 problem = "It is no longer here."
@@ -251,21 +297,44 @@ enum SignatureCheck {
             }
             stage = "Checking who made each app"
             let whole = mode == .chosen
-            let signatures = await Task.detached(priority: .utility) {
-                Self.apps(in: roots).compactMap { flag.withLock { $0 } ? nil : SignatureCheck.finding($0, whole: whole) }
-            }.value
-            findings = Self.merge(signatures, mode == .chosen ? [] : openers.compactMap(Self.suspicion))
+            await sign(whole: whole, flag) { whole ? roots.flatMap(Self.apps(under:)) : Self.apps(in: roots) }
+            if !whole { findings = Self.merge(findings, openers.compactMap(Self.suspicion)) }
             stage = "Looking for malware"
             await look(in: roots, skip: partial ? Self.guarded(home) : [], library.rules, flag)
             await open(roots, library.rules, flag)
             if let clam, mode == .chosen, !flag.withLock({ $0 }) { await ask(clam, roots) }
             stopped = flag.withLock { $0 }
             finished = Date()
-            if !stopped && mode != .chosen {
-                last = Last(date: Date(), found: findings.count, full: mode == .full)
-                if !isolated { UserDefaults.standard.set(try? JSONEncoder().encode(last), forKey: Self.key) }
-            }
+            if !stopped && mode != .chosen { keep() }
         }
+    }
+
+    /// What the start screen and the assistant say later.
+    private func keep() {
+        last = Last(date: finished ?? Date(), found: findings.count, full: mode == .full)
+        if !isolated { UserDefaults.standard.set(try? JSONEncoder().encode(last), forKey: Self.key) }
+    }
+
+    /// Asks who made each app, and keeps the answers that deserve a look.
+    private func sign(
+        whole: Bool, _ flag: OSAllocatedUnfairLock<Bool>, named: @escaping @Sendable (Finding) -> Finding = { $0 },
+        _ apps: @escaping @Sendable () -> [String]
+    ) async {
+        let result = await Task.detached(priority: .utility) { () -> (good: Int, untold: Int, found: [Finding]) in
+            var good = 0
+            var untold = 0
+            var found = [Finding]()
+            for app in apps() where !flag.withLock({ $0 }) {
+                let verdict = SignatureCheck.verdict(app, whole: whole)
+                if verdict == .good { good += 1 }
+                if verdict == .unknown { untold += 1 }
+                if let finding = SignatureCheck.finding(app, verdict) { found.append(named(finding)) }
+            }
+            return (good, untold, found)
+        }.value
+        signed += result.good
+        untold += result.untold
+        findings = Self.merge(findings, result.found)
     }
 
     /// Reads every file of the folders and adds what it finds to what is already known.
@@ -275,9 +344,10 @@ enum SignatureCheck {
     ) async {
         let before = (count, findings)
         let id = started
+        let everything = mode == .chosen
         let result = await Task.detached(priority: .utility) {
             MalwareScan.run(
-                roots, rules: rules, hasher: { Self.digest($0, $1) }, skip: skip, stop: { flag.withLock { $0 } },
+                roots, rules: rules, hasher: { Self.digest($0, $1) }, everything: everything, skip: skip, stop: { flag.withLock { $0 } },
                 progress: { count, found in
                     Task { @MainActor [weak self] in
                         guard let self, self.busy, self.started == id, before.0.seen + count.seen >= self.count.seen else { return }
@@ -295,28 +365,49 @@ enum SignatureCheck {
     /// Archives, installers and disk images, each one in a folder of its own that goes away right after. What is found
     /// belongs to the file the person knows.
     private func open(_ roots: [String], _ rules: MalwareRules, _ flag: OSAllocatedUnfairLock<Bool>) async {
-        let home = home
-        let chosen = mode == .chosen
-        let list = await Task.detached(priority: .utility) { Self.parcels(chosen ? roots : ["\(home)/Downloads", "\(home)/Desktop"]) }.value
+        let places = mode == .chosen ? roots : ["\(home)/Downloads", "\(home)/Desktop"]
+        let (list, closed) = await Task.detached(priority: .utility) { Self.parcels(places) }.value
+        count.unread += closed
         for (path, parcel) in list where !flag.withLock({ $0 }) {
-            let name = (path as NSString).lastPathComponent
-            stage = "Opening \(name)"
-            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Brisa-scan-" + UUID().uuidString).path
-            guard let inside = await unpack(path, parcel, into: folder) else {
-                await clear(folder, parcel)
-                count.unread += 1
-                continue
+            stage = "Opening \((path as NSString).lastPathComponent)"
+            await open(path, parcel, rules, flag, depth: 0) { finding, place in
+                Finding(path: path, name: finding.name, level: finding.level, reason: "\(finding.reason) Inside, in \(place).")
             }
-            opened += 1
-            let named: @Sendable (Finding) -> Finding = { finding in
-                let place = finding.path.replacingOccurrences(of: inside + "/", with: "")
-                return Finding(path: path, name: finding.name, level: finding.level, reason: finding.reason + " Inside, in \(place).")
-            }
-            let apps = await Task.detached(priority: .utility) { Self.apps(under: inside).compactMap { SignatureCheck.finding($0, whole: false) } }.value
-            findings = Self.merge(findings, apps.map(named))
-            await look(in: [inside], skip: [], rules, flag, named: named)
-            await clear(folder, parcel)
         }
+    }
+
+    /// - Parameter named: gives a finding of the inside to the file outside, with the place where it was.
+    private func open(
+        _ path: String, _ parcel: Parcel, _ rules: MalwareRules, _ flag: OSAllocatedUnfairLock<Bool>, depth: Int,
+        named: @escaping @Sendable (Finding, String) -> Finding
+    ) async {
+        // In the form without links, as every path of the scan.
+        guard let base = realpath(FileManager.default.temporaryDirectory.path, nil) else { return }
+        let folder = String(cString: base) + "/Brisa-scan-" + UUID().uuidString
+        free(base)
+        folders.append(folder)
+        let inside = await unpack(path, parcel, into: folder)
+        if let inside {
+            opened += 1
+            let place: @Sendable (Finding) -> Finding = { finding in
+                named(finding, finding.path.hasPrefix(inside + "/") ? String(finding.path.dropFirst(inside.count + 1)) : finding.name)
+            }
+            await sign(whole: false, flag, named: place) { Self.apps(under: inside) }
+            await look(in: [inside], skip: [], rules, flag, named: place)
+            // An installer inside an image is how most apps arrive. Deeper than that stays closed, and is told.
+            let (more, closed) = await Task.detached(priority: .utility) { Self.parcels([inside]) }.value
+            count.unread += closed + (depth > 0 ? more.count : 0)
+            if depth == 0 {
+                for (item, kind) in more where !flag.withLock({ $0 }) {
+                    let outer = String(item.dropFirst(inside.count + 1))
+                    await open(item, kind, rules, flag, depth: 1) { finding, place in named(finding, "\(outer), \(place)") }
+                }
+            }
+        } else if !flag.withLock({ $0 }) {
+            count.unread += 1
+        }
+        await Task.detached(priority: .utility) { Self.erase(folder) }.value
+        folders.removeAll { $0 == folder }
     }
 
     private func use(_ program: String, _ arguments: [String], input: String? = nil) async -> Command.Answer {
@@ -335,12 +426,11 @@ enum SignatureCheck {
         let room = (try? URL(fileURLWithPath: folder).resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity ?? 0
         switch parcel {
         case .archive:
-            let list = await use("/usr/bin/bsdtar", ["-tvf", path])
+            let list = await use("/usr/bin/bsdtar", Parcel.listing + [path])
             guard list.status == 0, Parcel.fits(list.out, room: Int64(room)),
                 (try? fm.createDirectory(atPath: inside, withIntermediateDirectories: false)) != nil
             else { return nil }
-            let answer = await use("/usr/bin/bsdtar", ["-xf", path, "-C", inside, "--no-same-permissions", "--no-same-owner"])
-            guard answer.status == 0 else { return nil }
+            guard await use("/usr/bin/bsdtar", ["-xf", path, "-C", inside]).status == 0 else { return nil }
         case .installer:
             let size = (try? fm.attributesOfItem(atPath: path)[.size] as? Int64) ?? 0
             // Installers compress to about a third. There has to be room for much more.
@@ -357,31 +447,28 @@ enum SignatureCheck {
                 "/usr/bin/hdiutil", ["attach", path, "-nobrowse", "-readonly", "-noautoopen", "-noverify", "-mountpoint", inside],
                 input: "Y\n")
             guard answer.status == 0 else { return nil }
+            func device(_ path: String) -> Int? { (try? fm.attributesOfItem(atPath: path)[.systemNumber]) as? Int }
+            if device(inside) == device(folder) {
+                // Already open by the person: macOS answers with the place where it is. It is read there and left open.
+                return answer.out.split(separator: "\n").compactMap { line -> String? in
+                    let place = line.split(separator: "\t").last?.trimmingCharacters(in: .whitespaces) ?? ""
+                    return place.hasPrefix("/Volumes/") ? place : nil
+                }.first
+            }
         }
         return inside
     }
 
-    private func clear(_ folder: String, _ parcel: Parcel) async {
-        if parcel == .image, FileManager.default.fileExists(atPath: folder + "/inside") {
-            _ = await Command.run("/usr/bin/hdiutil", ["detach", folder + "/inside", "-force"])
-        }
-        await Task.detached(priority: .utility) {
-            let fm = FileManager.default
-            // Never into an image that is still open: it is of the person.
-            let device = { (path: String) in try? fm.attributesOfItem(atPath: path)[.systemNumber] as? Int }
-            guard device(folder + "/inside") == nil || device(folder + "/inside") == device(folder) else { return }
-            try? fm.removeItem(atPath: folder)
-        }.value
-    }
-
-    private nonisolated static func parcels(_ roots: [String]) -> [(String, Parcel)] {
+    /// The parcels of the folders, and how many are too large to open.
+    private nonisolated static func parcels(_ roots: [String]) -> (list: [(String, Parcel)], closed: Int) {
         let fm = FileManager.default
         var result = [(String, Parcel)]()
+        var closed = 0
         func add(_ path: String) {
             guard let parcel = Parcel(path), let values = try? fm.attributesOfItem(atPath: path),
-                values[.type] as? FileAttributeType == .typeRegular, let size = values[.size] as? Int64, size > 0, size <= Parcel.largest
+                values[.type] as? FileAttributeType == .typeRegular, let size = values[.size] as? Int64, size > 0
             else { return }
-            result.append((path, parcel))
+            if size > Parcel.largest || result.count >= 500 { closed += 1 } else { result.append((path, parcel)) }
         }
         for root in roots {
             var folder: ObjCBool = false
@@ -391,18 +478,22 @@ enum SignatureCheck {
                 continue
             }
             // Files inside an app came with it, signed.
-            guard !root.hasSuffix(".app"), let list = fm.enumerator(at: URL(fileURLWithPath: root), includingPropertiesForKeys: nil, options: [.skipsPackageDescendants])
+            guard !root.hasSuffix(".app"),
+                let list = fm.enumerator(
+                    at: URL(fileURLWithPath: root), includingPropertiesForKeys: nil, options: [.skipsPackageDescendants])
             else { continue }
-            while let item = list.nextObject() as? URL, result.count < 500 { add(item.path) }
+            while let item = list.nextObject() as? URL { add(item.path) }
         }
-        return result
+        return (result, closed)
     }
 
+    /// Every app of a folder, at any depth, or the app itself.
     private nonisolated static func apps(under folder: String) -> [String] {
+        if folder.hasSuffix(".app") { return [folder] }
         guard let list = FileManager.default.enumerator(at: URL(fileURLWithPath: folder), includingPropertiesForKeys: nil, options: [.skipsPackageDescendants])
         else { return [] }
         var result = [String]()
-        while let item = list.nextObject() as? URL, result.count < 50 { if item.pathExtension == "app" { result.append(item.path) } }
+        while let item = list.nextObject() as? URL, result.count < 300 { if item.pathExtension == "app" { result.append(item.path) } }
         return result
     }
 
@@ -437,6 +528,8 @@ enum SignatureCheck {
         usedClam = false
         partial = false
         opened = 0
+        signed = 0
+        untold = 0
         targets = []
     }
 
@@ -524,7 +617,13 @@ enum SignatureCheck {
                     return nil
                 } catch { return error.localizedDescription }
             }.value
-            if let failure { problem = failure } else { findings.removeAll { Self.target($0) == target } }
+            if let failure {
+                problem = failure
+                return
+            }
+            findings.removeAll { Self.target($0) == target }
+            if mode != .chosen { keep() }
+            await prepare()
         }
     }
 }

@@ -94,6 +94,11 @@ final class ServiceTests: XCTestCase {
         let sample = ["X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-", "STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"].joined()
         try f.file("content/Tool/payload", text: sample)
         try f.file("content/readme.txt", text: "hello")
+        // Archives may bring folders that do not let anything out. They have to go away all the same.
+        try f.dir("content/Tool/closed")
+        try f.file("content/Tool/closed/x", text: "x")
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: f.folder + "/content/Tool/closed")
+        defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: f.folder + "/content/Tool/closed") }
         let content = f.folder + "/content"
         func make(_ program: String, _ arguments: [String]) async {
             let answer = await Command.run(program, arguments)
@@ -104,19 +109,60 @@ final class ServiceTests: XCTestCase {
         await make("/usr/bin/pkgbuild", ["--root", content, "--identifier", "org.brisa.test", "--install-location", "/tmp/x", f.folder + "/in/b.pkg"])
         await make("/usr/bin/hdiutil", ["create", "-srcfolder", content, "-volname", "BrisaTest", "-format", "UDZO", f.folder + "/in/c.dmg"])
         try Data("not an archive".utf8).write(to: URL(fileURLWithPath: f.folder + "/in/d.zip"))
+        // An installer inside an image, as most apps arrive.
+        try fm.createDirectory(atPath: f.folder + "/outer", withIntermediateDirectories: false)
+        try fm.copyItem(atPath: f.folder + "/in/b.pkg", toPath: f.folder + "/outer/Setup.pkg")
+        await make("/usr/bin/hdiutil", ["create", "-srcfolder", f.folder + "/outer", "-volname", "BrisaOuter", "-format", "UDZO", f.folder + "/in/e.dmg"])
+        // One more, already open by the person. It is read where it is and left open.
+        await make("/usr/bin/hdiutil", ["create", "-srcfolder", content, "-volname", "BrisaOpen", "-format", "UDZO", f.folder + "/in/f.dmg"])
+        await make("/usr/bin/hdiutil", ["attach", f.folder + "/in/f.dmg", "-nobrowse", "-readonly", "-noautoopen"])
         let guardian = Guardian(home: f.home)
         guardian.check([f.folder + "/in"])
         try await wait { !guardian.busy }
         XCTAssertNil(guardian.problem)
         let found = guardian.findings.filter { $0.level == .malware }
-        XCTAssertEqual(found.map { ($0.path as NSString).lastPathComponent }, ["a.zip", "b.pkg", "c.dmg"])
-        XCTAssertTrue(found.allSatisfy { $0.reason.contains("payload") }, "\(found.map(\.reason))")
-        XCTAssertEqual(guardian.opened, 3)
+        XCTAssertEqual(found.map { ($0.path as NSString).lastPathComponent }, ["a.zip", "b.pkg", "c.dmg", "e.dmg", "f.dmg"])
+        for (finding, place) in zip(found, ["Tool/payload", "Payload/Tool/payload", "Tool/payload", "Setup.pkg, ", "Tool/payload"]) {
+            XCTAssertTrue(finding.reason.contains("Inside, in " + place), finding.reason)
+        }
+        XCTAssertEqual(guardian.opened, 6)
         XCTAssertGreaterThanOrEqual(guardian.count.unread, 1, "A file that does not open is told, not hidden")
         let left = try fm.contentsOfDirectory(atPath: fm.temporaryDirectory.path).filter { $0.hasPrefix("Brisa-scan-") }
         XCTAssertEqual(left, [], "Nothing stays behind")
         let mounted = await Command.run("/sbin/mount", [])
         XCTAssertFalse(mounted.out.contains("Brisa-scan-"))
+        XCTAssertTrue(mounted.out.contains("/Volumes/BrisaOpen"), "What the person opened stays open")
+        _ = await Command.run("/usr/bin/hdiutil", ["detach", "/Volumes/BrisaOpen", "-force"])
+    }
+
+    /// An app without a signature in any folder, reached by a link, and an item that starts to open by itself while
+    /// Brisa is running.
+    func testWhatChangesWhileBrisaIsOpenIsSeen() async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        try f.dir("Tools/Plain.app/Contents/MacOS")
+        try f.file("Tools/Plain.app/Contents/MacOS/Plain", text: "#!/bin/sh\n")
+        try f.fm.createSymbolicLink(atPath: f.home + "/shortcut", withDestinationPath: f.folder + "/Tools")
+        let guardian = Guardian(home: f.home)
+        await guardian.prepare()
+        XCTAssertEqual(guardian.openers.count, 0)
+        guardian.check([f.home + "/shortcut"])
+        try await wait { !guardian.busy }
+        XCTAssertEqual(guardian.findings.map(\.name), ["Plain"])
+        XCTAssertEqual(guardian.signed, 0)
+        let agents = f.home + "/Library/LaunchAgents"
+        try f.fm.createDirectory(atPath: agents + "/.hidden", withIntermediateDirectories: true)
+        try "#!/bin/sh\n".write(toFile: agents + "/.hidden/run", atomically: true, encoding: .utf8)
+        NSDictionary(dictionary: ["Label": "org.test.agent", "Program": agents + "/.hidden/run"])
+            .write(toFile: agents + "/org.test.agent.plist", atomically: true)
+        guardian.quick()
+        try await wait { !guardian.busy }
+        XCTAssertEqual(guardian.openers.map(\.opener.label), ["org.test.agent"])
+        let agent = try XCTUnwrap(guardian.findings.first { $0.name == "org.test.agent" })
+        XCTAssertEqual(guardian.last?.found, 1)
+        guardian.remove(agent)
+        try await wait { guardian.findings.isEmpty && guardian.openers.isEmpty }
+        XCTAssertEqual(guardian.last?.found, 0, "What was solved is no longer said")
     }
 
     /// Real apps of other companies, whole: the scan may not accuse them.
@@ -163,7 +209,7 @@ final class ServiceTests: XCTestCase {
         query.category = .cache
         await model.markAll(query)
         XCTAssertEqual(model.selected.values.map(\.care), [.open])
-        XCTAssertEqual(AppPolicy.holders(of: Array(model.selected.values)).compactMap(\.bundleIdentifier), [id])
+        XCTAssertEqual(AppPolicy.holders(of: Array(model.selected.values), caches: f.home + "/Library/Caches").compactMap(\.bundleIdentifier), [id])
         model.clean(try XCTUnwrap(model.review()), appsConfirmed: false, monitor: monitor)
         try await wait { !model.cleaning && !model.report.isEmpty }
         XCTAssertNil(calculator())
@@ -263,6 +309,19 @@ final class ServiceTests: XCTestCase {
         talk.forget(.openai)
         XCTAssertNil(vault.read("OpenAI"))
         XCTAssertFalse(talk.canSend)
+    }
+
+    /// The choice of what goes belongs to the conversation, not to the screen.
+    func testWhatThePersonTakesOutStaysOut() throws {
+        let name = "org.brisa.test." + UUID().uuidString
+        let store = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { store.removePersistentDomain(forName: name) }
+        let talk = Talk(vault: .memory(), store: store) { _ in (500, Data()) }
+        XCTAssertEqual(talk.subjects, Set(ReadingKind.allCases))
+        talk.subjects.remove(.processes)
+        let later = Talk(vault: .memory(), store: store) { _ in (500, Data()) }
+        XCTAssertFalse(later.subjects.contains(.processes))
+        XCTAssertTrue(later.subjects.contains(.network))
     }
 
     func testChatGivesTheQuestionBackAfterAProblem() async throws {

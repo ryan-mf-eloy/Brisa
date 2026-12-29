@@ -49,7 +49,7 @@ struct SpeedView: View {
     }
 
     private func run(_ title: String) -> some View {
-        Button(title) { test.start(network.snapshot?.physical?.id) }.buttonStyle(ActionStyle(primary: true))
+        Button(title) { test.start(network.snapshot?.physical?.id, tunnel: network.snapshot?.tunnels.isEmpty == false) }.buttonStyle(ActionStyle(primary: true))
             .accessibilityIdentifier("start-speed")
     }
 
@@ -143,8 +143,9 @@ struct SpeedView: View {
     }
 
     private func moment(_ last: SpeedResult) -> String {
-        let tunnel = network.snapshot?.tunnels.isEmpty == false
-        return "Measured at \(Fmt.time(last.date))" + (tunnel ? ", with the VPN on" : "")
+        let today = Calendar.current.isDateInToday(last.date)
+        let day = today ? "Measured today at \(Fmt.time(last.date))" : "Measured on \(Fmt.date(last.date)) at \(Fmt.time(last.date))"
+        return day + (last.tunnel == true ? ", with a VPN on" : "")
     }
 
     private func panel(_ title: String, _ symbol: String, _ value: String, _ color: Color) -> some View {

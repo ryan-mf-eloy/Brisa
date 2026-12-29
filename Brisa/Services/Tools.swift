@@ -225,7 +225,21 @@ enum Administrator {
         let (disk, finder) = await Task.detached(priority: .utility) { (Self.readsEverything(), Self.finder(ask: false)) }.value
         self.disk = disk ? .on : .off
         self.finder = finder
-        if disk { folders = .on }
+        if disk {
+            folders = .on
+        } else if folders == .off {
+            // Already decided once, so reading again asks nothing and shows a change made in System Settings.
+            folders = await Self.readsFolders() ? .on : .off
+        }
+    }
+
+    private nonisolated static func readsFolders() async -> Bool {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return await Task.detached(priority: .userInitiated) {
+            ["Downloads", "Documents", "Desktop"].allSatisfy {
+                (try? FileManager.default.contentsOfDirectory(atPath: home + "/" + $0)) != nil
+            }
+        }.value
     }
 
     /// The register of permissions itself opens only for apps with full access. Trying it asks nothing.
@@ -255,13 +269,7 @@ enum Administrator {
     func askFolders() async {
         if folders == .off { return PrivacyPane.files.open() }
         asking = true
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let all = await Task.detached(priority: .userInitiated) {
-            ["Downloads", "Documents", "Desktop"].allSatisfy {
-                (try? FileManager.default.contentsOfDirectory(atPath: home + "/" + $0)) != nil
-            }
-        }.value
-        folders = all ? .on : .off
+        folders = await Self.readsFolders() ? .on : .off
         asking = false
     }
 }

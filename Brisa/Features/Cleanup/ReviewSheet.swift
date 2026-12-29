@@ -62,7 +62,7 @@ struct ReviewSheet: View {
                 .init("trash.fill", "Goes to the Trash"), .init("arrow.uturn.backward", "You can undo"),
                 .init("sparkles", "Empty it to free space"),
             ])
-            let holders = AppPolicy.holders(of: final?.items ?? []).compactMap(\.localizedName)
+            let holders = AppPolicy.holders(of: final?.items ?? [], caches: review.scope.caches).compactMap(\.localizedName)
             if !holders.isEmpty {
                 Note(
                     "\(ListFormatter.localizedString(byJoining: holders)) will be asked to quit first. Save your work there.",

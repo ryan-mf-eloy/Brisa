@@ -56,6 +56,10 @@ struct Vault: Sendable {
     private(set) var messages = [ChatMessage]()
     private(set) var busy = false
     private(set) var problem: String?
+    /// Readings that go with each question. What the person takes out stays out, on every screen and next time.
+    var subjects = Set(ReadingKind.allCases) {
+        didSet { store?.set(ReadingKind.allCases.filter { !subjects.contains($0) }.map(\.rawValue), forKey: "chatWithout") }
+    }
     /// What was typed and not sent yet. Another screen may fill it.
     var draft = ""
     private(set) var provider: ChatProvider?
@@ -63,6 +67,8 @@ struct Vault: Sendable {
     private(set) var codex: String?
     private(set) var signedIn = false
     private(set) var signing = false
+    /// Codex was asked at least once since the app opened.
+    private(set) var looked = false
     private(set) var ready = Set<ChatProvider>()
     private(set) var models = [ChatProvider: [String]]()
     private(set) var chosen = [ChatProvider: String]()
@@ -95,12 +101,16 @@ struct Vault: Sendable {
             // Only whether there is a key. The key itself is read when a question goes.
             if self.store?.bool(forKey: "chatKey-" + item.rawValue) == true { ready.insert(item) }
         }
+        let without = Set(self.store?.stringArray(forKey: "chatWithout") ?? [])
+        subjects = Set(ReadingKind.allCases.filter { !without.contains($0.rawValue) })
         if script {
             provider = .claude
             ready = [.claude]
         }
     }
     var canSend: Bool { provider.map(ready.contains) == true && !busy }
+    /// The chosen one stopped working, as when Codex signs out.
+    var lost: Bool { provider.map { !ready.contains($0) && ($0 != .plan || looked) } ?? false }
 
     private static let send: Transport = { request in
         let session = URLSession(configuration: .ephemeral)
@@ -127,6 +137,7 @@ struct Vault: Sendable {
     /// Looks for Codex and asks it, without a question, whether an account is signed in.
     func look() async {
         guard !isolated else { return }
+        defer { looked = true }
         let home = NSHomeDirectory()
         var places: [String] = Chat.codexPlaces.map { $0.hasPrefix("/") ? $0 : "\(home)/\($0)" }
         places.append("/Applications/Codex.app/Contents/Resources/codex")
@@ -158,7 +169,7 @@ struct Vault: Sendable {
     func stopSigning() { login?.cancel() }
 
     /// Programs installed with npm need to find node, and an app does not get the PATH of the Terminal.
-    private static func surroundings(_ program: String) -> [String: String] {
+    static func surroundings(_ program: String) -> [String: String] {
         var values = ProcessInfo.processInfo.environment
         values["PATH"] = [
             (program as NSString).deletingLastPathComponent, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin",
@@ -225,7 +236,11 @@ struct Vault: Sendable {
 
     func ask(_ text: String, readings: @escaping @MainActor () async -> String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, canSend, let provider else { return }
+        guard !text.isEmpty, !busy, let provider else { return }
+        guard ready.contains(provider) else {
+            problem = "One moment. Codex is still answering whether it is signed in."
+            return
+        }
         messages.append(ChatMessage(mine: true, text: text))
         draft = ""
         problem = nil
@@ -242,7 +257,14 @@ struct Vault: Sendable {
                 messages.append(ChatMessage(mine: false, text: Chat.readable(words), actions: actions))
             } catch {
                 // The question goes back to the field, so that nothing has to be typed again.
-                if messages.last?.mine == true { draft = messages.removeLast().text }
+                if messages.last?.mine == true {
+                    let last = messages.removeLast().text
+                    if draft.isEmpty { draft = last }
+                }
+                if error as? Chat.Failure == .signedOut {
+                    ready.remove(.plan)
+                    signedIn = false
+                }
                 problem = error is CancellationError ? nil : (error as? Chat.Failure)?.text ?? "The question did not go. Try again."
             }
         }
@@ -340,11 +362,13 @@ struct Vault: Sendable {
         // Claude Code writes its own file while it runs, so the change goes through its own command.
         if item == .claudeCode, !isolated, let tool = tool() {
             if on || list.first(where: { $0.id == item })?.state != .off {
-                _ = await Command.run(tool, ["mcp", "remove", "--scope", "user", "brisa"])
+                _ = await Command.run(
+                    tool, ["mcp", "remove", "--scope", "user", "brisa"], environment: Talk.surroundings(tool))
             }
             if on {
                 _ = await Command.run(
-                    tool, ["mcp", "add", "--transport", "stdio", "--scope", "user", "brisa", "--", program, "mcp"])
+                    tool, ["mcp", "add", "--transport", "stdio", "--scope", "user", "brisa", "--", program, "mcp"],
+                    environment: Talk.surroundings(tool))
             }
         } else {
             do { try write(item, on) } catch {

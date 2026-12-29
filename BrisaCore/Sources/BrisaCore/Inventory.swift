@@ -67,9 +67,9 @@ public enum Tier: Int, Sendable, CaseIterable, Identifiable {
 public enum Care: Int, Sendable, CaseIterable {
     case none
     // Stays, whatever the person asks.
-    case unread, system, others, account, brisa, contains
+    case unread, system, others, closed, account, brisa, contains
     // Can go, with a warning.
-    case open, apple, unknown, secret, partial, project, hidden, synced, shared, support, admin, library, folder
+    case open, used, apple, unknown, secret, partial, project, hidden, synced, shared, support, admin, library, folder
 
     public var blocks: Bool { (Care.unread.rawValue...Care.contains.rawValue).contains(rawValue) }
 
@@ -80,10 +80,12 @@ public enum Care: Int, Sendable, CaseIterable {
         case .unread: "Not fully read, so it stays. Give Brisa more access and scan again."
         case .system: "macOS needs it or keeps it locked."
         case .others: "It belongs to another user or to the administrator."
+        case .closed: "Its folder does not let anything out. Choose the folder itself."
         case .account: "Part of your account. Apps or passwords would stop working."
         case .brisa: "It is part of Brisa."
         case .contains: "Something inside has to stay. Open it and choose item by item."
         case .open: "The app is open. Brisa asks it to quit first."
+        case .used: "A program that runs in the background uses it. It may work slower or download it again."
         case .apple: "Cache of macOS or of an Apple app. It is created again, and may be slower for a while."
         case .unknown: "Brisa could not tell which app made it."
         case .secret: "May hold keys or passwords. You could lose access to something."
@@ -202,6 +204,7 @@ public struct ProgressInfo: Sendable {
     public var denied = 0
     public var issues: [String] = []
     public var path = ""
+    public var started: Date?
     public var finished: Date?
     public var cancelled = false
     public init() {}
@@ -322,7 +325,8 @@ public enum CleanupPolicy {
             guard applications else { return .system }
             return mine && writable ? (kind == .directory && !empty ? .folder : .none) : .others
         }
-        guard mine && writable else { return .others }
+        guard mine else { return .others }
+        guard writable else { return .closed }
         let parts = path.dropFirst(scope.home.count + 1).lowercased().split(separator: "/").map(String.init)
         if parts.count == 1 && standard.contains(parts[0]) { return .account }
         if parts[0] == ".trash" { return .system }

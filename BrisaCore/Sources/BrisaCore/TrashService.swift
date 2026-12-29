@@ -30,6 +30,8 @@ public struct Review: Sendable, Identifiable {
     public let items: [Entry]
     public let criteria: Criteria
     public let scope: Scope
+    /// When the scan began, in nanoseconds. Everything that goes was seen after it.
+    let started: Int64
     public var hasApps: Bool { items.contains { $0.kind == .application } }
     public var bytes: Int64 { items.reduce(0) { $0 + $1.bytes } }
 
@@ -46,12 +48,14 @@ public struct Review: Sendable, Identifiable {
         self.items = items.filter { seen.insert($0.id).inserted }
         self.scope = scope
         self.criteria = criteria
+        started = Int64((scan.started ?? .distantPast).timeIntervalSince1970 * 1e9)
     }
 
     private init(_ items: [Entry], from review: Review) {
         self.items = items
         criteria = review.criteria
         scope = review.scope
+        started = review.started
     }
 
     /// The same reviewed set without the items unmarked at the last step. Never adds anything.
@@ -82,11 +86,28 @@ public struct TrashService: Sendable {
         return review.items.enumerated().map { index, item in
             if stop() { return Outcome(item, .stopped, failure: "Not processed. You stopped the cleanup.") }
             progress(index, item)
-            return validateAndMove(item, in: review.scope)
+            return validateAndMove(item, in: review.scope, started: review.started)
         }
     }
 
-    private func validateAndMove(_ item: Entry, in scope: Scope) -> Outcome {
+    /// Whether nothing below this folder was created or changed after the moment, in nanoseconds.
+    private static func unchanged(_ parent: Int32, _ name: String, since moment: Int64) -> Bool {
+        let folder = br_child(parent, name)
+        guard folder >= 0 else { return false }
+        defer { close(folder) }
+        guard let stream = br_stream(folder) else { return false }
+        defer { closedir(stream) }
+        var code: Int32 = 0
+        while let pointer = br_next(stream, &code) {
+            var meta = BrisaStat()
+            guard let child = String(validatingCString: pointer), br_info(folder, child, &meta) == 0, meta.changed <= moment
+            else { return false }
+            if meta.directory != 0 && !unchanged(folder, child, since: moment) { return false }
+        }
+        return code == 0
+    }
+
+    private func validateAndMove(_ item: Entry, in scope: Scope, started: Int64) -> Outcome {
         func refuse(_ reason: String) -> Outcome { Outcome(item, .refused, failure: reason) }
         let parent = br_root((item.path as NSString).deletingLastPathComponent)
         guard parent >= 0 else { return refuse("The folder is not available or its path changed.") }
@@ -106,14 +127,14 @@ public struct TrashService: Sendable {
             else { return "The item changed after the scan. Scan again to review it." }
             let verdict = CleanupPolicy.judge(
                 item.path, meta, kind: item.kind, empty: item.empty,
-                cache: item.cache, scope: scope, writable: br_writable(parent, name) != 0,
+                cache: item.cache, scope: scope, writable: br_writable(parent) != 0,
                 project: item.care == .project)
             return verdict.care.blocks ? "The item has to stay. " + verdict.care.text : nil
         }
         guard item.canSelect else { return refuse("The item is protected.") }
         if let reason = problem() { return refuse(reason) }
         switch allowed(item.path, item.kind) {
-        case .free, .synced: break
+        case .free, .synced, .used: break
         case .open:
             return refuse(
                 item.kind == .application
@@ -131,6 +152,12 @@ public struct TrashService: Sendable {
             var code: Int32 = 0
             guard br_next(stream, &code) == nil && code == 0 else {
                 return refuse("The folder is no longer empty or accessible.")
+            }
+        }
+        if item.kind == .directory && !item.empty && !item.incomplete {
+            // The person chose what the scan showed. Something newer inside was never seen.
+            guard Self.unchanged(parent, name, since: started) else {
+                return refuse("Something inside changed after the scan. Scan again to review it.")
             }
         }
         let url = URL(fileURLWithPath: item.path, isDirectory: item.kind != .file)

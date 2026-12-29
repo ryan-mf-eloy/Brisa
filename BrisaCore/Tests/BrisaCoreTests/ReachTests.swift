@@ -73,6 +73,14 @@ final class ReachTests: XCTestCase {
         XCTAssertEqual(try run(BlockList()), 0)
         XCTAssertEqual(try String(contentsOfFile: hosts, encoding: .utf8), original + "\n")
         XCTAssertEqual(try String(contentsOfFile: hosts + ".before-brisa", encoding: .utf8), original)
+        // Windows line endings and a byte that is not text, as other tools leave them.
+        var odd = Data("127.0.0.1 localhost\r\n# caf".utf8)
+        odd.append(contentsOf: [0xE9, 13, 10])
+        try odd.write(to: URL(fileURLWithPath: hosts))
+        XCTAssertEqual(try run(BlockList(sites: ["example.com"])), 0)
+        XCTAssertEqual(plan.current().sites, ["example.com"], "What was blocked can always be seen and undone")
+        XCTAssertEqual(try run(BlockList()), 0)
+        XCTAssertEqual(FileManager.default.contents(atPath: hosts), odd)
         // A file edited by hand in the middle of the part of Brisa is left alone.
         let broken = original + "\n" + BlockPlan.begin + "\n0.0.0.0 a.com\n"
         try broken.write(toFile: hosts, atomically: true, encoding: .utf8)
@@ -122,6 +130,13 @@ final class ReachTests: XCTestCase {
         let middle = "[mcp_servers.brisa]\ncommand = \"/old\"\n[mcp_servers.brisa.env]\nA = \"1\"\n[tools]\nz = 1\n"
         XCTAssertEqual(Connector.codex.state(middle, program: program), .moved)
         XCTAssertEqual(try Connector.codex.removing(middle), "[tools]\nz = 1\n")
+        // The comment is about the next table, so it stays.
+        let noted = "[mcp_servers.brisa]\ncommand = \"/old\"\n\n# about tools\n[tools]\nz = 1\n"
+        XCTAssertEqual(try Connector.codex.removing(noted), "\n# about tools\n[tools]\nz = 1\n")
+        // A second table with the same name would make the whole file invalid.
+        for closed in ["mcp_servers = { a = { command = \"x\" } }\n", "mcp_servers.brisa = { command = \"x\" }\n"] {
+            XCTAssertThrowsError(try Connector.codex.adding(closed, program: program), closed)
+        }
     }
 
     // MARK: Chat
@@ -222,7 +237,7 @@ final class ReachTests: XCTestCase {
         XCTAssertThrowsError(try Chat.codexAnswer(""))
         // As the tool writes it, version 0.180, without an account.
         XCTAssertThrowsError(try Chat.codexAnswer("", errors: "WARNING: x\nError: Not logged in. Run `codex login` or set CODEX_API_KEY.\n")) {
-            XCTAssertTrue(($0 as? Chat.Failure)?.text.contains("Sign in") == true)
+            XCTAssertTrue(($0 as? Chat.Failure)?.text.contains("signed out") == true)
         }
         XCTAssertThrowsError(try Chat.codexAnswer("", errors: "Error: unexpected argument '--x' found")) {
             XCTAssertEqual(($0 as? Chat.Failure)?.text, "Codex stopped. unexpected argument '--x' found")

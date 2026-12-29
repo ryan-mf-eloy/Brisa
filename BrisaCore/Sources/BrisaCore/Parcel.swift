@@ -22,16 +22,21 @@ public enum Parcel: Sendable, Equatable {
         }
     }
 
+    /// Asks for the list with owners as numbers: a name with a space would move the columns.
+    public static let listing = ["--numeric-owner", "-tvf"]
+
     /// How much is inside, from the list of the tool, before anything is written. A small file can hold a huge one.
     public static func fits(_ list: String, room: Int64) -> Bool {
         var files = 0
         var bytes: Int64 = 0
-        for line in list.split(separator: "\n") {
+        for line in list.split(whereSeparator: \.isNewline) {
+            // Mode, links, number of the owner, number of the group, size. Anything else is not a list to trust.
             let parts = line.split(separator: " ", maxSplits: 5, omittingEmptySubsequences: true)
-            guard parts.count > 5 else { continue }
+            guard parts.count > 5, Int64(parts[2]) != nil, Int64(parts[3]) != nil, let size = Int64(parts[4]), size >= 0 else { return false }
             files += 1
-            bytes += max(0, Int64(parts[4]) ?? 0)
-            if files > mostFiles || bytes > min(mostBytes, room / 2) { return false }
+            let sum = bytes.addingReportingOverflow(size)
+            bytes = sum.partialValue
+            if sum.overflow || files > mostFiles || bytes > min(mostBytes, room / 2) { return false }
         }
         return files > 0
     }

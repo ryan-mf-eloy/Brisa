@@ -109,6 +109,8 @@ enum MenuValue: String, CaseIterable, Identifiable {
         #endif
     }
 
+    func applicationWillTerminate(_ notification: Notification) { Engine.shared.guardian.leave() }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         !Preference.staysInMenuBar
     }

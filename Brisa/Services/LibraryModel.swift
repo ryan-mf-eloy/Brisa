@@ -6,6 +6,8 @@ import os
 // Values captured on the main actor. No NSWorkspace objects cross into the scanner.
 struct AppPolicy: Sendable {
     let active: Set<String>
+    /// The ones that Brisa may ask to quit. The others go on in the background whatever happens to their cache.
+    let askable: Set<String>
     let paths: Set<String>
     /// Every folder with an open app somewhere inside.
     let parents: Set<String>
@@ -13,6 +15,7 @@ struct AppPolicy: Sendable {
     @MainActor init(caches: String) {
         let running = NSWorkspace.shared.runningApplications
         active = Set(running.compactMap { $0.bundleIdentifier?.lowercased() })
+        askable = Set(running.filter(Self.asks).compactMap { $0.bundleIdentifier?.lowercased() })
         let paths = Set(running.compactMap { $0.bundleURL?.path })
         self.paths = paths
         var parents = Set<String>()
@@ -41,7 +44,8 @@ struct AppPolicy: Sendable {
         if path.hasPrefix(caches + "/"), let folder = path.dropFirst(caches.count + 1).split(separator: "/").first
         {
             let key = folder.lowercased()
-            return active.contains { Self.owns($0, key) } ? .open : .free
+            if askable.contains(where: { Self.owns($0, key) }) { return .open }
+            return active.contains { Self.owns($0, key) } ? .used : .free
         }
         // Removing a synchronized file here also removes it from the other devices.
         let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.isUbiquitousItemKey])
@@ -50,20 +54,31 @@ struct AppPolicy: Sendable {
 
     static func owns(_ app: String, _ cache: String) -> Bool { cache == app || cache.hasPrefix(app + ".") }
 
-    /// Open apps that hold something of the list. The ones of macOS itself never quit because of a cache.
-    @MainActor static func holders(of items: [Entry]) -> [NSRunningApplication] {
+    /// Apps with a place in the Dock, and menu bar apps that did not come with macOS.
+    @MainActor private static func asks(_ app: NSRunningApplication) -> Bool {
+        let id = app.bundleIdentifier?.lowercased() ?? ""
+        guard app.processIdentifier != ProcessInfo.processInfo.processIdentifier, id != "com.apple.finder" else { return false }
+        return app.activationPolicy == .regular || (app.activationPolicy == .accessory && !id.hasPrefix("com.apple."))
+    }
+
+    /// Open apps that hold something of the list, to be asked to quit. The ones of macOS itself never quit because of a
+    /// cache.
+    /// - Parameter root: the folder of caches, where the first name below is the one of the app.
+    @MainActor static func holders(of items: [Entry], caches root: String) -> [NSRunningApplication] {
         let bundles = items.filter { $0.kind != .file }.map(\.path)
-        let caches = Set(items.map { $0.origin.lowercased() }.filter { !$0.isEmpty })
+        let caches = Set(
+            items.compactMap { item -> String? in
+                guard item.path.hasPrefix(root + "/") else { return nil }
+                return item.path.dropFirst(root.count + 1).split(separator: "/").first?.lowercased()
+            })
         guard !bundles.isEmpty || !caches.isEmpty else { return [] }
         return NSWorkspace.shared.runningApplications.filter { app in
             let id = app.bundleIdentifier?.lowercased() ?? ""
-            let apple = id.hasPrefix("com.apple.")
-            guard app.processIdentifier != ProcessInfo.processInfo.processIdentifier, id != "com.apple.finder",
-                app.activationPolicy == .regular || (app.activationPolicy == .accessory && !apple)
-            else { return false }
             let path = app.bundleURL?.path ?? ""
-            return bundles.contains { path == $0 || path.hasPrefix($0 + "/") }
-                || (!id.isEmpty && caches.contains { owns(id, $0) })
+            let own = app.processIdentifier == ProcessInfo.processInfo.processIdentifier || id == "com.apple.finder"
+            // An app that goes away has to end, even one without a window.
+            if !own && bundles.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) { return true }
+            return asks(app) && !id.isEmpty && caches.contains { owns(id, $0) }
         }
     }
 }
@@ -396,7 +411,7 @@ final class LibraryModel {
         moveTotal = review.items.count
         moveName = ""
         let policy = LivePolicy(caches: review.scope.caches)
-        let holders = AppPolicy.holders(of: review.items).map(\.processIdentifier)
+        let holders = AppPolicy.holders(of: review.items, caches: review.scope.caches).map(\.processIdentifier)
         // Enough updates for a smooth bar without flooding the interface in large batches.
         let step = max(1, review.items.count / 500)
         let work = Task.detached(priority: .userInitiated) { [weak self] in

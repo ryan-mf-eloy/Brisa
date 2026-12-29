@@ -2,7 +2,7 @@ import FileProbe
 import Foundation
 
 /// What only the running system knows about an item.
-public enum ItemState: Sendable { case free, open, synced, blocked }
+public enum ItemState: Sendable { case free, open, used, synced, blocked }
 public typealias ItemCheck = @Sendable (String, Kind) -> ItemState
 public protocol FileScanning: Sendable {
     func scan(
@@ -54,6 +54,7 @@ private final class Walker {
     }
 
     func walk() throws {
+        info.started = Date()
         for path in ["/", scope.home] {
             let fd = br_root(path)
             if fd >= 0 {
@@ -228,7 +229,7 @@ private final class Walker {
         let incomplete = info.skipped != before || Task.isCancelled
         let cache = path.hasPrefix(scope.caches + "/") && kind != .directory
         var verdict = CleanupPolicy.judge(
-            path, meta, kind: kind, empty: empty, cache: cache, scope: scope, writable: br_writable(fd, name) != 0,
+            path, meta, kind: kind, empty: empty, cache: cache, scope: scope, writable: br_writable(fd) != 0,
             project: project)
         if !verdict.care.blocks {
             if incomplete && kind != .application {
@@ -239,6 +240,7 @@ private final class Walker {
                 switch allowed(path, kind) {
                 case .free: break
                 case .open: verdict.care = .open
+                case .used: if [.none, .unknown].contains(verdict.care) { verdict.care = .used }
                 case .synced: verdict = (.high, .synced)
                 case .blocked: verdict = (.protected, .system)
                 }
@@ -247,7 +249,8 @@ private final class Walker {
         try add(
             id, parent, path, meta, kind, bytes, empty && (kind == .file || kind == .directory), cache, verdict,
             incomplete)
-        return (bytes, verdict.care.blocks)
+        // An item that only cannot leave its folder goes with the folder. The others hold everything above them.
+        return (bytes, verdict.care.blocks && verdict.care != .closed)
     }
 
     private func add(

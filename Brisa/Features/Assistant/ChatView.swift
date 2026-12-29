@@ -15,7 +15,6 @@ struct ChatView: View {
     @Environment(\.still) private var still
     @State private var choosing = false
     @State private var showsReadings = false
-    @State private var subjects = Set(ReadingKind.allCases)
     @State private var ending: ProcessRow?
     @State private var copied: UUID?
     @FocusState private var typing: Bool
@@ -25,14 +24,14 @@ struct ChatView: View {
             monitor: monitor, heat: heat, network: network, library: library, guardian: guardian, speed: speed,
             blocker: blocker)
         return Briefing.readings(
-            ReadingKind.allCases.filter(subjects.contains).map { (subject: $0, lines: reader.lines($0)) },
+            ReadingKind.allCases.filter(talk.subjects.contains).map { (subject: $0, lines: reader.lines($0)) },
             home: NSHomeDirectory(), user: NSUserName())
     }
 
     var body: some View {
         Group {
-            if talk.provider == nil || choosing {
-                ChatSetup(done: talk.provider == nil ? nil : { choosing = false })
+            if talk.provider == nil || talk.lost || choosing {
+                ChatSetup(done: talk.provider == nil || talk.lost ? nil : { choosing = false })
             } else {
                 VStack(spacing: 14) {
                     if talk.messages.isEmpty { welcome } else { conversation }
@@ -262,9 +261,9 @@ struct ChatView: View {
             Text("Goes with each question").sectionTitle()
             FlowRow(spacing: 8) {
                 ForEach(ReadingKind.allCases) { subject in
-                    let on = subjects.contains(subject)
+                    let on = talk.subjects.contains(subject)
                     Button {
-                        if on { subjects.remove(subject) } else { subjects.insert(subject) }
+                        if on { talk.subjects.remove(subject) } else { talk.subjects.insert(subject) }
                     } label: {
                         HStack(spacing: 7) {
                             MarkBox(value: on ? .on : .off)
