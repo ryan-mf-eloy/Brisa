@@ -84,6 +84,12 @@ enum MenuValue: String, CaseIterable, Identifiable {
         if session && Preference.staysInMenuBar {
             DispatchQueue.main.async { Self.window?.close() }
         }
+        #if DEBUG
+            // The interface tests start from the same size, whatever the last window was.
+            if ProcessInfo.processInfo.environment["BRISA_TEST_HOME"] != nil {
+                DispatchQueue.main.async { Self.window?.fill(NSSize(width: 1200, height: 800)) }
+            }
+        #endif
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -99,6 +105,18 @@ enum MenuValue: String, CaseIterable, Identifiable {
         if shown { NSApp.activate() }
     }
 }
+
+#if DEBUG
+    extension NSWindow {
+        fileprivate func fill(_ wanted: NSSize) {
+            guard let area = (screen ?? NSScreen.main)?.visibleFrame else { return }
+            let size = NSSize(width: min(wanted.width, area.width), height: min(wanted.height, area.height))
+            setFrame(
+                NSRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2, width: size.width, height: size.height),
+                display: true)
+        }
+    }
+#endif
 
 /// Opening with the session is a setting of macOS, and it is macOS that knows whether it is on.
 @MainActor @Observable final class LoginItem {
