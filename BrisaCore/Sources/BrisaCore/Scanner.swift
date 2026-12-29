@@ -65,7 +65,7 @@ private final class Walker {
             info.path = root
             publish(info)
             if excluded.contains(where: { Scope.inside(root, $0) }) || cloud(root) {
-                info.issue(root, "Fora do disco local suportado")
+                info.issue(root, "Outside the supported local disk")
                 continue
             }
             let fd = br_root(root)
@@ -81,7 +81,7 @@ private final class Walker {
                 continue
             }
             guard devices.contains(meta.device), meta.offline == 0 else {
-                info.issue(root, "Volume externo ou item não disponível localmente")
+                info.issue(root, "External volume or item not stored on this Mac")
                 continue
             }
             guard try db.firstVisit(device: meta.device, inode: meta.inode) else { continue }
@@ -135,7 +135,7 @@ private final class Walker {
         while !Task.isCancelled, let pointer = br_next(stream, &code) {
             empty = false
             guard let name = String(validatingCString: pointer) else {
-                info.issue(path, "Nome não representável em UTF-8")
+                info.issue(path, "Name is not valid UTF-8")
                 continue
             }
             let child = path == "/" ? "/" + name : path + "/" + name
@@ -146,7 +146,7 @@ private final class Walker {
                 last = .now
             }
             if excluded.contains(child) || cloud(child) {
-                info.issue(child, "Volume especial ou conteúdo de nuvem")
+                info.issue(child, "Special volume or cloud content")
                 continue
             }
             var meta = BrisaStat()
@@ -157,7 +157,7 @@ private final class Walker {
             }
             guard meta.regular != 0 || meta.directory != 0 else { continue }
             guard devices.contains(meta.device), meta.offline == 0 else {
-                info.issue(child, "Outro volume ou arquivo não baixado")
+                info.issue(child, "Another volume or a file not downloaded")
                 continue
             }
             if meta.directory != 0 || meta.links > 1 {
@@ -209,7 +209,7 @@ private final class Walker {
                     (bytes, empty) = try traverse(
                         next, path, id, index: index && kind == .directory, project: project)
                 } else {
-                    info.issue(path, "Pasta alterada durante a leitura")
+                    info.issue(path, "Folder changed while being read")
                 }
             } else {
                 error(path, code: errno)

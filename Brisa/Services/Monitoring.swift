@@ -36,7 +36,7 @@ struct SystemProbe: SystemMetricsProviding {
                 wired: s.wired, compressed: s.compressed, page: s.page, total: total) : nil
         return Reading(ticks: ticks, ram: ram, total: total, pressure: Self.pressure(Int(s.pressure)))
     }
-    static func pressure(_ value: Int) -> String? { [1: "Normal", 2: "Atenção", 4: "Crítica"][value] }
+    static func pressure(_ value: Int) -> String? { [1: "Normal", 2: "Warning", 4: "Critical"][value] }
 
     func volume() -> Volume? {
         let url = FileManager.default.homeDirectoryForCurrentUser
@@ -62,7 +62,7 @@ struct ProcessRow: Identifiable, Sendable {
     let bytes: Int64
     let seconds: Double
     var name: String
-    var group = "Segundo plano"
+    var group = "Background"
     var appID: String?
     var cpu: Double?
     var consecutive = 0
@@ -229,11 +229,11 @@ final class Monitor {
                     row.consecutive = last.consecutive + 1
                 }
             }
-            if row.uid != getuid() { row.group = "Sistema / outros" }
+            if row.uid != getuid() { row.group = "System" }
             if let app = apps[row.id.pid] {
                 row.name = app.localizedName ?? row.name
                 row.appID = app.bundleIdentifier
-                if app.activationPolicy == .regular { row.group = "Aplicativos" }
+                if app.activationPolicy == .regular { row.group = "Apps" }
                 row.mayQuit = eligible(app, row)
             }
             return row
@@ -253,19 +253,19 @@ final class Monitor {
 
     func quit(_ row: ProcessRow) async {
         guard let app = application(row), eligible(app, row), row.mayQuit else {
-            message = "O processo mudou ou não pode ser encerrado."
+            message = "The process changed or cannot be quit."
             return
         }
         guard app.terminate() else {
-            message = "O aplicativo recusou o pedido."
+            message = "The app refused to quit."
             return
         }
-        message = "Pedido enviado. Confira se há documentos para salvar."
+        message = "Asked to quit. Check for unsaved documents."
         try? await Task.sleep(for: .seconds(2))
         message =
             app.isTerminated
-            ? "\(row.name) foi encerrado."
-            : "Ainda aberto. O aplicativo pode aguardar confirmação ou ter recusado o pedido."
+            ? "\(row.name) quit."
+            : "Still open. It may be waiting for you or refused to quit."
         await refreshProcesses()
         let shown = message
         try? await Task.sleep(for: .seconds(8))

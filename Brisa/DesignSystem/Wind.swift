@@ -32,14 +32,32 @@ struct WindLine: Shape {
         }
         return path
     }
+
+    /// Where something carried by the line is, from 0 at the start to 1 at the end of the whole turn.
+    func point(at position: Double, in size: CGSize) -> CGPoint {
+        let radius = max(1, (size.height - width) / 2 - inset)
+        let center = CGPoint(x: size.width - size.height / 2, y: size.height / 2)
+        let start = min(center.x, lead + width / 2)
+        let straight = center.x - start
+        let turn = radius * CGFloat(Self.turn) * .pi / 180
+        let distance = CGFloat(min(1, max(0, position))) * (straight + turn)
+        guard distance > straight else { return CGPoint(x: start + distance, y: center.y + radius) }
+        let angle = .pi / 2 - (distance - straight) / radius
+        return CGPoint(x: center.x + radius * cos(angle), y: center.y + radius * sin(angle))
+    }
 }
 
-/// A stretch of the line that travels along it. Used while the total is unknown.
+/// A stretch of the line that travels along it. Used while the total is unknown, and once after each new reading asked
+/// by the person.
 private struct Gust: Shape {
     let line: WindLine
-    let phase: Double
+    var phase: Double
+    var length = 0.4
+    var animatableData: Double {
+        get { phase }
+        set { phase = newValue }
+    }
     func path(in rect: CGRect) -> Path {
-        let length = 0.4
         let head = phase * (1 + length)
         return line.path(in: rect).trimmedPath(from: max(0, head - length), to: min(1, head))
     }
@@ -58,9 +76,12 @@ struct WindTrack: Identifiable {
 struct WindGauge<Center: View>: View {
     let tracks: [WindTrack]
     var lead: CGFloat = 146
+    /// A gust runs along the lines each time this number changes.
+    var pulse = 0
     @ViewBuilder let center: () -> Center
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var shown = false
+    @State private var gust = 1.0
     @State private var hovered: String?
 
     var body: some View {
@@ -84,6 +105,11 @@ struct WindGauge<Center: View>: View {
         .onAppear {
             if still { shown = true } else { withAnimation(.smooth(duration: 0.9)) { shown = true } }
         }
+        .onChange(of: pulse) { _, _ in
+            guard !still else { return }
+            gust = 0
+            withAnimation(.easeInOut(duration: 1.1)) { gust = 1 }
+        }
     }
 
     private func line(_ track: WindTrack, inset: CGFloat, width: CGFloat, size: CGSize) -> some View {
@@ -98,6 +124,7 @@ struct WindGauge<Center: View>: View {
             full.stroke(Ink.track, style: style)
             shape.stroke(
                 LinearGradient(colors: [color.opacity(0), color], startPoint: start, endPoint: end), style: style)
+            Gust(line: shape, phase: gust, length: 0.22).stroke(Ink.text.opacity(gust < 1 ? 0.5 : 0), style: style)
         }
         .opacity(hovered == nil || hovered == track.id ? 1 : 0.28)
         .animation(still ? nil : .smooth(duration: 0.7), value: fraction)
@@ -108,9 +135,9 @@ struct WindGauge<Center: View>: View {
     @ViewBuilder private func row(_ track: WindTrack) -> some View {
         let label = HStack(spacing: 9) {
             Circle().fill(track.value == nil ? Ink.muted.opacity(0.5) : track.color).frame(width: 8, height: 8)
-            Text(track.id).secondaryText()
+            Text(track.id).font(Face.text(14, .medium)).foregroundStyle(Ink.muted)
             Spacer(minLength: 4)
-            Text(track.text).font(.system(size: 15, weight: .semibold, design: .rounded)).monospacedDigit()
+            Text(track.text).font(Face.display(17)).monospacedDigit()
         }.lineLimit(1).frame(width: lead - 12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         if let action = track.action {
@@ -120,12 +147,6 @@ struct WindGauge<Center: View>: View {
         } else {
             label.accessibilityElement(children: .combine)
         }
-    }
-}
-
-extension WindGauge where Center == EmptyView {
-    init(tracks: [WindTrack], lead: CGFloat = 146) {
-        self.init(tracks: tracks, lead: lead, center: { EmptyView() })
     }
 }
 
@@ -151,23 +172,25 @@ struct WindRest: View {
     }
 }
 
-/// The logo in motion. It fills as the work advances, or blows continuously while the total is unknown.
+/// The logo in motion. It fills as the work advances, or blows continuously while the total is unknown. Small leaves
+/// travel on the lines: they are drawn to the center, where the symbol says what happens to them.
 struct WindProgress: View {
     var fraction: Double?
+    var symbol = "magnifyingglass"
     @Environment(\.accessibilityReduceMotion) private var still
+    private static let leaves = 11
 
     var body: some View {
         GeometryReader { geo in
-            let width = geo.size.height * 0.075
+            let size = geo.size
+            let width = size.height * 0.075
             let style = StrokeStyle(lineWidth: width, lineCap: .round)
             // Half the usual rate already looks fluid and leaves the processor to the work itself.
-            TimelineView(.animation(minimumInterval: 1 / 30, paused: still || fraction != nil)) { clock in
+            TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { clock in
                 let time = clock.date.timeIntervalSinceReferenceDate
-                ZStack {
+                ZStack(alignment: .topLeading) {
                     ForEach(0..<3, id: \.self) { index in
-                        let line = WindLine(
-                            fraction: 1, inset: CGFloat(2 - index) * geo.size.height * 0.15, width: width,
-                            lead: CGFloat([1, 0, 2][index]) * geo.size.height * 0.16)
+                        let line = line(index, size, width)
                         line.stroke(Ink.track, style: style)
                         if let fraction {
                             line.trim(from: 0, to: min(1, max(0, fraction))).stroke(Ink.pink, style: style)
@@ -179,8 +202,33 @@ struct WindProgress: View {
                             Gust(line: line, phase: phase).stroke(Ink.pink, style: style)
                         }
                     }
+                    if !still { ForEach(0..<Self.leaves, id: \.self) { leaf($0, time, size, width) } }
+                    Image(systemName: symbol).font(.system(size: size.height * 0.11, weight: .semibold))
+                        .foregroundStyle(Ink.text)
+                        .scaleEffect(still ? 1 : 1 + 0.07 * sin(time * 4.2))
+                        .frame(width: size.height, height: size.height).offset(x: size.width - size.height)
                 }
             }
         }.accessibilityHidden(true)
+    }
+
+    private func line(_ index: Int, _ size: CGSize, _ width: CGFloat) -> WindLine {
+        WindLine(
+            fraction: 1, inset: CGFloat(2 - index) * size.height * 0.15, width: width,
+            lead: CGFloat([1, 0, 2][index]) * size.height * 0.16)
+    }
+
+    private func leaf(_ number: Int, _ time: Double, _ size: CGSize, _ width: CGFloat) -> some View {
+        let seed = Double(number) * 0.618
+        let speed = 3.0 + (seed * 7).truncatingRemainder(dividingBy: 1.4)
+        let phase = (time / speed + seed).truncatingRemainder(dividingBy: 1)
+        // Slow at first, then taken by the turn.
+        let position = phase * phase * (3 - 2 * phase)
+        let point = line(number % 3, size, width).point(at: position, in: size)
+        let fade = min(1, phase * 6) * min(1, (1 - phase) * 5)
+        let side = width * 0.42
+        return RoundedRectangle(cornerRadius: side * 0.3).fill(Ink.text).frame(width: side, height: side)
+            .rotationEffect(.degrees(phase * 420 + seed * 90)).opacity(fade * 0.95)
+            .offset(x: point.x - side / 2, y: point.y - side / 2)
     }
 }

@@ -75,7 +75,7 @@ public struct TrashService: Sendable {
     ) -> [Outcome] {
         guard confirmed && (!review.hasApps || appsConfirmed) else { return [] }
         return review.items.enumerated().map { index, item in
-            if stop() { return Outcome(item, .stopped, failure: "Não processado. Você interrompeu o envio.") }
+            if stop() { return Outcome(item, .stopped, failure: "Not processed. You stopped the cleanup.") }
             progress(index, item)
             return validateAndMove(item, in: review.scope)
         }
@@ -84,57 +84,57 @@ public struct TrashService: Sendable {
     private func validateAndMove(_ item: Entry, in scope: Scope) -> Outcome {
         func refuse(_ reason: String) -> Outcome { Outcome(item, .refused, failure: reason) }
         let parent = br_root((item.path as NSString).deletingLastPathComponent)
-        guard parent >= 0 else { return refuse("A pasta não está disponível ou o caminho mudou.") }
+        guard parent >= 0 else { return refuse("The folder is not available or its path changed.") }
         defer { close(parent) }
         let name = item.name
         func problem() -> String? {
             var meta = BrisaStat()
             let status = br_info(parent, name, &meta)
             guard status == 0 else {
-                return status == ENOENT ? "O item não existe mais neste local." : explain(status) + "."
+                return status == ENOENT ? "The item is no longer here." : explain(status) + "."
             }
             guard (item.kind == .file ? meta.regular : meta.directory) != 0,
                 meta.device == item.device, meta.inode == item.inode
-            else { return "Outro item ocupou este caminho depois da análise." }
+            else { return "Another item took this path after the scan." }
             guard meta.owner == item.owner, meta.modified == item.modified, meta.changed == item.changed,
                 meta.bytes == item.logical, meta.links == item.links
-            else { return "O item foi alterado depois da análise. Analise novamente para revisá-lo." }
+            else { return "The item changed after the scan. Scan again to review it." }
             let risk = CleanupPolicy.risk(
                 item.path, meta, kind: item.kind, empty: item.empty,
                 cache: item.cache, scope: scope, writable: br_writable(parent, name) != 0, project: item.project)
-            return risk == item.risk ? nil : "O item está protegido ou sem permissão de remoção."
+            return risk == item.risk ? nil : "The item is protected or cannot be removed."
         }
-        guard item.canSelect else { return refuse("O item está protegido.") }
+        guard item.canSelect else { return refuse("The item is protected.") }
         if let reason = problem() { return refuse(reason) }
         guard allowed(item.path, item.kind) else {
             return refuse(
                 item.kind == .application
-                    ? "O aplicativo está aberto ou não pode ser identificado com segurança. Feche-o e tente de novo."
-                    : "O item está em uso por um aplicativo aberto ou é sincronizado com a nuvem.")
+                    ? "The app is open or not identified. Close it and try again."
+                    : "The item is used by an open app or synced with the cloud.")
         }
         if item.kind == .directory {
             let child = br_child(parent, name)
-            guard child >= 0 else { return refuse("A pasta não está acessível.") }
+            guard child >= 0 else { return refuse("The folder is not accessible.") }
             defer { close(child) }
             guard let stream = br_stream(child) else {
-                return refuse("Não foi possível confirmar que a pasta está vazia.")
+                return refuse("Could not confirm that the folder is empty.")
             }
             defer { closedir(stream) }
             var code: Int32 = 0
             guard br_next(stream, &code) == nil && code == 0 else {
-                return refuse("A pasta deixou de estar vazia ou está inacessível.")
+                return refuse("The folder is no longer empty or accessible.")
             }
         }
         let url = URL(fileURLWithPath: item.path, isDirectory: item.kind != .file)
         // Reopen from the original path immediately before handing the URL to the system.
         let current = br_root((item.path as NSString).deletingLastPathComponent)
-        guard current >= 0 else { return refuse("O caminho mudou.") }
+        guard current >= 0 else { return refuse("The path changed.") }
         defer { close(current) }
         var original = BrisaStat()
         var now = BrisaStat()
         guard br_info(parent, nil, &original) == 0, br_info(current, nil, &now) == 0,
             original.device == now.device, original.inode == now.inode, problem() == nil
-        else { return refuse("O caminho mudou durante a verificação.") }
+        else { return refuse("The path changed during the check.") }
         do {
             return Outcome(item, .moved, trashed: try move(url))
         } catch {
@@ -144,16 +144,16 @@ public struct TrashService: Sendable {
     }
 
     static func message(for error: Error, kind: Kind) -> String {
-        let base = "Nada foi apagado. "
+        let base = "Nothing was deleted. "
         switch (error as? CocoaError)?.code {
         case .fileWriteNoPermission, .fileReadNoPermission:
-            return base + "O macOS não permitiu mover este item. Em Privacidade e Segurança, confira "
-                + (kind == .application ? "Gerenciamento de Apps." : "Arquivos e Pastas.")
-        case .fileNoSuchFile, .fileReadNoSuchFile: return base + "O item não existe mais neste local."
-        case .fileWriteOutOfSpace: return base + "Não há espaço livre para concluir a operação."
-        case .fileWriteVolumeReadOnly: return base + "O volume aceita somente leitura."
-        case .featureUnsupported: return base + "Este volume não oferece Lixeira."
-        default: return base + "O sistema recusou o envio à Lixeira. " + error.localizedDescription
+            return base + "macOS did not allow it. In Privacy & Security, check "
+                + (kind == .application ? "App Management." : "Files and Folders.")
+        case .fileNoSuchFile, .fileReadNoSuchFile: return base + "The item is no longer here."
+        case .fileWriteOutOfSpace: return base + "There is not enough free space."
+        case .fileWriteVolumeReadOnly: return base + "The volume is read-only."
+        case .featureUnsupported: return base + "This volume has no Trash."
+        default: return base + "The system refused to move it to the Trash. " + error.localizedDescription
         }
     }
 
@@ -162,7 +162,7 @@ public struct TrashService: Sendable {
         guard outcome.canRestore, let trashed = outcome.trashed else { return outcome }
         let item = outcome.item
         func keep(_ reason: String) -> Outcome {
-            Outcome(item, .moved, failure: reason + " O item continua na Lixeira.", trashed: trashed)
+            Outcome(item, .moved, failure: reason + " The item is still in the Trash.", trashed: trashed)
         }
         let bin = br_root(trashed.deletingLastPathComponent().path)
         defer { if bin >= 0 { close(bin) } }
@@ -172,20 +172,20 @@ public struct TrashService: Sendable {
         var meta = BrisaStat()
         switch br_info(source, name, &meta) {
         case 0: break
-        case ENOENT: return Outcome(item, .moved, failure: "O item não está mais na Lixeira.", trashed: nil)
-        case EACCES, EPERM: return keep("O macOS não permitiu ler a Lixeira. Abra-a e use Colocar de Volta.")
+        case ENOENT: return Outcome(item, .moved, failure: "The item is no longer in the Trash.", trashed: nil)
+        case EACCES, EPERM: return keep("macOS did not allow reading the Trash. Open it and use Put Back.")
         case let code: return keep(explain(code) + ".")
         }
         guard meta.device == item.device, meta.inode == item.inode else {
-            return keep("O arquivo na Lixeira não é o mesmo que foi enviado.")
+            return keep("The file in the Trash is not the one that was sent.")
         }
         let parent = br_root((item.path as NSString).deletingLastPathComponent)
-        guard parent >= 0 else { return keep("A pasta original não está disponível.") }
+        guard parent >= 0 else { return keep("The original folder is not available.") }
         defer { close(parent) }
         switch br_rename(source, name, parent, item.name) {
         case 0: return Outcome(item, .restored)
-        case EEXIST: return keep("Já existe outro item no local original.")
-        case EACCES, EPERM: return keep("O macOS não permitiu mover o item. Abra a Lixeira e use Colocar de Volta.")
+        case EEXIST: return keep("Another item is already in the original place.")
+        case EACCES, EPERM: return keep("macOS did not allow moving the item. Open the Trash and use Put Back.")
         case let code: return keep(explain(code) + ".")
         }
     }

@@ -51,10 +51,10 @@ final class SensorTests: XCTestCase {
         let labels = SensorCatalog.labels(
             controller: ["TC2C", "TC1C", "TC0P", "TC0p", "TB0T"],
             events: ["gas gauge battery", "gas gauge battery", "PMU tcal", "PMU tdie1"], appleSilicon: false)
-        XCTAssertEqual(labels.filter { $0.key.hasSuffix("C") }.map(\.name), ["Núcleo 1", "Núcleo 2"])
-        XCTAssertEqual(labels.first { $0.key == "TC0P" }?.name, "Processador, proximidade")
+        XCTAssertEqual(labels.filter { $0.key.hasSuffix("C") }.map(\.name), ["Core 1", "Core 2"])
+        XCTAssertEqual(labels.first { $0.key == "TC0P" }?.name, "Processor proximity")
         XCTAssertFalse(labels.contains { $0.key == "TC0p" || $0.key == "PMU tcal" })
-        XCTAssertEqual(labels.filter { $0.source == .hid && $0.part == .battery }.map(\.name), ["Bateria 1", "Bateria 2"])
+        XCTAssertEqual(labels.filter { $0.source == .hid && $0.part == .battery }.map(\.name), ["Battery 1", "Battery 2"])
         XCTAssertEqual(Set(labels.map(\.id)).count, labels.count)
     }
 
@@ -81,7 +81,7 @@ final class SensorTests: XCTestCase {
 
     func testFansKeepOnlyPossibleValues() {
         XCTAssertEqual(Fan(id: 0, rpm: 1800, slowest: 1200, fastest: 5900)?.limits, 1200...5900)
-        XCTAssertEqual(Fan(id: 1, rpm: 0, slowest: nil, fastest: nil)?.name, "Ventoinha 2")
+        XCTAssertEqual(Fan(id: 1, rpm: 0, slowest: nil, fastest: nil)?.name, "Fan 2")
         XCTAssertNil(Fan(id: 0, rpm: 1800, slowest: 5900, fastest: 1200)?.limits)
         XCTAssertNil(Fan(id: 0, rpm: nil, slowest: 1200, fastest: 5900))
         XCTAssertNil(Fan(id: 0, rpm: 65_535, slowest: 1200, fastest: 5900))

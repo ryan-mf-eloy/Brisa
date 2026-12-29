@@ -41,26 +41,18 @@ public enum Metrics {
 public enum RouteState: Sendable {
     case available, offline, requiresConnection, unknown
 
+    /// One short sentence about what the current route means, only from what was observed.
     public func guidance(expensive: Bool, constrained: Bool, dns: Bool) -> [String] {
         switch self {
-        case .unknown: return ["O sistema ainda não informou a rota padrão."]
-        case .offline: return ["Não há uma rota disponível. Confira o Wi-Fi ou o cabo nos Ajustes de Rede."]
-        case .requiresConnection:
-            return ["A rota depende de uma conexão. Verifique se a rede exige autenticação ou ativação."]
+        case .unknown: return ["macOS has not reported a default route yet."]
+        case .offline: return ["Check Wi-Fi or the cable."]
+        case .requiresConnection: return ["This network may need a sign-in or activation."]
         case .available:
             var tips = [String]()
-            if constrained { tips.append("Economia de dados ativa. Adie sincronizações grandes, se possível.") }
-            if expensive {
-                tips.append(
-                    "O sistema indica uma rede de custo elevado. Considere outra conexão antes de grandes downloads."
-                )
-            }
-            if !dns {
-                tips.append(
-                    "A rota não indica suporte a DNS. Se sites não abrirem pelo nome, confira os ajustes de DNS com o responsável pela rede."
-                )
-            }
-            return tips.isEmpty ? ["Nenhuma restrição identificada na rota atual."] : tips
+            if constrained { tips.append("Low Data Mode is on. Large syncs may wait.") }
+            if expensive { tips.append("Metered network. Avoid large downloads.") }
+            if !dns { tips.append("No DNS on this route. Sites may not open by name.") }
+            return tips
         }
     }
 }

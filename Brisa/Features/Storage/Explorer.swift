@@ -10,6 +10,8 @@ struct Explorer: View {
     @State private var hover: Arc?
     @State private var highlighted: Entry?
     @State private var loading = true
+    /// The chart unrolls, like the wind around the logo, each time a folder opens.
+    @State private var reveal = 0.0
     @Environment(\.accessibilityReduceMotion) private var still
 
     private var parent: Int64 { model.trail.last?.id ?? 0 }
@@ -21,14 +23,14 @@ struct Explorer: View {
                 trail
                 Spacer(minLength: 12)
                 if let item = model.trail.last, model.canReview {
-                    Button("Revisar nesta pasta") { review(item) }.buttonStyle(ActionStyle(quiet: true))
+                    Button("Review this folder") { review(item) }.buttonStyle(ActionStyle(quiet: true))
                 }
-                SearchField(placeholder: "Buscar neste nível")
+                SearchField(placeholder: "Search this level")
             }.frame(height: 34)
             HStack(spacing: 32) {
                 Sunburst(
-                    arcs: arcs, total: total, name: model.trail.last?.name ?? "Tudo", hover: $hover,
-                    highlighted: highlighted, open: open
+                    arcs: arcs, total: total, name: model.trail.last?.name ?? "Everything", reveal: reveal,
+                    hover: $hover, highlighted: highlighted, open: open
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 list.frame(maxWidth: .infinity)
@@ -44,7 +46,14 @@ struct Explorer: View {
                 let segments = try await index.arcs(parent: parent, total: total)
                 guard !Task.isCancelled else { return }
                 page = loaded
-                withAnimation(still ? nil : .smooth(duration: 0.35)) { arcs = segments }
+                let same = arcs.map { $0.entry?.id } == segments.map { $0.entry?.id }
+                arcs = segments
+                if !same && !still {
+                    reveal = 0
+                    withAnimation(Motion.reveal) { reveal = 1 }
+                } else {
+                    reveal = 1
+                }
                 loading = false
             } catch {
                 if !Task.isCancelled {
@@ -64,13 +73,13 @@ struct Explorer: View {
                 Image(systemName: "arrow.up").font(.system(size: 12, weight: .semibold))
                     .frame(width: 28, height: 28).background(Ink.panel, in: Circle()).contentShape(Circle())
             }.buttonStyle(.plain).foregroundStyle(Ink.text).disabled(model.trail.isEmpty)
-                .opacity(model.trail.isEmpty ? 0.35 : 1).help("Subir um nível").accessibilityLabel("Subir")
+                .opacity(model.trail.isEmpty ? 0.35 : 1).help("Up one level").accessibilityLabel("Up")
                 .padding(.trailing, 4)
-            crumb("Início", last: model.trail.isEmpty) { navigate([]) }
+            crumb("Home", last: model.trail.isEmpty) { navigate([]) }
             if model.trail.count > 3 {
                 Text("›").foregroundStyle(Ink.muted)
                 crumb("…", last: false) { navigate(Array(model.trail.dropLast(3))) }
-                    .accessibilityLabel("Subir três níveis")
+                    .accessibilityLabel("Up three levels")
             }
             ForEach(model.trail.suffix(3)) { entry in
                 Text("›").foregroundStyle(Ink.muted)
@@ -82,7 +91,7 @@ struct Explorer: View {
     }
     private func crumb(_ name: String, last: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(name).font(.system(size: 13, weight: last ? .semibold : .regular))
+            Text(name).font(Face.text(14, last ? .bold : .regular))
                 .foregroundStyle(last ? Ink.text : Ink.muted).lineLimit(1).truncationMode(.middle)
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
@@ -91,13 +100,13 @@ struct Explorer: View {
     private var list: some View {
         VStack(spacing: 4) {
             if loading && page.items.isEmpty {
-                ProgressView("Lendo pasta…").controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+                ProgressView("Reading…").controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if page.count == 0 {
                 EmptyPane(
-                    symbol: "folder", title: router.search.isEmpty ? "Pasta sem itens visíveis" : "Nada encontrado aqui",
+                    symbol: "folder", title: router.search.isEmpty ? "Nothing to show" : "Nothing found",
                     text: router.search.isEmpty
-                        ? "Ela pode estar vazia ou ter sido ignorada na leitura."
-                        : "A busca considera só os nomes deste nível.")
+                        ? "This folder is empty or was skipped."
+                        : "The search looks at this level only.")
             } else {
                 ScrollView {
                     LazyVStack(spacing: 3) { ForEach(page.items) { row($0) } }
@@ -115,23 +124,23 @@ struct Explorer: View {
             } label: {
                 HStack(spacing: 10) {
                     Image(systemName: Fmt.icon(item)).foregroundStyle(color(item)).frame(width: 20)
-                    Text(item.name).lineLimit(1).truncationMode(.middle)
+                    Text(item.name).font(Face.text(13, .medium)).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 8)
-                    Text((item.incomplete ? "≥ " : "") + Fmt.bytes(item.bytes)).fontWeight(.medium).monospacedDigit()
+                    Text((item.incomplete ? "≥ " : "") + Fmt.bytes(item.bytes)).font(Face.text(13, .bold)).monospacedDigit()
                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(Ink.muted)
                         .opacity(item.kind == .directory ? 1 : 0)
                 }.frame(maxHeight: .infinity).contentShape(Rectangle())
             }.buttonStyle(.plain).help(item.path)
             Menu {
-                Button("Mostrar no Finder") { reveal(item) }
+                Button("Show in Finder") { show(item) }
                 if model.canReview && !item.reasons(model.query.criteria).isEmpty {
-                    Button("Ver na revisão") { review(item) }
+                    Button("Open in Cleanup") { review(item) }
                 }
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.muted)
                     .frame(width: 26, height: 26).contentShape(Rectangle())
             }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
-                .accessibilityLabel("Ações de " + item.name)
+                .accessibilityLabel("Actions for " + item.name)
         }
         .padding(.leading, 12).padding(.trailing, 6).frame(height: 38)
         .rowSurface(
@@ -164,7 +173,7 @@ struct Explorer: View {
             } catch { model.errorText = error.localizedDescription }
         }
     }
-    private func reveal(_ item: Entry) {
+    private func show(_ item: Entry) {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)])
     }
     private func review(_ item: Entry) {
@@ -178,6 +187,7 @@ private struct Sunburst: View {
     let arcs: [Arc]
     let total: Int64
     let name: String
+    let reveal: Double
     @Binding var hover: Arc?
     let highlighted: Entry?
     let open: (Entry) -> Void
@@ -195,10 +205,10 @@ private struct Sunburst: View {
                     }
                     ForEach(groups.keys.sorted(), id: \.self) { key in
                         if let group = groups[key], let arc = group.first {
-                            Rings(arcs: group).fill(color(arc).opacity(1 - Double(arc.level) * 0.2))
+                            Rings(arcs: group, reveal: reveal).fill(color(arc).opacity(1 - Double(arc.level) * 0.2))
                         }
                     }
-                    Rings(arcs: arcs).stroke(Ink.background, lineWidth: 2)
+                    Rings(arcs: arcs, reveal: reveal).stroke(Ink.background, lineWidth: 2)
                     if let focus = hover?.entry ?? highlighted,
                         let arc = arcs.first(where: { $0.entry?.id == focus.id })
                     {
@@ -216,15 +226,15 @@ private struct Sunburst: View {
                     .onTapGesture { point in if let item = hit(point, center, radius)?.entry { open(item) } }
                 VStack(spacing: 3) {
                     let part = hover?.bytes ?? highlighted?.bytes
-                    Figure(Fmt.bytes(part ?? total), size: max(15, min(30, radius * 0.15)))
-                    Text(hover != nil && hover?.entry == nil ? "Outros" : hover?.entry?.name ?? highlighted?.name ?? name)
+                    Figure(Fmt.bytes(part ?? total), size: max(16, min(36, radius * 0.17)))
+                    Text(hover != nil && hover?.entry == nil ? "Others" : hover?.entry?.name ?? highlighted?.name ?? name)
                         .secondaryText(12).lineLimit(2).multilineTextAlignment(.center).truncationMode(.middle)
                     if let part, total > 0 {
-                        Text(Fmt.percent(100 * Double(part) / Double(total))).font(.system(size: 12, weight: .semibold))
+                        Text(Fmt.percent(100 * Double(part) / Double(total))).font(Face.text(12, .bold))
                     }
                 }.frame(width: max(1, radius * Rings.hole * 1.62)).allowsHitTesting(false)
             }.accessibilityElement(children: .ignore).accessibilityLabel(
-                "Distribuição radial. " + Fmt.bytes(total) + ". Use a lista para navegar.")
+                "Chart of folder sizes, " + Fmt.bytes(total) + ". Use the list to navigate.")
         }
     }
 
@@ -255,14 +265,19 @@ private struct Rings: Shape {
     static let hole: CGFloat = 0.42
     static let band: CGFloat = 0.145
     let arcs: [Arc]
+    var reveal = 1.0
+    var animatableData: Double {
+        get { reveal }
+        set { reveal = newValue }
+    }
     func path(in rect: CGRect) -> Path {
         let radius = min(rect.width, rect.height) * 0.49
         let center = CGPoint(x: rect.midX, y: rect.midY)
         var output = Path()
         for arc in arcs {
             let inner = radius * (Self.hole + Self.band * CGFloat(arc.level))
-            let start = Angle.degrees(360 * arc.start - 90)
-            let end = Angle.degrees(360 * arc.end - 90)
+            let start = Angle.degrees(360 * arc.start * reveal - 90)
+            let end = Angle.degrees(360 * arc.end * reveal - 90)
             var path = Path()
             path.addArc(
                 center: center, radius: inner + radius * Self.band, startAngle: start, endAngle: end, clockwise: false)

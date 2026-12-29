@@ -5,22 +5,22 @@ public enum Kind: Int, Sendable, CaseIterable {
     case file, directory, application, package
     public var label: String {
         switch self {
-        case .file: "Arquivo"
-        case .directory: "Pasta"
-        case .application: "Aplicativo"
-        case .package: "Pacote"
+        case .file: "File"
+        case .directory: "Folder"
+        case .application: "App"
+        case .package: "Package"
         }
     }
 }
 
 public enum Category: String, CaseIterable, Sendable, Identifiable {
-    case all = "Todos"
-    case cache = "Cache em disco"
-    case empty = "Vazios"
-    case old = "Antigos"
-    case large = "Grandes"
-    case installer = "Instaladores"
-    case apps = "Aplicativos"
+    case all = "All"
+    case cache = "Cache"
+    case empty = "Empty"
+    case old = "Old"
+    case large = "Large"
+    case installer = "Installers"
+    case apps = "Apps"
     public var id: Self { self }
     /// Marking every page at once is offered only where the content is regenerable, empty or an installer.
     /// Personal files and applications are always chosen page by page.
@@ -31,9 +31,9 @@ public enum Risk: Int, Sendable, CaseIterable {
     case protected, moderate, high
     public var label: String {
         switch self {
-        case .protected: "Protegido"
-        case .moderate: "Atenção"
-        case .high: "Risco alto"
+        case .protected: "Protected"
+        case .moderate: "Caution"
+        case .high: "High risk"
         }
     }
 }
@@ -83,41 +83,41 @@ public struct Entry: Identifiable, Sendable, Equatable {
 
     public var impact: String {
         if !canSelect {
-            if incomplete { return "Leitura incompleta. Não é possível confirmar o conteúdo deste item." }
+            if incomplete { return "Not fully read, so it stays." }
             if links > 1 && kind == .file {
-                return "Arquivo com vários vínculos físicos. O espaço é contabilizado apenas uma vez."
+                return "Shares its space with another file."
             }
             if kind == .application {
-                return "App aberto, protegido, não gravável ou sem identificação segura. Confira no Finder."
+                return "This app is open, protected or not identified."
             }
             if project {
-                return "Faz parte de um projeto com controle de versão. O Brisa não remove itens de projetos."
+                return "Part of a version-controlled project."
             }
             let ext = (path as NSString).pathExtension.lowercased()
             if CleanupPolicy.sensitive.contains(ext) {
-                return "Pode guardar chaves ou credenciais. O Brisa não remove este tipo de arquivo."
+                return "May hold keys or credentials."
             }
             if CleanupPolicy.partial.contains(ext) {
-                return "Pode ser um download em andamento. Conclua ou cancele no aplicativo de origem."
+                return "May be a download in progress."
             }
-            if cache { return "Cache protegido, em uso ou sem origem reconhecida. Confira no Finder." }
-            return "Somente leitura. O local, o tipo, as permissões ou a sincronização com a nuvem impedem a remoção."
+            if cache { return "In use, protected or of unknown origin." }
+            return "Its location, type, permissions or cloud sync prevent removal."
         }
         if kind == .application {
-            return "O app deixará de estar instalado. Os dados associados serão preservados."
+            return "Uninstalls the app. Its data stays."
         }
-        if cache { return "O aplicativo pode recriar dados e precisar de novos downloads." }
-        if empty { return "Mesmo vazio, o item pode ter uma função. Confira sua origem." }
-        return "Pode conter dados pessoais. Tamanho e data não indicam que você deixou de precisar do item."
+        if cache { return "The app may download this again." }
+        if empty { return "Empty, but it may still have a purpose." }
+        return "May be personal. Check before removing."
     }
 }
 
 public struct Query: Sendable, Equatable {
     public enum Order: String, CaseIterable, Sendable {
-        case size = "Tamanho"
-        case name = "Nome"
-        case newest = "Recentes"
-        case oldest = "Antigos"
+        case size = "Size"
+        case name = "Name"
+        case newest = "Newest"
+        case oldest = "Oldest"
     }
     public var criteria = Criteria()
     public var category = Category.all
@@ -165,13 +165,13 @@ public struct ProgressInfo: Sendable {
 /// Plain explanations for system errors. `strerror` is not localized.
 func explain(_ code: Int32) -> String {
     switch code {
-    case EACCES, EPERM: "Acesso negado pelo macOS"
-    case ENOENT: "Local inexistente"
-    case ELOOP, ENOTDIR: "O caminho passa por um link, que o Brisa não segue"
-    case EMFILE, ENFILE: "Limite de pastas abertas atingido"
-    case ENAMETOOLONG: "Caminho longo demais"
-    case EIO: "Falha de leitura no disco"
-    default: "Erro \(code) do sistema"
+    case EACCES, EPERM: "Access denied by macOS"
+    case ENOENT: "Location not found"
+    case ELOOP, ENOTDIR: "The path goes through a link, which Brisa does not follow"
+    case EMFILE, ENFILE: "Too many open folders"
+    case ENAMETOOLONG: "Path too long"
+    case EIO: "Disk read error"
+    default: "System error \(code)"
     }
 }
 

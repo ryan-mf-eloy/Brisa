@@ -18,6 +18,7 @@ struct CleanupView: View {
     @State private var showFilters = false
     @State private var failure: String?
     @FocusState private var listFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var still
 
     private struct Request: Equatable {
         let filter: Query
@@ -41,11 +42,11 @@ struct CleanupView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            PageHeader(title: model.report.isEmpty ? "Revisar arquivos" : "Resultado da limpeza") {
+            PageHeader(title: "Cleanup") {
                 if model.canReview && model.report.isEmpty { toolbar }
             }
             if model.cleaning {
-                MoveProgress()
+                MoveProgress().entrance()
             } else if !model.report.isEmpty {
                 CleanupReport()
             } else if model.canReview {
@@ -53,12 +54,12 @@ struct CleanupView: View {
                 GeometryReader { geo in
                     let wide = geo.size.width >= 940
                     HStack(alignment: .top, spacing: wide ? 24 : 16) {
-                        filters.frame(width: wide ? 204 : 190)
-                        results.frame(maxWidth: .infinity, maxHeight: .infinity)
-                        detail.frame(width: wide ? 252 : 206).frame(maxHeight: .infinity).card()
+                        filters.frame(width: wide ? 210 : 186).entrance(1)
+                        results.frame(maxWidth: .infinity, maxHeight: .infinity).entrance(2)
+                        detail.frame(width: wide ? 256 : 210).frame(maxHeight: .infinity).card().entrance(3)
                     }
                 }
-                footer
+                footer.entrance(4)
             } else {
                 blocked
             }
@@ -116,42 +117,39 @@ struct CleanupView: View {
     @ViewBuilder private var blocked: some View {
         if model.busy {
             EmptyPane(
-                symbol: "internaldrive", title: "Análise em andamento",
-                text: "\(Fmt.items(model.status.visited)) examinados até agora. A revisão abre quando a análise terminar.",
-                tint: Ink.mint
+                symbol: "magnifyingglass", title: "Scanning",
+                text: "\(Fmt.items(model.status.visited)) so far. You can review when it ends.", tint: Ink.mint
             ) {
-                Button("Acompanhar análise") { router.go(.storage) }.buttonStyle(ActionStyle(primary: true))
+                Button("Follow") { router.go(.storage) }.buttonStyle(ActionStyle(primary: true))
             }
         } else if model.status.cancelled {
-            EmptyPane(
-                symbol: "stop.circle", title: "Análise cancelada",
-                text: "O resultado parcial serve só para consulta. Conclua uma análise para selecionar itens."
-            ) {
+            EmptyPane(symbol: "stop.circle", title: "Scan cancelled", text: "Finish a scan to choose what to clean.") {
                 again
             }
         } else if let error = model.errorText {
             EmptyPane(
-                symbol: "exclamationmark.triangle", title: "A análise não foi concluída", text: error, tint: Ink.coral
+                symbol: "exclamationmark.triangle", title: "The scan did not finish", text: error, tint: Ink.coral
             ) {
                 again
             }
         } else {
             EmptyPane(
-                symbol: "internaldrive", title: "Comece analisando o disco",
-                text: "A análise encontra caches, instaladores, itens vazios, grandes e antigos. Nenhum arquivo é movido até você revisar e confirmar."
+                symbol: "internaldrive", title: "Start with a scan",
+                text: "It finds caches, installers and large, old or empty items."
             ) {
-                Button("Ir para Armazenamento") { router.go(.storage) }.buttonStyle(ActionStyle(primary: true))
+                Button("Go to Storage") { router.go(.storage) }.buttonStyle(ActionStyle(primary: true))
+                    .accessibilityIdentifier("go-storage")
             }
         }
     }
 
     private var again: some View {
         HStack(spacing: 10) {
-            Button("Analisar novamente") {
+            Button("Scan again") {
                 model.scan()
                 router.go(.storage)
-            }.buttonStyle(ActionStyle(primary: true))
-            Button("Escolher locais") { router.go(.storage) }.buttonStyle(ActionStyle())
+            }.buttonStyle(ActionStyle(primary: true)).accessibilityIdentifier("scan-again")
+            Button("Choose folders") { router.go(.storage) }.buttonStyle(ActionStyle())
         }
     }
 
@@ -159,17 +157,19 @@ struct CleanupView: View {
         if let failure { Note(failure, symbol: "exclamationmark.triangle", tint: Ink.coral) }
         TimelineView(.periodic(from: .now, by: 60)) { clock in
             if model.isStale(at: clock.date) {
-                HStack {
-                    Note("Análise feita às \(Fmt.time(model.status.finished)). O disco pode ter mudado.", symbol: "clock")
-                    Button("Analisar novamente") {
+                HStack(spacing: 10) {
+                    Chip("Scanned at " + Fmt.time(model.status.finished), symbol: "clock", tint: Ink.gold)
+                    Button("Scan again") {
                         model.scan()
                         router.go(.storage)
-                    }.buttonStyle(ActionStyle()).disabled(!model.selected.isEmpty)
+                    }.buttonStyle(ActionStyle(quiet: true)).disabled(!model.selected.isEmpty)
                 }
             } else if model.status.skipped > 0 {
-                Note(
-                    "Cobertura parcial: \(Fmt.items(model.status.skipped)) fora da leitura. Veja os motivos em Armazenamento.",
-                    tint: Ink.gold)
+                Button {
+                    router.go(.storage)
+                } label: {
+                    Chip(Fmt.count(model.status.skipped) + " places skipped", symbol: "exclamationmark.triangle", tint: Ink.gold)
+                }.buttonStyle(.plain).help("See why in Storage")
             }
         }
     }
@@ -180,19 +180,19 @@ struct CleanupView: View {
         @Bindable var model = model
         return HStack(spacing: 8) {
             if filtering || model.query.category != .all {
-                Button("Limpar filtros") {
+                Button("Clear filters") {
                     model.query.clearFilters()
                     router.search = ""
-                }.buttonStyle(ActionStyle(quiet: true))
+                }.buttonStyle(ActionStyle(quiet: true)).accessibilityIdentifier("clear-filters")
             }
-            SearchField(placeholder: "Buscar arquivo")
-            Button(activeFilters == 0 ? "Filtros" : "Filtros · \(activeFilters)") { showFilters.toggle() }
+            SearchField(placeholder: "Search files")
+            Button(activeFilters == 0 ? "Filters" : "Filters · \(activeFilters)") { showFilters.toggle() }
                 .buttonStyle(ActionStyle()).accessibilityIdentifier("filters")
                 .popover(isPresented: $showFilters, arrowEdge: .bottom) {
                     options.padding(18).frame(width: 290).foregroundStyle(Ink.text).background(Ink.panel)
                 }
-            PillMenu(label: "Ordenar por", title: model.query.order.rawValue) {
-                Picker("Ordenar por", selection: $model.query.order) {
+            PillMenu(label: "Sort by", title: model.query.order.rawValue) {
+                Picker("Sort by", selection: $model.query.order) {
                     ForEach(Query.Order.allCases, id: \.self) { order in Text(order.rawValue).tag(order) }
                 }.pickerStyle(.inline)
             }.disabled(grouped)
@@ -204,10 +204,13 @@ struct CleanupView: View {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(BrisaCore.Category.allCases) { category in
                     CategoryRow(
-                        category: category, tally: tallies[category], active: category == model.query.category
+                        category: category, tally: tallies[category], whole: tallies[.all]?.bytes ?? 0,
+                        active: category == model.query.category
                     ) {
-                        model.query.category = category
-                        model.query.origin = ""
+                        withAnimation(still ? nil : Motion.touch) {
+                            model.query.category = category
+                            model.query.origin = ""
+                        }
                     }
                 }
             }
@@ -222,16 +225,16 @@ struct CleanupView: View {
     private var options: some View {
         @Bindable var model = model
         return VStack(alignment: .leading, spacing: 10) {
-            Toggle("Ocultar protegidos", isOn: $model.query.eligibleOnly).toggleStyle(MarkToggle())
+            Toggle("Hide protected", isOn: $model.query.eligibleOnly).toggleStyle(MarkToggle())
                 .onChange(of: model.query.eligibleOnly) { _, value in
                     if value && model.query.risk == .protected { model.query.risk = nil }
                 }
             HStack {
-                Text("Risco").secondaryText()
+                Text("Risk").secondaryText()
                 Spacer()
-                PillMenu(label: "Risco", title: model.query.risk?.label ?? "Qualquer") {
-                    Picker("Risco", selection: $model.query.risk) {
-                        Text("Qualquer").tag(nil as Risk?)
+                PillMenu(label: "Risk", title: model.query.risk?.label ?? "Any") {
+                    Picker("Risk", selection: $model.query.risk) {
+                        Text("Any").tag(nil as Risk?)
                         ForEach(Risk.allCases.filter { !model.query.eligibleOnly || $0 != .protected }, id: \.self) {
                             Text($0.label).tag(Optional($0))
                         }
@@ -239,35 +242,34 @@ struct CleanupView: View {
                 }
             }.padding(.top, 4)
             HStack {
-                Text("Local").secondaryText()
+                Text("Folder").secondaryText()
                 Spacer()
-                PillMenu(label: "Local", title: placeName) {
-                    Button("Todos") { model.query.location = "" }
+                PillMenu(label: "Folder", title: placeName) {
+                    Button("All") { model.query.location = "" }
                     ForEach(model.scope?.roots ?? [], id: \.self) { root in
                         Button(Fmt.path(root, home: model.home)) { model.query.location = root == "/" ? "" : root }
                     }
                 }.help(model.query.location)
             }
             Stepper(value: $model.query.criteria.megabytes, in: 50...10000, step: 50) {
-                limit("Grandes", "\(Fmt.count(model.query.criteria.megabytes)) MB ou mais")
+                limit("Large", "over \(Fmt.count(model.query.criteria.megabytes)) MB")
             }.padding(.top, 8)
             Stepper(value: $model.query.criteria.days, in: 30...3650, step: 30) {
-                limit("Antigos", "\(Fmt.count(model.query.criteria.days)) dias ou mais")
+                limit("Old", "over \(Fmt.count(model.query.criteria.days)) days")
             }
-            Text("A idade usa a última modificação. Tamanho e idade não indicam desuso.").secondaryText(12)
-                .fixedSize(horizontal: false, vertical: true).padding(.top, 4)
+            Text("Age counts from the last change.").secondaryText(12).padding(.top, 4)
         }
     }
 
     private var placeName: String {
         let name = (model.query.location as NSString).lastPathComponent
-        return name.isEmpty ? "Todos" : name.count > 18 ? String(name.prefix(17)) + "…" : name
+        return name.isEmpty ? "All" : name.count > 18 ? String(name.prefix(17)) + "…" : name
     }
     private func limit(_ title: String, _ value: String) -> some View {
         HStack {
             Text(title).secondaryText()
             Spacer()
-            Text(value).font(.system(size: 13, weight: .medium)).monospacedDigit()
+            Text(value).font(Face.text(13, .bold)).monospacedDigit()
         }
     }
 
@@ -277,7 +279,7 @@ struct CleanupView: View {
         VStack(spacing: 8) {
             resultsHeader
             if loading && (grouped ? groups.isEmpty : page.items.isEmpty) {
-                ProgressView("Carregando itens…").controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+                ProgressView("Loading…").controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if grouped ? groups.isEmpty : page.items.isEmpty {
                 nothing
             } else {
@@ -293,18 +295,17 @@ struct CleanupView: View {
     @ViewBuilder private var nothing: some View {
         if filtering {
             EmptyPane(
-                symbol: "line.3.horizontal.decrease.circle", title: "Nenhum item com estes filtros",
-                text: "As marcações feitas em outros filtros continuam na seleção."
+                symbol: "line.3.horizontal.decrease.circle", title: "Nothing matches", text: "What you selected before is still selected."
             ) {
-                Button("Limpar filtros") {
+                Button("Clear filters") {
                     model.query.clearFilters()
                     router.search = ""
                 }.buttonStyle(ActionStyle())
             }
         } else {
             EmptyPane(
-                symbol: "checkmark.circle", title: "Nada nesta categoria",
-                text: "A última análise não encontrou itens deste tipo nos locais escolhidos.", tint: Ink.mint)
+                symbol: "checkmark.circle", title: "All clear", text: "Nothing of this kind in the folders you scanned.",
+                tint: Ink.mint)
         }
     }
 
@@ -318,7 +319,7 @@ struct CleanupView: View {
                     } label: {
                         Image(systemName: "chevron.left").font(.system(size: 12, weight: .semibold))
                             .frame(width: 28, height: 28).background(Ink.panel, in: Circle()).contentShape(Circle())
-                    }.buttonStyle(.plain).accessibilityLabel("Voltar para todos os apps")
+                    }.buttonStyle(.plain).accessibilityLabel("Back to all apps")
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(headerTitle).sectionTitle().lineLimit(1).truncationMode(.middle)
@@ -327,29 +328,29 @@ struct CleanupView: View {
                 Spacer(minLength: 4)
                 if category == .cache && model.query.origin.isEmpty {
                     Segmented(
-                        label: "Agrupar cache", options: [(true, "Por app"), (false, "Por arquivo")],
+                        label: "Group cache", options: [(true, "Apps"), (false, "Files")],
                         selection: $cacheByApp)
                 }
             }.frame(height: 36)
             HStack(spacing: 14) {
                 if category.allowsBulkSelection {
-                    Button(marking ? "Marcando…" : "Marcar todos os elegíveis") {
+                    Button(marking ? "Selecting…" : "Select all") {
                         let current = filter
                         marking = true
                         Task {
                             await model.markAll(current)
                             marking = false
                         }
-                    }.disabled(marking || loading || eligibleCount == 0)
+                    }.disabled(marking || loading || eligibleCount == 0).accessibilityIdentifier("select-all")
                 } else {
-                    Button("Marcar elegíveis da página") { model.select(page.items, true) }
+                    Button("Select this page") { model.select(page.items, true) }
                         .disabled(loading || !page.items.contains(where: \.canSelect))
                 }
                 if !grouped && page.items.contains(where: { model.selected[$0.id] != nil }) {
-                    Button("Desmarcar página") { model.select(page.items, false) }
+                    Button("Clear this page") { model.select(page.items, false) }
                 }
                 Spacer()
-            }.buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.pink)
+            }.buttonStyle(.plain).font(Face.text(13, .bold)).foregroundStyle(Ink.pink)
         }.padding(.horizontal, 10)
     }
 
@@ -360,14 +361,14 @@ struct CleanupView: View {
     }
     private var headerTitle: String {
         model.query.origin.isEmpty
-            ? (model.query.category == .all ? "Todas as categorias" : model.query.category.rawValue)
+            ? (model.query.category == .all ? "Everything" : model.query.category.rawValue)
             : AppInfo.find(model.query.origin).name
     }
     private var headerDetail: String {
         if grouped {
             let bytes = groups.reduce(Int64(0)) { $0 + $1.tally.bytes }
             let free = groups.reduce(Int64(0)) { $0 + $1.tally.eligibleBytes }
-            return "\(Fmt.bytes(bytes)) · \(Fmt.bytes(free)) podem ser revisados"
+            return "\(Fmt.bytes(free)) of \(Fmt.bytes(bytes)) can go"
         }
         return "\(Fmt.items(page.count)) · \(Fmt.bytes(page.bytes))"
     }
@@ -452,7 +453,7 @@ struct CleanupView: View {
                 } else if !grouped, let item = focusedItem {
                     itemDetail(item)
                 } else {
-                    Text("Escolha uma linha para ver os detalhes.").secondaryText()
+                    Text("Choose an item").secondaryText()
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(18)
         }.scrollIndicators(.never)
@@ -462,94 +463,113 @@ struct CleanupView: View {
         Image(systemName: Fmt.icon(item)).font(.system(size: 26, weight: .light)).foregroundStyle(Ink.muted)
             .frame(height: 34).accessibilityHidden(true)
         name(item.name)
-        RiskBadge(item: item)
-        Text(item.impact).secondaryText().fixedSize(horizontal: false, vertical: true)
-        VStack(spacing: 8) {
-            fact("Tamanho", (item.incomplete ? "≥ " : "") + Fmt.bytes(item.bytes))
-            fact("Tipo", item.type)
-            fact("Modificado", Fmt.day(item.date))
-            fact("Motivo", item.reasons(model.query.criteria).map(\.rawValue).joined(separator: ", "))
-        }.padding(.vertical, 6)
+        risk(item.shownRisk, item.impact)
+        VStack(spacing: 9) {
+            fact("Size", (item.incomplete ? "≥ " : "") + Fmt.bytes(item.bytes))
+            fact("Changed", Fmt.date(item.date))
+            fact("Found as", item.reasons(model.query.criteria).map(\.rawValue).joined(separator: ", "))
+        }.padding(.vertical, 4)
         place(item.path)
-        Button("Mostrar no Finder") { reveal(item.path) }.buttonStyle(ActionStyle()).padding(.top, 4)
     }
 
     @ViewBuilder private func groupDetail(_ group: CacheGroup) -> some View {
         let info = AppInfo.find(group.origin)
         let path = (model.scope?.caches ?? "") + "/" + group.origin
-        AppIcon(info: info, size: 40)
+        let locked = group.tally.eligible == 0
+        AppIcon(info: info, size: 44)
         name(info.name)
-        Text(
-            group.tally.eligible == 0
-                ? "Protegido. O app está aberto, pertence ao macOS ou a origem não foi reconhecida."
-                : "O app pode recriar estes dados e precisar de novos downloads. Mantenha-o fechado durante a limpeza."
-        ).secondaryText().fixedSize(horizontal: false, vertical: true)
-        VStack(spacing: 8) {
-            fact("Total", Fmt.bytes(group.tally.bytes))
-            fact("Revisável", Fmt.bytes(group.tally.eligibleBytes))
-            fact("Arquivos", Fmt.count(group.tally.count))
-            fact("Marcados", Fmt.count(model.markedOrigins[group.origin] ?? 0))
-        }.padding(.vertical, 6)
+        risk(
+            locked ? .protected : .moderate,
+            locked ? "The app is open, belongs to macOS or is unknown." : "The app may download this again. Quit it first.")
+        VStack(spacing: 9) {
+            fact("Size", Fmt.bytes(group.tally.bytes))
+            fact("Can go", Fmt.bytes(group.tally.eligibleBytes))
+            fact("Files", Fmt.count(group.tally.count))
+        }.padding(.vertical, 4)
+        Button("See files") { model.query.origin = group.origin }.buttonStyle(ActionStyle())
         place(path)
-        Button("Ver arquivos") { model.query.origin = group.origin }.buttonStyle(ActionStyle()).padding(.top, 4)
-        Button("Mostrar no Finder") { reveal(path) }.buttonStyle(ActionStyle())
+    }
+
+    /// The level in blocks, its name and one sentence. Color is never the only sign.
+    private func risk(_ risk: Risk, _ reason: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 7) {
+                Image(systemName: risk.symbol).font(.system(size: 12, weight: .semibold))
+                Text(risk.label).font(Face.text(13, .bold))
+                Spacer(minLength: 0)
+            }.foregroundStyle(risk.color)
+            Meter(level: risk == .high ? 3 : risk == .moderate ? 2 : 0, of: 3, color: risk.color)
+            Text(reason).secondaryText(13).fixedSize(horizontal: false, vertical: true)
+        }.accessibilityElement(children: .combine)
     }
 
     private func name(_ text: String) -> some View {
-        Text(text).font(.system(size: 15, weight: .semibold, design: .rounded)).textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
+        Text(text).font(Face.display(18)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
     }
+    /// The path is also the way to the Finder.
     private func place(_ path: String) -> some View {
-        Text(Fmt.path(path, home: model.home)).secondaryText(12).textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true).help(path)
+        Button {
+            reveal(path)
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Image(systemName: "folder").font(.system(size: 11))
+                Text(Fmt.path(path, home: model.home)).font(Face.text(12)).multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }.foregroundStyle(Ink.muted).contentShape(Rectangle())
+        }.buttonStyle(.plain).help("Show in Finder: " + path).accessibilityLabel("Show in Finder, " + path)
     }
     private func fact(_ title: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(title).secondaryText(12)
             Spacer(minLength: 8)
-            Text(value).font(.system(size: 12, weight: .medium)).monospacedDigit().multilineTextAlignment(.trailing)
+            Text(value).font(Face.text(13, .bold)).monospacedDigit().multilineTextAlignment(.trailing)
         }.accessibilityElement(children: .combine)
     }
     private func reveal(_ path: String) {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
     }
 
+    /// Grows out of a hint as soon as something is selected.
     private var footer: some View {
         let count = model.selected.count
-        return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(
-                    count == 0
-                        ? "Nada selecionado"
-                        : "\(Fmt.count(count)) \(count == 1 ? "selecionado" : "selecionados") · \(Fmt.bytes(model.selectedBytes))"
-                ).font(.system(size: count == 0 ? 14 : 18, weight: .semibold, design: .rounded)).monospacedDigit()
+        return HStack(spacing: 14) {
+            Image(systemName: count == 0 ? "hand.tap" : "checkmark").font(.system(size: 14, weight: .bold))
+                .foregroundStyle(count == 0 ? Ink.muted : Ink.background).frame(width: 36, height: 36)
+                .background(count == 0 ? Ink.track : Ink.pink, in: Circle())
+            VStack(alignment: .leading, spacing: 1) {
+                Text(count == 0 ? "Nothing selected" : "\(Fmt.count(count)) selected · \(Fmt.bytes(model.selectedBytes))")
+                    .font(count == 0 ? Face.text(14, .medium) : Face.display(20)).monospacedDigit()
+                    .foregroundStyle(count == 0 ? Ink.muted : Ink.text)
                     .accessibilityIdentifier("selection-summary")
-                Text(
-                    model.notice
-                        ?? (count == 0
-                            ? "Marque o que deseja revisar. Nada é marcado automaticamente."
-                            : "Soma de todas as categorias e páginas.")
-                ).font(.system(size: 12)).foregroundStyle(model.notice == nil ? Ink.muted : Ink.gold)
-            }
+                if let notice = model.notice { Text(notice).font(Face.text(12)).foregroundStyle(Ink.gold) }
+            }.lineLimit(1)
             Spacer()
             if count > 0 {
-                Button("Desmarcar tudo") { model.unmarkAll() }.buttonStyle(ActionStyle(quiet: true))
+                Button("Clear") { model.unmarkAll() }.buttonStyle(ActionStyle(quiet: true))
+                    .accessibilityIdentifier("clear-selection").transition(.opacity)
             }
-            Button("Revisar limpeza") { modal = model.review() }.buttonStyle(ActionStyle(primary: true))
+            Button("Review cleanup") { modal = model.review() }.buttonStyle(ActionStyle(primary: true))
                 .disabled(count == 0 || marking).accessibilityIdentifier("review-selection")
-        }.padding(.leading, 22).padding(.trailing, 14).frame(height: 62).card(31)
+        }.padding(.horizontal, 14).frame(height: 64).card(32)
+            .animation(still ? nil : Motion.touch, value: count == 0)
     }
 }
 
 private struct CategoryRow: View {
     let category: BrisaCore.Category
     let tally: Tally?
+    /// Size of all the categories together. The line under each name is its share.
+    let whole: Int64
     let active: Bool
     let choose: () -> Void
     private var empty: Bool { tally?.count == 0 }
     /// Empty items have no size to show.
     private func weight(_ tally: Tally) -> String {
         category == .empty ? Fmt.items(tally.count) : Fmt.bytes(tally.bytes)
+    }
+    private var share: Double {
+        guard let tally, whole > 0, category != .empty else { return 0 }
+        return Double(tally.bytes) / Double(whole)
     }
     private var symbol: String {
         switch category {
@@ -565,14 +585,14 @@ private struct CategoryRow: View {
     var body: some View {
         Button(action: choose) {
             HStack(spacing: 8) {
-                Image(systemName: symbol).font(.system(size: 13)).frame(width: 18)
+                Image(systemName: symbol).font(.system(size: 13, weight: .medium)).frame(width: 18)
                     .foregroundStyle(active ? Ink.pink : Ink.muted)
-                Text(category == .cache ? "Cache" : category.rawValue)
-                    .font(.system(size: 13, weight: active ? .semibold : .regular))
+                Text(category.rawValue).font(Face.text(14, active ? .bold : .medium))
                     .foregroundStyle(empty ? Ink.muted : Ink.text)
                 Spacer(minLength: 4)
                 if !empty { Text(tally.map(weight) ?? "").secondaryText(12).monospacedDigit() }
-            }.lineLimit(1).padding(.horizontal, 10).frame(height: 36).rowSurface(active: active)
+            }.lineLimit(1).padding(.horizontal, 10).frame(height: 34)
+                .rowSurface(active: active, share: share, color: active ? Ink.pink : Ink.muted)
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
             .accessibilityLabel(
@@ -594,26 +614,26 @@ private struct GroupRow: View {
         let marked = model.markedOrigins[group.origin] ?? 0
         HStack(spacing: 8) {
             Mark(
-                label: "Selecionar cache de " + info.name,
+                label: "Select cache of " + info.name,
                 value: marked == 0 ? .off : marked >= group.tally.eligible ? .on : .mixed
             ) { mark(group) }.disabled(group.tally.eligible == 0)
             Button(action: choose) {
                 HStack(spacing: 12) {
                     AppIcon(info: info, size: 30)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(info.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
-                        Text(marked > 0 ? "\(Fmt.count(marked)) marcados" : Fmt.items(group.tally.count))
-                            .secondaryText(11).monospacedDigit()
+                        Text(info.name).font(Face.text(14, .bold)).lineLimit(1).truncationMode(.middle)
+                        Text(marked > 0 ? "\(Fmt.count(marked)) selected" : Fmt.items(group.tally.count))
+                            .secondaryText(12).monospacedDigit()
                     }
                     Spacer(minLength: 2)
                     if group.tally.eligible == 0 { Image(systemName: "lock.fill").foregroundStyle(Ink.muted) }
-                    Text(Fmt.bytes(group.tally.bytes)).monospacedDigit().fixedSize()
+                    Text(Fmt.bytes(group.tally.bytes)).font(Face.text(13, .bold)).monospacedDigit().fixedSize()
                 }.frame(height: 52).contentShape(Rectangle())
             }.buttonStyle(.plain).help(group.origin)
             Button(action: open) {
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Ink.muted)
                     .frame(width: 26, height: 40).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("Ver arquivos de " + info.name)
+            }.buttonStyle(.plain).accessibilityLabel("See files of " + info.name)
         }.padding(.horizontal, 6).rowSurface(active: focused)
     }
 }
@@ -626,7 +646,7 @@ private struct CandidateRow: View {
     var body: some View {
         let marked = model.selected[item.id] != nil
         HStack(spacing: 8) {
-            Mark(label: "Selecionar " + item.name, value: marked ? .on : .off) {
+            Mark(label: "Select " + item.name, value: marked ? .on : .off) {
                 model.select(item, !marked)
                 choose()
             }.disabled(!item.canSelect)
@@ -635,7 +655,7 @@ private struct CandidateRow: View {
                     Image(systemName: Fmt.icon(item)).font(.system(size: 18)).frame(width: 24)
                         .foregroundStyle(Ink.muted)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(item.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                        Text(item.name).font(Face.text(14, .bold)).lineLimit(1).truncationMode(.middle)
                         Text(Fmt.path((item.path as NSString).deletingLastPathComponent, home: model.home)).secondaryText(11)
                             .lineLimit(1).truncationMode(.middle)
                     }
@@ -643,15 +663,16 @@ private struct CandidateRow: View {
                     if item.canSelect {
                         if item.risk == .high {
                             Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11))
-                                .foregroundStyle(Ink.coral).help(item.impact).accessibilityLabel("Risco alto")
+                                .foregroundStyle(Ink.coral).help(item.impact).accessibilityLabel("High risk")
                         }
                     } else {
                         Image(systemName: "lock.fill").font(.system(size: 11)).foregroundStyle(Ink.muted)
-                            .help(item.impact).accessibilityLabel("Protegido")
+                            .help(item.impact).accessibilityLabel("Protected")
                     }
                     VStack(alignment: .trailing, spacing: 4) {
-                        Text((item.incomplete ? "≥ " : "") + Fmt.bytes(item.bytes)).monospacedDigit()
-                        Text(Fmt.day(item.date)).secondaryText(11)
+                        Text((item.incomplete ? "≥ " : "") + Fmt.bytes(item.bytes)).font(Face.text(13, .bold))
+                            .monospacedDigit()
+                        Text(Fmt.date(item.date)).secondaryText(12)
                     }.fixedSize().frame(minWidth: 104, alignment: .trailing)
                 }.frame(height: 52).contentShape(Rectangle())
             }.buttonStyle(.plain).help(item.path)
@@ -659,23 +680,23 @@ private struct CandidateRow: View {
     }
 }
 
+/// The items leave as small leaves, carried to the Trash in the center.
 private struct MoveProgress: View {
     @Environment(LibraryModel.self) private var model
     var body: some View {
+        let fraction = Double(model.moveDone) / Double(max(1, model.moveTotal))
         VStack(spacing: 0) {
             Spacer(minLength: 0)
-            WindProgress(fraction: Double(model.moveDone) / Double(max(1, model.moveTotal)))
-                .frame(width: 300, height: 170)
-            Figure(Fmt.percent(100 * Double(model.moveDone) / Double(max(1, model.moveTotal))), size: 46)
-                .padding(.top, 26)
-            Text("Enviando à Lixeira · \(Fmt.count(model.moveDone)) de \(Fmt.items(model.moveTotal))").secondaryText(14)
-                .monospacedDigit()
+            WindProgress(fraction: fraction, symbol: "trash.fill").frame(width: 320, height: 182)
+            RollingFigure(Fmt.percent(100 * fraction), size: 54).padding(.top, 22)
+            Text("\(Fmt.count(model.moveDone)) of \(Fmt.items(model.moveTotal))").secondaryText(15).monospacedDigit()
             Text(model.moveName.isEmpty ? " " : model.moveName).secondaryText(12).lineLimit(1).truncationMode(.middle)
-                .frame(maxWidth: 520).padding(.top, 14)
-            Button(model.stopping ? "Interrompendo…" : "Interromper") { model.stopCleaning() }
-                .buttonStyle(ActionStyle()).disabled(model.stopping).padding(.top, 26)
-            Text("Cada item é conferido de novo antes de sair. O que já foi enviado continua na Lixeira.")
-                .secondaryText(12).padding(.top, 14)
+                .frame(maxWidth: 440).padding(.top, 12)
+            HStack(spacing: 8) {
+                Button(model.stopping ? "Stopping…" : "Stop") { model.stopCleaning() }
+                    .buttonStyle(ActionStyle()).disabled(model.stopping)
+                InfoTip("Each item is checked again before it goes. What already went stays in the Trash.")
+            }.padding(.top, 24)
             Spacer(minLength: 0)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }

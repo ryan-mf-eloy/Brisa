@@ -1,3 +1,4 @@
+import AppKit
 import BrisaCore
 import Foundation
 import SwiftUI
@@ -11,10 +12,10 @@ final class LibraryFlowTests: XCTestCase {
         let f = try Fixture()
         defer { f.clean() }
         let mark = UUID().uuidString
-        try cache(f, "org.exemplo.app", files: 3)
-        try cache(f, "com.apple.exemplo", files: 2)
-        try f.file(mark + ".dmg", text: "instalador")
-        try f.file(mark + ".key", text: "chave")
+        try cache(f, "org.example.app", files: 3)
+        try cache(f, "com.apple.example", files: 2)
+        try f.file(mark + ".dmg", text: "installer")
+        try f.file(mark + ".key", text: "key")
         let model = LibraryModel(home: f.home)
         let monitor = Monitor()
         XCTAssertEqual(model.defaults, [f.home + "/Library/Caches", f.folder])
@@ -22,17 +23,17 @@ final class LibraryFlowTests: XCTestCase {
         try await wait { !model.busy }
         XCTAssertNil(model.errorText)
         XCTAssertTrue(model.canReview)
-        XCTAssertTrue(model.selected.isEmpty, "Nada pode vir marcado depois da análise")
+        XCTAssertTrue(model.selected.isEmpty, "Nothing may come selected after a scan")
         XCTAssertEqual(model.overview?.eligible, 4)
         XCTAssertNil(model.review())
 
         var query = Query()
         query.category = .cache
         await model.markAll(query)
-        XCTAssertEqual(model.markedOrigins, ["org.exemplo.app": 3])
+        XCTAssertEqual(model.markedOrigins, ["org.example.app": 3])
         query.category = .old
         await model.markAll(query)
-        XCTAssertEqual(model.selected.count, 3, "Arquivos pessoais não aceitam marcação em massa")
+        XCTAssertEqual(model.selected.count, 3, "Personal files do not accept bulk selection")
         query.category = .installer
         await model.markAll(query)
         XCTAssertEqual(model.selected.count, 4)
@@ -41,7 +42,7 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertEqual(model.selected.count, 4)
 
         let review = try XCTUnwrap(model.review())
-        let kept = try XCTUnwrap(review.items.first { $0.origin == "org.exemplo.app" })
+        let kept = try XCTUnwrap(review.items.first { $0.origin == "org.example.app" })
         model.clean(try XCTUnwrap(review.removing([kept.id])), appsConfirmed: false, monitor: monitor)
         XCTAssertTrue(model.cleaning)
         try await wait { !model.cleaning && !model.report.isEmpty }
@@ -50,22 +51,22 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(f.fm.fileExists(atPath: kept.path))
         XCTAssertTrue(f.fm.fileExists(atPath: f.folder + "/" + mark + ".key"))
         XCTAssertFalse(f.fm.fileExists(atPath: f.folder + "/" + mark + ".dmg"))
-        XCTAssertFalse(model.canReview, "O inventário antigo não pode ser reutilizado")
+        XCTAssertFalse(model.canReview, "The old scan cannot be used again")
 
         model.restore(Set(model.report.map(\.id)), monitor: monitor)
         try await wait { !model.restoring }
         XCTAssertEqual(model.report.map(\.failure), [nil, nil, nil])
         XCTAssertEqual(model.report.map(\.state), [.restored, .restored, .restored])
-        XCTAssertEqual(try String(contentsOfFile: f.folder + "/" + mark + ".dmg", encoding: .utf8), "instalador")
-        XCTAssertEqual(try f.fm.subpathsOfDirectory(atPath: f.home + "/Library/Caches/org.exemplo.app").count, 3)
+        XCTAssertEqual(try String(contentsOfFile: f.folder + "/" + mark + ".dmg", encoding: .utf8), "installer")
+        XCTAssertEqual(try f.fm.subpathsOfDirectory(atPath: f.home + "/Library/Caches/org.example.app").count, 3)
     }
 
     func testChangingLimitsTellsWhatLeftTheSelection() async throws {
         let f = try Fixture()
         defer { f.clean() }
-        try f.file("antigo.txt", text: "x")
+        try f.file("old.txt", text: "x")
         try f.fm.setAttributes(
-            [.modificationDate: Date(timeIntervalSinceNow: -200 * 86400)], ofItemAtPath: f.folder + "/antigo.txt")
+            [.modificationDate: Date(timeIntervalSinceNow: -200 * 86400)], ofItemAtPath: f.folder + "/old.txt")
         let model = LibraryModel(home: f.home)
         model.scan()
         try await wait { !model.busy }
@@ -82,16 +83,16 @@ final class LibraryFlowTests: XCTestCase {
     func testDeniedMissingAndCancelledScans() async throws {
         let f = try Fixture()
         defer { f.clean() }
-        try f.dir("fechada")
-        try f.file("vazio")
-        try f.fm.setAttributes([.posixPermissions: 0], ofItemAtPath: f.folder + "/fechada")
-        defer { try? f.fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: f.folder + "/fechada") }
+        try f.dir("closed")
+        try f.file("empty")
+        try f.fm.setAttributes([.posixPermissions: 0], ofItemAtPath: f.folder + "/closed")
+        defer { try? f.fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: f.folder + "/closed") }
         let model = LibraryModel(home: f.home)
         model.chosen = [f.folder]
         model.scan()
         try await wait { !model.busy }
         XCTAssertEqual(model.status.denied, 1)
-        XCTAssertTrue(model.canReview, "Uma negativa não impede a revisão do restante")
+        XCTAssertTrue(model.canReview, "One denial does not prevent the review of the rest")
 
         model.reset()
         model.chosen = [f.home + "/Library/Caches"]
@@ -112,9 +113,9 @@ final class LibraryFlowTests: XCTestCase {
         let f = try Fixture()
         defer { f.clean() }
         try f.dir("real")
-        try f.fm.createSymbolicLink(atPath: f.folder + "/atalho", withDestinationPath: f.folder + "/real")
+        try f.fm.createSymbolicLink(atPath: f.folder + "/shortcut", withDestinationPath: f.folder + "/real")
         let model = LibraryModel(home: f.home)
-        model.add([URL(fileURLWithPath: f.folder + "/atalho")])
+        model.add([URL(fileURLWithPath: f.folder + "/shortcut")])
         XCTAssertTrue(model.extra.isEmpty)
         XCTAssertNotNil(model.errorText)
         model.add([URL(fileURLWithPath: f.folder + "/real", isDirectory: true)])
@@ -191,18 +192,61 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(WindLine(fraction: 0, curlOnly: true).path(in: rect).isEmpty)
     }
 
-    func testNumbersAndTimesFollowPortuguese() throws {
+    func testNumbersAndTimesFollowEnglish() throws {
         let morning = try XCTUnwrap(
             Calendar.current.date(from: DateComponents(year: 2026, month: 3, day: 9, hour: 7, minute: 5, second: 2)))
         XCTAssertEqual(Fmt.time(morning), "07:05:02")
-        XCTAssertEqual(Fmt.count(12_345), "12.345")
-        XCTAssertEqual(Fmt.bytes(1_500_000), "1,5 MB")
+        XCTAssertEqual(Fmt.date(morning), "Mar 9, 2026")
+        XCTAssertEqual(Fmt.count(12_345), "12,345")
+        XCTAssertEqual(Fmt.bytes(1_500_000), "1.5 MB")
         XCTAssertEqual(Fmt.path("/Users/a/Downloads", home: "/Users/a"), "~/Downloads")
         XCTAssertEqual(Fmt.temperature(61.4), "61\u{00A0}°C")
         XCTAssertEqual(Fmt.temperature(100, fahrenheit: true), "212\u{00A0}°F")
-        XCTAssertEqual(Fmt.rpm(1849.6), "1.850\u{00A0}rpm")
+        XCTAssertEqual(Fmt.rpm(1849.6), "1,850\u{00A0}rpm")
         XCTAssertEqual(Fmt.rpm(0), "0\u{00A0}rpm")
         XCTAssertEqual(Fmt.path("/Users/ab/Downloads", home: "/Users/a"), "/Users/ab/Downloads")
+    }
+
+    /// A figure that runs may only change the number. The end has to be exactly the text that was asked for.
+    func testRollingFigureKeepsTheUnit() throws {
+        let size = try XCTUnwrap(RollingFigure.Parts("1,234.56 GB"))
+        XCTAssertEqual(size.number, 1234.56)
+        XCTAssertEqual(size.text(at: 1234.56), "1,234.56 GB")
+        XCTAssertEqual(size.text(at: 10), "10.00 GB")
+        XCTAssertEqual(RollingFigure.Parts("97%")?.text(at: 41.6), "42%")
+        XCTAssertEqual(RollingFigure.Parts("61\u{00A0}°C")?.text(at: 0), "0\u{00A0}°C")
+        XCTAssertNil(RollingFigure.Parts("—"))
+    }
+
+    /// A missing file would only show as the system font, or as silence.
+    func testFontsAndSoundsAreThereAndAreLight() throws {
+        let resources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Brisa/Resources")
+        XCTAssertEqual(Face.register(resources.appendingPathComponent("Fonts")), 5)
+        for name in ["Outfit-SemiBold", "Outfit-Medium", "Figtree-Regular", "Figtree-Medium", "Figtree-SemiBold"] {
+            XCTAssertEqual(NSFont(name: name, size: 12)?.fontName, name)
+        }
+        for cue in Cue.allCases {
+            let file = resources.appendingPathComponent("Sounds/\(cue.rawValue).wav")
+            let sound = try XCTUnwrap(NSSound(contentsOf: file, byReference: false), cue.rawValue)
+            XCTAssertTrue((0.05...1.6).contains(sound.duration), cue.rawValue)
+        }
+    }
+
+    /// Leaves have to stay on the line that carries them.
+    func testWindLinePointFollowsThePath() {
+        let line = WindLine(fraction: 1, width: 10, lead: 40)
+        let size = CGSize(width: 300, height: 110)
+        XCTAssertEqual(line.point(at: 0, in: size).x, 45, accuracy: 0.01)
+        XCTAssertEqual(line.point(at: 0, in: size).y, 105, accuracy: 0.01)
+        XCTAssertEqual(line.point(at: 1, in: size).x, 195, accuracy: 0.01)
+        XCTAssertEqual(line.point(at: 1, in: size).y, 55, accuracy: 0.01)
+        for step in 0...20 {
+            let point = line.point(at: Double(step) / 20, in: size)
+            let outline = line.path(in: CGRect(origin: .zero, size: size))
+                .strokedPath(StrokeStyle(lineWidth: 2))
+            XCTAssertTrue(outline.contains(point), "\(step)")
+        }
     }
 
     // MARK: Helpers
@@ -211,13 +255,13 @@ final class LibraryFlowTests: XCTestCase {
         let folder = f.home + "/Library/Caches/" + origin
         try f.fm.createDirectory(atPath: folder, withIntermediateDirectories: true)
         for i in 0..<files {
-            try Data(repeating: 1, count: 20_000).write(to: URL(fileURLWithPath: "\(folder)/dado-\(i)"))
+            try Data(repeating: 1, count: 20_000).write(to: URL(fileURLWithPath: "\(folder)/data-\(i)"))
         }
     }
 
     private func wait(_ done: () -> Bool) async throws {
         for _ in 0..<400 where !done() { try await Task.sleep(for: .milliseconds(25)) }
-        XCTAssertTrue(done(), "A operação não terminou em 10 segundos")
+        XCTAssertTrue(done(), "It did not end in 10 seconds")
     }
 }
 

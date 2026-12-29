@@ -5,8 +5,8 @@ public enum InventoryError: LocalizedError {
     case database, unavailable
     public var errorDescription: String? {
         switch self {
-        case .database: "Não foi possível atualizar o índice temporário. Verifique o espaço em disco."
-        case .unavailable: "Não foi possível iniciar o acesso a este local."
+        case .database: "Could not update the temporary index. Check the free disk space."
+        case .unavailable: "Could not open this location."
         }
     }
 }

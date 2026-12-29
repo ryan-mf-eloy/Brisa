@@ -41,8 +41,9 @@ final class MacIntegrationTests: XCTestCase {
             if let limit = reading.speedLimit { XCTAssertTrue((0...100).contains(limit)) }
         }
         let list = second.sensors.map { "\($0.label.part.name) · \($0.label.name) [\($0.label.key)] \($0.celsius)" }
-        print("Sensores: \(list.count), sem descrição: \(second.unknown), ventoinhas: \(second.fans.map(\.rpm)),",
-            "condição: \(second.state.name), limite: \(second.speedLimit.map(String.init) ?? "não informado")")
+        let limit = second.speedLimit.map(String.init) ?? "not reported"
+        print("Sensors: \(list.count), unknown: \(second.unknown), fans: \(second.fans.map(\.rpm)),",
+            "heat: \(second.state.name), speed limit: \(limit)")
         list.forEach { print("  " + $0) }
     }
 
@@ -73,7 +74,7 @@ final class MacIntegrationTests: XCTestCase {
         try fm.createDirectory(at: downloads, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
         let test = downloads.appendingPathComponent(UUID().uuidString + ".dmg")
-        let payload = Data("Arquivo de teste do Brisa".utf8)
+        let payload = Data("Brisa test file".utf8)
         try payload.write(to: test, options: .withoutOverwriting)
         let scope = Scope(home: root.path, roots: [downloads.path])
         let index = try FileIndex()

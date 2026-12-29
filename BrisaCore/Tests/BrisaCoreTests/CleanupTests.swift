@@ -18,7 +18,7 @@ final class CleanupTests: XCTestCase {
 
     /// Stands in for the system Trash. Same volume, so the file keeps its identity.
     private func fakeTrash() throws -> (@Sendable (URL) throws -> URL?, URL) {
-        let bin = URL(fileURLWithPath: f.home + "/lixeira", isDirectory: true)
+        let bin = URL(fileURLWithPath: f.home + "/trash", isDirectory: true)
         try f.fm.createDirectory(at: bin, withIntermediateDirectories: true)
         return (
             { url in
@@ -36,10 +36,10 @@ final class CleanupTests: XCTestCase {
     // MARK: Search and ordering
 
     func testSearchIgnoresAccentsCaseAndNormalization() async throws {
-        try f.file("RELATÓRIO de março.dmg".decomposedStringWithCanonicalMapping, text: "x")
+        try f.file("RÉSUMÉ façade.dmg".decomposedStringWithCanonicalMapping, text: "x")
         let (index, _, _) = try await scan()
         let root = try await index.children(0).items[0].id
-        for text in ["RELATÓRIO", "relatório", "relatorio", " MARCO ", "março".decomposedStringWithCanonicalMapping] {
+        for text in ["RÉSUMÉ", "résumé", "resume", " FACADE ", "façade".decomposedStringWithCanonicalMapping] {
             var query = Query()
             query.text = text
             let found = try await index.candidates(query).count
@@ -63,51 +63,51 @@ final class CleanupTests: XCTestCase {
     func testOrderByNameIgnoresFolder() async throws {
         for path in ["a", "m", "z"] { try f.dir(path) }
         try f.file("a/zebra.dmg", text: "x")
-        try f.file("m/Árvore.dmg", text: "x")
-        try f.file("z/abelha.dmg", text: "x")
+        try f.file("m/Éclair.dmg", text: "x")
+        try f.file("z/bee.dmg", text: "x")
         let (index, _, _) = try await scan()
         var query = Query()
         query.order = .name
         let names = try await index.candidates(query).items.map(\.name)
-        XCTAssertEqual(names, ["abelha.dmg", "Árvore.dmg", "zebra.dmg"])
+        XCTAssertEqual(names, ["bee.dmg", "Éclair.dmg", "zebra.dmg"])
     }
 
-    func testProblemsAreExplainedInPortuguese() async throws {
+    func testProblemsAreExplainedInEnglish() async throws {
         let (_, _, info) = try await scan([f.home + "/Applications"])
-        XCTAssertEqual(info.issues, [f.home + "/Applications — Local inexistente"])
+        XCTAssertEqual(info.issues, [f.home + "/Applications — Location not found"])
         XCTAssertEqual(info.denied, 0)
     }
 
     // MARK: Protection
 
     func testCredentialsPartialDownloadsAndProjectsAreProtected() async throws {
-        for name in ["filme.mkv.crdownload", "vpn.ovpn", "carteira.gpg", "solto"] { try f.file(name) }
-        for path in ["projeto/.git", "projeto/modulo", "projeto/vazia", "comum"] { try f.dir(path) }
-        for path in ["projeto/modulo/__init__.py", "projeto/pacote.dmg", "comum/vazio"] { try f.file(path) }
+        for name in ["movie.mkv.crdownload", "vpn.ovpn", "wallet.gpg", "loose"] { try f.file(name) }
+        for path in ["project/.git", "project/module", "project/hollow", "common"] { try f.dir(path) }
+        for path in ["project/module/__init__.py", "project/package.dmg", "common/empty"] { try f.file(path) }
         let (index, scope, info) = try await scan()
         let items = try await index.candidates(Query()).items
-        XCTAssertEqual(Set(items.filter(\.canSelect).map(\.name)), ["solto", "vazio"])
+        XCTAssertEqual(Set(items.filter(\.canSelect).map(\.name)), ["loose", "empty"])
         let inside = try XCTUnwrap(items.first { $0.name == "__init__.py" })
         XCTAssertTrue(inside.project)
-        XCTAssertTrue(inside.impact.contains("projeto"))
+        XCTAssertTrue(inside.impact.contains("project"))
         XCTAssertNil(Review(items: [inside], criteria: Criteria(), scope: scope, scan: info))
-        let partial = try XCTUnwrap(items.first { $0.name == "filme.mkv.crdownload" })
-        XCTAssertTrue(partial.impact.contains("download em andamento"))
+        let partial = try XCTUnwrap(items.first { $0.name == "movie.mkv.crdownload" })
+        XCTAssertTrue(partial.impact.contains("download in progress"))
     }
 
     func testSettingsRepositoryAtHomeDoesNotProtectEverything() async throws {
         try f.fm.createDirectory(atPath: f.home + "/.git", withIntermediateDirectories: true)
-        try f.file("vazio")
+        try f.file("empty")
         let (index, _, _) = try await scan([f.home])
         let items = try await index.candidates(Query()).items
-        XCTAssertEqual(items.filter(\.canSelect).map(\.name), ["vazio"])
+        XCTAssertEqual(items.filter(\.canSelect).map(\.name), ["empty"])
     }
 
     func testFoldersNamedLikeAppsAreNotApps() async throws {
         let caches = f.home + "/Library/Caches"
-        for path in [caches + "/com.exemplo.app/x", f.folder + "/com.exemplo.app/x", f.folder + "/Real.app/Contents"] {
+        for path in [caches + "/com.example.app/x", f.folder + "/com.example.app/x", f.folder + "/Real.app/Contents"] {
             try f.fm.createDirectory(atPath: path, withIntermediateDirectories: true)
-            try Data("1".utf8).write(to: URL(fileURLWithPath: path + "/dado"))
+            try Data("1".utf8).write(to: URL(fileURLWithPath: path + "/data"))
         }
         let (index, _, _) = try await scan([caches, f.folder])
         var query = Query()
@@ -116,7 +116,7 @@ final class CleanupTests: XCTestCase {
         XCTAssertEqual(apps, ["Real.app"])
         query.category = .cache
         let cache = try await index.candidates(query).items
-        XCTAssertEqual(cache.map(\.name), ["dado"])
+        XCTAssertEqual(cache.map(\.name), ["data"])
         XCTAssertTrue(cache[0].canSelect)
     }
 
@@ -124,8 +124,8 @@ final class CleanupTests: XCTestCase {
 
     private func seedCaches() throws -> String {
         let caches = f.home + "/Library/Caches"
-        for (folder, count) in [("com.apple.foo", 2), ("org.exemplo.app", 5), ("br.com.outro", 3)] {
-            let path = caches + "/" + folder + "/dados"
+        for (folder, count) in [("com.apple.foo", 2), ("org.example.app", 5), ("br.com.other", 3)] {
+            let path = caches + "/" + folder + "/data"
             try f.fm.createDirectory(atPath: path, withIntermediateDirectories: true)
             for i in 0..<count {
                 try Data(repeating: 7, count: 9000).write(to: URL(fileURLWithPath: path + "/\(i)"))
@@ -136,11 +136,11 @@ final class CleanupTests: XCTestCase {
 
     func testCacheGroupsAndSummaryAgreeWithTheList() async throws {
         let caches = try seedCaches()
-        try f.file("vazio")
+        try f.file("empty")
         try f.file("app.dmg", text: "x")
         let (index, _, _) = try await scan([caches, f.folder])
         let groups = try await index.cacheGroups(Query())
-        XCTAssertEqual(groups.map(\.origin), ["org.exemplo.app", "br.com.outro", "com.apple.foo"])
+        XCTAssertEqual(groups.map(\.origin), ["org.example.app", "br.com.other", "com.apple.foo"])
         XCTAssertEqual(groups.map(\.tally.count), [5, 3, 2])
         XCTAssertEqual(groups.map(\.tally.eligible), [5, 3, 0])
         XCTAssertEqual(groups[2].tally.eligibleBytes, 0)
@@ -161,10 +161,10 @@ final class CleanupTests: XCTestCase {
 
         var query = Query()
         query.category = .cache
-        query.origin = "org.exemplo.app"
+        query.origin = "org.example.app"
         let files = try await index.eligible(query, limit: 100)
         XCTAssertEqual(files.count, 5)
-        XCTAssertTrue(files.allSatisfy { $0.origin == "org.exemplo.app" && $0.canSelect })
+        XCTAssertTrue(files.allSatisfy { $0.origin == "org.example.app" && $0.canSelect })
         let limited = try await index.eligible(query, limit: 2)
         XCTAssertEqual(limited.count, 2)
         query.origin = ""
@@ -208,7 +208,7 @@ final class CleanupTests: XCTestCase {
     }
 
     func testStoppingLeavesTheRestUntouched() async throws {
-        for i in 0..<5 { try f.file("arquivo-\(i)") }
+        for i in 0..<5 { try f.file("file-\(i)") }
         let (index, scope, info) = try await scan()
         let items = try await index.candidates(Query()).items
         let review = try XCTUnwrap(Review(items: items, criteria: Criteria(), scope: scope, scan: info))
@@ -225,7 +225,7 @@ final class CleanupTests: XCTestCase {
     }
 
     func testRestoreReturnsTheSameFile() async throws {
-        try f.file("nota.dmg", text: "conteúdo original")
+        try f.file("note.dmg", text: "original content")
         let (index, scope, info) = try await scan()
         let items = try await index.candidates(Query()).items
         let review = try XCTUnwrap(Review(items: items, criteria: Criteria(), scope: scope, scan: info))
@@ -236,12 +236,12 @@ final class CleanupTests: XCTestCase {
         let back = TrashService.restore(sent)
         XCTAssertEqual(back.state, .restored)
         XCTAssertNil(back.failure)
-        XCTAssertEqual(try String(contentsOfFile: items[0].path, encoding: .utf8), "conteúdo original")
+        XCTAssertEqual(try String(contentsOfFile: items[0].path, encoding: .utf8), "original content")
         XCTAssertFalse(back.canRestore)
     }
 
     func testRestoreWorksWhenTheTrashCannotBeListed() async throws {
-        try f.file("nota.dmg", text: "conteúdo")
+        try f.file("note.dmg", text: "content")
         let (index, scope, info) = try await scan()
         let items = try await index.candidates(Query()).items
         let review = try XCTUnwrap(Review(items: items, criteria: Criteria(), scope: scope, scan: info))
@@ -254,48 +254,48 @@ final class CleanupTests: XCTestCase {
     }
 
     func testRestoreNeverReplacesOrAcceptsAnotherFile() async throws {
-        for name in ["ocupado", "trocado", "sumiu"] { try f.file(name) }
+        for name in ["taken", "swapped", "gone"] { try f.file(name) }
         let (index, scope, info) = try await scan()
         let items = try await index.candidates(Query()).items
         let review = try XCTUnwrap(Review(items: items, criteria: Criteria(), scope: scope, scan: info))
         let (move, bin) = try fakeTrash()
         let report = service(move).perform(review, confirmed: true, appsConfirmed: false)
         XCTAssertTrue(report.allSatisfy(\.canRestore))
-        try f.file("ocupado", text: "novo arquivo da pessoa")
+        try f.file("taken", text: "a new file of the person")
         // Keep the replaced inode alive so that the file system cannot hand it to the new file.
-        try f.fm.moveItem(atPath: bin.path + "/trocado", toPath: f.home + "/guardado")
-        try Data("outro".utf8).write(to: bin.appendingPathComponent("trocado"))
-        try f.fm.removeItem(at: bin.appendingPathComponent("sumiu"))
+        try f.fm.moveItem(atPath: bin.path + "/swapped", toPath: f.home + "/kept")
+        try Data("other".utf8).write(to: bin.appendingPathComponent("swapped"))
+        try f.fm.removeItem(at: bin.appendingPathComponent("gone"))
         let result = Dictionary(uniqueKeysWithValues: report.map { ($0.item.name, TrashService.restore($0)) })
         XCTAssertTrue(result.values.allSatisfy { $0.state == .moved && $0.failure != nil })
-        XCTAssertEqual(try String(contentsOfFile: f.folder + "/ocupado", encoding: .utf8), "novo arquivo da pessoa")
-        XCTAssertTrue(f.fm.fileExists(atPath: bin.path + "/ocupado"))
-        XCTAssertFalse(f.fm.fileExists(atPath: f.folder + "/trocado"))
-        XCTAssertFalse(result["sumiu"]!.canRestore)
-        XCTAssertTrue(result["ocupado"]!.canRestore)
+        XCTAssertEqual(try String(contentsOfFile: f.folder + "/taken", encoding: .utf8), "a new file of the person")
+        XCTAssertTrue(f.fm.fileExists(atPath: bin.path + "/taken"))
+        XCTAssertFalse(f.fm.fileExists(atPath: f.folder + "/swapped"))
+        XCTAssertFalse(result["gone"]!.canRestore)
+        XCTAssertTrue(result["taken"]!.canRestore)
     }
 
     func testReasonsTellTheCasesApart() async throws {
-        for name in ["apagado", "editado", "negado", "sem-lixeira", "bloqueado"] { try f.file(name) }
+        for name in ["deleted", "edited", "denied", "no-trash", "blocked"] { try f.file(name) }
         let (index, scope, info) = try await scan()
         let items = try await index.candidates(Query()).items
         let review = try XCTUnwrap(Review(items: items, criteria: Criteria(), scope: scope, scan: info))
-        try f.fm.removeItem(atPath: f.folder + "/apagado")
-        try f.file("editado", text: "x")
+        try f.fm.removeItem(atPath: f.folder + "/deleted")
+        try f.file("edited", text: "x")
         let service = TrashService(
-            allowed: { path, _ in !path.hasSuffix("bloqueado") },
+            allowed: { path, _ in !path.hasSuffix("blocked") },
             move: { url in
-                throw CocoaError(url.lastPathComponent == "negado" ? .fileWriteNoPermission : .featureUnsupported)
+                throw CocoaError(url.lastPathComponent == "denied" ? .fileWriteNoPermission : .featureUnsupported)
             })
         let report = service.perform(review, confirmed: true, appsConfirmed: false)
         let text = Dictionary(uniqueKeysWithValues: report.map { ($0.item.name, $0.failure ?? "") })
         XCTAssertTrue(report.allSatisfy { $0.state == .refused && !$0.canRestore })
-        XCTAssertTrue(text["apagado"]!.contains("não existe mais"))
-        XCTAssertTrue(text["editado"]!.contains("alterado"))
-        XCTAssertTrue(text["negado"]!.contains("Arquivos e Pastas"))
-        XCTAssertTrue(text["sem-lixeira"]!.contains("não oferece Lixeira"))
-        XCTAssertTrue(text["bloqueado"]!.contains("em uso"))
-        XCTAssertEqual(report.filter(\.denied).map(\.item.name), ["negado"])
-        XCTAssertTrue(f.fm.fileExists(atPath: f.folder + "/negado"))
+        XCTAssertTrue(text["deleted"]!.contains("no longer here"))
+        XCTAssertTrue(text["edited"]!.contains("changed"))
+        XCTAssertTrue(text["denied"]!.contains("Files and Folders"))
+        XCTAssertTrue(text["no-trash"]!.contains("has no Trash"))
+        XCTAssertTrue(text["blocked"]!.contains("used by an open app"))
+        XCTAssertEqual(report.filter(\.denied).map(\.item.name), ["denied"])
+        XCTAssertTrue(f.fm.fileExists(atPath: f.folder + "/denied"))
     }
 }

@@ -99,8 +99,8 @@ final class LibraryModel {
             markedOrigins = Self.origins(kept.values)
             notice =
                 dropped == 1
-                ? "1 item saiu da seleção porque não atende mais aos limites."
-                : "\(Fmt.count(dropped)) itens saíram da seleção porque não atendem mais aos limites."
+                ? "1 item left the selection. It is outside the new limits."
+                : "\(Fmt.count(dropped)) items left the selection. They are outside the new limits."
         }
     }
     private(set) var selected = [Int64: Entry]()
@@ -145,8 +145,8 @@ final class LibraryModel {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = true
         panel.resolvesAliases = false
-        panel.prompt = "Incluir na análise"
-        panel.message = "Escolha pastas locais. O Brisa só consultará o inventário ao iniciar a análise."
+        panel.prompt = "Add to scan"
+        panel.message = "Choose folders on this Mac. Nothing is read until you start the scan."
         if panel.runModal() == .OK { add(panel.urls) }
     }
 
@@ -160,14 +160,14 @@ final class LibraryModel {
             guard let values, values.isSymbolicLink != true, values.isDirectory == true,
                 let path = values.canonicalPath
             else {
-                errorText = "“\(url.lastPathComponent)” é um link ou não está acessível. Escolha a pasta original."
+                errorText = "“\(url.lastPathComponent)” is a link or is not accessible. Choose the original folder."
                 continue
             }
             guard path != "/", !path.hasPrefix("/Volumes/"), !path.hasPrefix("/System/Volumes/"),
                 values.volumeIsLocal == true
             else {
                 errorText =
-                    "Escolha uma pasta local no disco de inicialização. Para examinar o disco, use a análise profunda."
+                    "Choose a folder on the startup disk. For the whole disk, use Deep scan."
                 continue
             }
             if !defaults.contains(path) && !extra.contains(path) { extra.append(path) }
@@ -239,7 +239,7 @@ final class LibraryModel {
                 }
                 if result.readableRoots == 0 && !status.cancelled {
                     errorText =
-                        "Não foi possível ler os locais marcados. A lista de locais ignorados, em Armazenamento, mostra o motivo."
+                        "None of the chosen folders could be read. Open “skipped” in Storage to see why."
                 }
                 query.criteria.reference = Date()
             } catch {
@@ -288,7 +288,7 @@ final class LibraryModel {
             guard db === index else { return }
             select(items, true)
             if items.count == Self.bulkLimit {
-                notice = "Foram marcados os \(Fmt.count(Self.bulkLimit)) maiores itens. Repita após a limpeza."
+                notice = "The largest \(Fmt.count(Self.bulkLimit)) items are selected. Repeat after this cleanup."
             }
         } catch { errorText = error.localizedDescription }
     }
@@ -304,7 +304,7 @@ final class LibraryModel {
         let review = Review(
             items: selected.values.sorted { $0.path < $1.path }, criteria: query.criteria, scope: scope,
             scan: status)
-        if review == nil { notice = "A seleção não pode mais ser confirmada. Marque os itens novamente." }
+        if review == nil { notice = "This selection can no longer be confirmed. Select the items again." }
         return review
     }
 
@@ -341,8 +341,14 @@ final class LibraryModel {
                 })
         }
         cleanup = work
+        let began = ContinuousClock.now
         Task {
             let result = await work.value
+            // A small batch ends before the eye can follow it. The items are already in the Trash by now.
+            if let pause = Self.shortest(began.duration(to: .now)) {
+                moveDone = moveTotal
+                try? await Task.sleep(for: pause)
+            }
             cleanup = nil
             cleaning = false
             stopping = false
@@ -351,6 +357,12 @@ final class LibraryModel {
             report = result
             await monitor.refreshVolume()
         }
+    }
+
+    /// What is left of the shortest time the progress stays on screen.
+    private static func shortest(_ spent: Duration) -> Duration? {
+        let least = Duration.milliseconds(1100)
+        return spent < least ? least - spent : nil
     }
 
     func stopCleaning() {

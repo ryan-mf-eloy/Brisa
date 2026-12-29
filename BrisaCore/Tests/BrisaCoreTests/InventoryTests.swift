@@ -34,14 +34,14 @@ final class InventoryTests: XCTestCase {
     func testGraphAndCategories() async throws {
         let f = try Fixture()
         defer { f.clean() }
-        try f.dir("vazia")
-        try f.dir("oculta")
-        try f.file("oculta/.item")
-        try f.file("dado.dmg", text: String(repeating: "abc", count: 400000))
+        try f.dir("hollow")
+        try f.dir("hidden")
+        try f.file("hidden/.item")
+        try f.file("data.dmg", text: String(repeating: "abc", count: 400000))
         try f.fm.setAttributes(
-            [.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: f.folder + "/dado.dmg")
+            [.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: f.folder + "/data.dmg")
         let db = try FileIndex()
-        let result = try await db.scan(Scope(home: f.home, roots: [f.folder, f.folder + "/oculta", f.folder]))
+        let result = try await db.scan(Scope(home: f.home, roots: [f.folder, f.folder + "/hidden", f.folder]))
         var query = Query()
         query.criteria.megabytes = 1
         let all = try await db.candidates(query)
@@ -49,14 +49,14 @@ final class InventoryTests: XCTestCase {
         XCTAssertEqual(root.count, 1)
         XCTAssertEqual(all.count, 3)
         XCTAssertEqual(all.bytes, result.bytes)
-        let item = try XCTUnwrap(all.items.first { $0.name == "dado.dmg" })
+        let item = try XCTUnwrap(all.items.first { $0.name == "data.dmg" })
         XCTAssertEqual(Set(item.reasons(query.criteria)), [.installer, .old, .large])
-        XCTAssertTrue(all.items.first { $0.name == "vazia" }!.canSelect)
+        XCTAssertTrue(all.items.first { $0.name == "hollow" }!.canSelect)
         XCTAssertFalse(all.items.first { $0.name == ".item" }!.canSelect)
         let arcs = try await db.arcs(parent: 0, total: result.bytes)
         XCTAssertEqual(arcs.filter { $0.level == 0 }.reduce(0) { $0 + $1.bytes }, result.bytes)
         let trail = try await db.trail(to: item)
-        XCTAssertEqual(trail.map(\.name), ["Downloads", "dado.dmg"])
+        XCTAssertEqual(trail.map(\.name), ["Downloads", "data.dmg"])
         query.category = .empty
         let page = try await db.candidates(query, offset: 1, limit: 1)
         XCTAssertEqual(page.count, 2)
@@ -69,10 +69,10 @@ final class InventoryTests: XCTestCase {
     func testLinksAndReplacement() async throws {
         let f = try Fixture()
         defer { f.clean() }
-        try f.dir("pasta")
-        try f.file("pasta/vazio")
-        try f.file("real", text: "conteúdo")
-        try f.fm.linkItem(atPath: f.folder + "/real", toPath: f.folder + "/outra")
+        try f.dir("folder")
+        try f.file("folder/empty")
+        try f.file("real", text: "content")
+        try f.fm.linkItem(atPath: f.folder + "/real", toPath: f.folder + "/other")
         try f.fm.createSymbolicLink(atPath: f.folder + "/link", withDestinationPath: f.home)
         let db = try FileIndex()
         let scan = try await db.scan(f.scope)
@@ -83,35 +83,35 @@ final class InventoryTests: XCTestCase {
         XCTAssertFalse(list.items.first { $0.kind == .file }!.canSelect)
         let items = try await db.candidates(Query())
         let review = try XCTUnwrap(Review(items: items.items, criteria: Criteria(), scope: f.scope, scan: scan))
-        try f.fm.moveItem(atPath: f.folder + "/pasta", toPath: f.home + "/fora")
-        try f.fm.createSymbolicLink(atPath: f.folder + "/pasta", withDestinationPath: f.home + "/fora")
+        try f.fm.moveItem(atPath: f.folder + "/folder", toPath: f.home + "/outside")
+        try f.fm.createSymbolicLink(atPath: f.folder + "/folder", withDestinationPath: f.home + "/outside")
         let service = TrashService(allowed: { _, _ in true }, move: { _ in
-                XCTFail("link seguido")
+                XCTFail("link followed")
                 return nil
             })
         XCTAssertNotNil(service.perform(review, confirmed: true, appsConfirmed: false).first?.failure)
-        XCTAssertTrue(f.fm.fileExists(atPath: f.home + "/fora/vazio"))
+        XCTAssertTrue(f.fm.fileExists(atPath: f.home + "/outside/empty"))
     }
 
     func testRevalidationAndSeparateFailures() async throws {
         let f = try Fixture()
         defer { f.clean() }
         try f.file("ok")
-        try f.file("erro")
-        try f.file("alterado")
-        try f.dir("pasta")
+        try f.file("error")
+        try f.file("changed")
+        try f.dir("folder")
         let db = try FileIndex()
         let scan = try await db.scan(f.scope)
         let items = try await db.candidates(Query()).items
         let review = try XCTUnwrap(Review(items: items + items, criteria: Criteria(), scope: f.scope, scan: scan))
         XCTAssertEqual(review.items.count, 4)
-        try f.file("alterado", text: "novo")
-        try f.file("pasta/novo")
-        let destination = URL(fileURLWithPath: f.home).appendingPathComponent("lixeira-de-teste")
+        try f.file("changed", text: "new")
+        try f.file("folder/new")
+        let destination = URL(fileURLWithPath: f.home).appendingPathComponent("test-trash")
         let service = TrashService(
             allowed: { _, _ in true },
             move: { url in
-                if url.lastPathComponent == "erro" { throw CocoaError(.fileWriteNoPermission) }
+                if url.lastPathComponent == "error" { throw CocoaError(.fileWriteNoPermission) }
                 XCTAssertEqual(url.lastPathComponent, "ok")
                 try FileManager.default.moveItem(at: url, to: destination)
                 return destination
@@ -121,15 +121,15 @@ final class InventoryTests: XCTestCase {
         let report = service.perform(review, confirmed: true, appsConfirmed: false)
         XCTAssertEqual(report.filter { $0.failure != nil }.count, 3)
         XCTAssertTrue(f.fm.fileExists(atPath: destination.path))
-        XCTAssertTrue(f.fm.fileExists(atPath: f.folder + "/pasta/novo"))
+        XCTAssertTrue(f.fm.fileExists(atPath: f.folder + "/folder/new"))
     }
 
     func testPermissionsAndCancellation() async throws {
         let f = try Fixture()
         defer { f.clean() }
-        try f.file("candidato")
-        try f.dir("restrita")
-        let path = f.folder + "/restrita"
+        try f.file("candidate")
+        try f.dir("restricted")
+        let path = f.folder + "/restricted"
         try f.fm.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
         defer { try? f.fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path) }
         let db = try FileIndex()
@@ -164,7 +164,7 @@ final class InventoryTests: XCTestCase {
         let app = try XCTUnwrap(items.first { $0.kind == .application })
         let review = try XCTUnwrap(Review(items: [app], criteria: Criteria(), scope: scope, scan: result))
         let service = TrashService(allowed: { _, _ in false }, move: { _ in
-                XCTFail("app bloqueado")
+                XCTFail("app blocked")
                 return nil
             })
         XCTAssertTrue(service.perform(review, confirmed: true, appsConfirmed: false).isEmpty)
@@ -174,7 +174,7 @@ final class InventoryTests: XCTestCase {
     func testCancellationAfterWorkBegins() async throws {
         let f = try Fixture()
         defer { f.clean() }
-        for i in 1...350 { try f.file("amostra-\(i)") }
+        for i in 1...350 { try f.file("sample-\(i)") }
         let db = try FileIndex()
         let scope = f.scope
         let scan = try await Task.detached {
@@ -196,20 +196,20 @@ final class InventoryTests: XCTestCase {
     func testProtectedPathsCustomScopesAndInstaller() async throws {
         let f = try Fixture()
         defer { f.clean() }
-        try f.file("dados.pem")
-        try f.file("instalador.pkg", text: "teste")
-        try f.file("recente", text: "não é candidato")
+        try f.file("data.pem")
+        try f.file("installer.pkg", text: "test")
+        try f.file("recent", text: "not a candidate")
         try f.dir("Library/Keychains")
-        try f.file("Library/Keychains/antigo")
+        try f.file("Library/Keychains/old")
         try f.dir("Demo.app/Contents")
-        try f.file("Demo.app/Contents/arquivo")
-        try f.dir("projeto/.git")
-        try f.file("projeto/.git/config")
+        try f.file("Demo.app/Contents/file")
+        try f.dir("project/.git")
+        try f.file("project/.git/config")
         let db = try FileIndex()
         let scan = try await db.scan(f.scope)
         let all = try await db.candidates(Query())
-        XCTAssertEqual(all.items.filter(\.canSelect).map(\.name), ["instalador.pkg"])
-        XCTAssertFalse(all.items.contains { $0.name == "arquivo" || $0.name == "recente" })
+        XCTAssertEqual(all.items.filter(\.canSelect).map(\.name), ["installer.pkg"])
+        XCTAssertFalse(all.items.contains { $0.name == "file" || $0.name == "recent" })
         XCTAssertNil(Review(items: all.items, criteria: Criteria(), scope: f.scope, scan: scan))
         var query = Query()
         query.eligibleOnly = true
@@ -219,14 +219,14 @@ final class InventoryTests: XCTestCase {
         query.location = f.folder + "/sub"
         let hidden = try await db.candidates(query)
         XCTAssertEqual(hidden.count, 0)
-        XCTAssertFalse(f.scope.includes(f.folder + "-outra/arquivo"))
-        XCTAssertTrue(Scope(home: f.home, roots: [f.folder + "/../outra"]).roots.isEmpty)
+        XCTAssertFalse(f.scope.includes(f.folder + "-other/file"))
+        XCTAssertTrue(Scope(home: f.home, roots: [f.folder + "/../other"]).roots.isEmpty)
     }
 
     func testManySiblingsRemainAvailableInList() async throws {
         let f = try Fixture()
         defer { f.clean() }
-        for i in 1...212 { try f.file("arquivo-\(i).dmg", text: String(repeating: "X", count: 8192)) }
+        for i in 1...212 { try f.file("file-\(i).dmg", text: String(repeating: "X", count: 8192)) }
         let db = try FileIndex()
         let result = try await db.scan(f.scope)
         let root = try await db.children(0)
