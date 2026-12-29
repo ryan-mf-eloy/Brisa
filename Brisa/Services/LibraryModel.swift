@@ -7,11 +7,20 @@ import os
 struct AppPolicy: Sendable {
     let active: Set<String>
     let paths: Set<String>
+    /// Every folder with an open app somewhere inside.
+    let parents: Set<String>
     let caches: String
     @MainActor init(caches: String) {
         let running = NSWorkspace.shared.runningApplications
         active = Set(running.compactMap { $0.bundleIdentifier?.lowercased() })
-        paths = Set(running.compactMap { $0.bundleURL?.path })
+        let paths = Set(running.compactMap { $0.bundleURL?.path })
+        self.paths = paths
+        var parents = Set<String>()
+        for path in paths {
+            var folder = (path as NSString).deletingLastPathComponent
+            while folder.count > 1, parents.insert(folder).inserted { folder = (folder as NSString).deletingLastPathComponent }
+        }
+        self.parents = parents
         self.caches = caches
     }
 
@@ -26,9 +35,9 @@ struct AppPolicy: Sendable {
             if path == Bundle.main.bundleURL.path || (id != nil && id == Bundle.main.bundleIdentifier?.lowercased()) {
                 return .blocked
             }
-            let running = paths.contains(path) || paths.contains { $0.hasPrefix(path + "/") }
-            return running || id.map(active.contains) == true ? .open : .free
+            return paths.contains(path) || parents.contains(path) || id.map(active.contains) == true ? .open : .free
         }
+        if parents.contains(path) { return .open }
         if path.hasPrefix(caches + "/"), let folder = path.dropFirst(caches.count + 1).split(separator: "/").first
         {
             let key = folder.lowercased()
@@ -43,7 +52,7 @@ struct AppPolicy: Sendable {
 
     /// Open apps that hold something of the list. The ones of macOS itself never quit because of a cache.
     @MainActor static func holders(of items: [Entry]) -> [NSRunningApplication] {
-        let bundles = items.filter { $0.kind == .application }.map(\.path)
+        let bundles = items.filter { $0.kind != .file }.map(\.path)
         let caches = Set(items.map { $0.origin.lowercased() }.filter { !$0.isEmpty })
         guard !bundles.isEmpty || !caches.isEmpty else { return [] }
         return NSWorkspace.shared.runningApplications.filter { app in

@@ -13,5 +13,6 @@ Order of the deliveries and what each one needs to be accepted. The result is in
 9. Core tests, native validation, performance, accessibility, visual fidelity, instructions and pending items.
 
 10. Advice in Cleanup, stopping processes, addresses and VPN, assistant with the person's own account and menu bar.
+11. Free choice in the cleanup, emptying the Trash, malware scan, speed test, blocking, chat, one-click connection and permissions.
 
 A step that is written but not verified on macOS stays pending.

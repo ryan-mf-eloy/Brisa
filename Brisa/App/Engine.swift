@@ -162,6 +162,7 @@ struct Preferences: View {
     @AppStorage(Soundboard.setting) private var sounds = true
     @Environment(Permissions.self) private var permissions
     @Environment(Router.self) private var router
+    @Environment(\.openWindow) private var openWindow
     @State private var login = LoginItem()
 
     var body: some View {
@@ -188,7 +189,10 @@ struct Preferences: View {
             HStack {
                 Text(permissions.missing ? "Some permissions are missing" : "Permissions").secondaryText()
                 Spacer()
-                Button("Review") { router.permissions = true }.buttonStyle(LinkStyle())
+                Button("Review") {
+                    router.permissions = true
+                    openWindow(id: "main")
+                }.buttonStyle(LinkStyle())
                     .accessibilityIdentifier("review-permissions")
             }
         }
