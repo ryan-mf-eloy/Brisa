@@ -54,6 +54,8 @@ A base é boa: o núcleo separa análise, política e remoção, confere a ident
 | As abas da visão geral omitiam Limpeza, e nenhuma tela indicava o próximo passo | No código |
 | Estados vazios com aparências diferentes e, em alguns casos, sem ação | No código |
 | `~/Applications` era sugerida mesmo sem existir e virava “local ignorado” | No código |
+| O ícone do cartão de cache e do estado vazio da Limpeza não aparecia: o símbolo usado não existe no macOS | Reproduzido em captura no macOS 15 |
+| Em Processos, o rótulo “Ordenar” quebrava em duas linhas | Reproduzido em captura no macOS 15 |
 
 ## Hipóteses em aberto
 
