@@ -44,6 +44,12 @@ jobs:
           exit(missing.isEmpty ? 0 : 1)
           END
           swift "$RUNNER_TEMP/symbols.swift" < "$RUNNER_TEMP/symbols.txt"
+      - name: App in Debug
+        timeout-minutes: 10
+        run: |
+          set -o pipefail
+          xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' \
+            -derivedDataPath DerivedData build-for-testing | grep --line-buffered -E 'error:|\*\* '
       - name: App and macOS integration
         # A test that never ends says its name instead of holding the machine.
         timeout-minutes: 12
@@ -53,7 +59,7 @@ jobs:
             -derivedDataPath DerivedData -resultBundlePath BrisaTests.xcresult \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 60 \
             -maximum-test-execution-time-allowance 120 \
-            -only-testing:BrisaTests test | tee app.log | grep -E 'error:|Test Case|Executed|\*\* '
+            -only-testing:BrisaTests test | tee app.log | grep --line-buffered -E 'error:|Test Case|Executed|\*\* '
       - name: Interface
         if: success() || failure()
         timeout-minutes: 25
@@ -61,7 +67,7 @@ jobs:
           set -o pipefail
           xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' \
             -derivedDataPath DerivedData -resultBundlePath Interface.xcresult \
-            -only-testing:BrisaUITests test | tee interface.log | grep -E 'error:|Test Case|Executed|\*\* '
+            -only-testing:BrisaUITests test | tee interface.log | grep --line-buffered -E 'error:|Test Case|Executed|\*\* '
       - name: Extract screenshots
         if: success() || failure()
         run: |
