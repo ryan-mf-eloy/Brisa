@@ -57,13 +57,19 @@ jobs:
             -only-testing:BrisaUITests test | tee interface.log | grep -E 'error:|Test Case|Executed|\*\* '
       - name: Extrair capturas
         if: success() || failure()
-        run: xcrun xcresulttool export attachments --path Interface.xcresult --output-path capturas || true
+        run: |
+          xcrun xcresulttool export attachments --path Interface.xcresult --output-path capturas || true
+          # Se o app fechar sozinho, o relatório do sistema diz onde.
+          mkdir -p falhas
+          cp ~/Library/Logs/DiagnosticReports/Brisa* falhas/ 2>/dev/null || true
+          ls falhas
       - if: success() || failure()
         uses: actions/upload-artifact@v4
         with:
           name: capturas-${{ matrix.maquina }}
           path: |
             capturas
+            falhas
             *.log
       - name: Núcleo em Debug e Release
         if: success() || failure()
@@ -76,3 +82,10 @@ jobs:
           set -o pipefail
           xcodebuild -project Brisa.xcodeproj -scheme Brisa -configuration Release \
             -destination 'platform=macOS' -derivedDataPath DerivedData build | grep -E 'error:|warning:|\*\* '
+      - name: App em Release abre e continua aberto
+        if: success() || failure()
+        run: |
+          DerivedData/Build/Products/Release/Brisa.app/Contents/MacOS/Brisa > release.log 2>&1 &
+          APP=$!
+          sleep 20
+          if kill -0 "$APP"; then kill "$APP"; echo "Aberto após 20 segundos"; else cat release.log; exit 1; fi
