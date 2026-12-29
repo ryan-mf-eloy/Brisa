@@ -122,7 +122,7 @@ final class CleanupFlowTests: XCTestCase {
             sleep(1)
         }
         app.buttons["nav-square.grid.2x2"].click()
-        sleep(1)
+        sleep(2)
         capture(app, "11-overview-scanned")
         app.buttons["next-step"].click()
         XCTAssertTrue(app.buttons["review-selection"].waitForExistence(timeout: 5))
@@ -176,6 +176,7 @@ final class CleanupFlowTests: XCTestCase {
         app.buttons["review-selection"].click()
         XCTAssertTrue(app.buttons["confirm-trash"].waitForExistence(timeout: 5))
         app.checkBoxes["Include Editor 2.pkg"].click()
+        sleep(1)
         capture(app, "16-confirm")
         app.buttons["confirm-trash"].click()
         burst(app, "16-moving", count: 8)
