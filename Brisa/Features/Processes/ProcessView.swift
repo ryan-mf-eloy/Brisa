@@ -150,8 +150,7 @@ struct ProcessView: View {
             StopButton(row: row) { target = Target(row: row, force: $0) }.frame(width: 44)
         }.padding(.trailing, 12)
             .rowSurface(
-                active: key == row.id, share: (byCPU ? row.cpu ?? 0 : Double(row.bytes)) / top,
-                color: byCPU ? Ink.coral : Ink.violet)
+                active: key == row.id, share: share, color: byCPU ? Ink.coral : Ink.violet)
     }
 
     /// The app a helper works for. Ending the app ends its helpers too.
