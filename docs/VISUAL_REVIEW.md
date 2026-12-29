@@ -41,6 +41,7 @@ The pictures come from the app itself, running on macOS 15.8 and driven by the i
 - Apps had a dashed square in place of their icon.
 - The temperature showed the hottest point of the chip as if it were the processor. The average is now the main figure.
 - The columns of the processes moved in the rows without a button.
+- The sensors were one long table with bars across the whole window. They are now grouped by part, with dots that show the value, the highest of the session and the scale at once.
 
 - Long texts repeated in each row of the confirmation. The row keeps name, place, size, date and risk, and the rest is in its help.
 - The two scan types looked like tabs. They are now cards that explain themselves.
