@@ -86,7 +86,8 @@ struct Block {
         // The rest of the address after the range is zero, so that the same range is always written the same way.
         for index in bytes.indices {
             let kept = max(0, min(8, length - index * 8))
-            bytes[index] &= kept == 0 ? 0 : UInt8(truncatingIfNeeded: 0xFF << (8 - kept))
+            let mask: UInt8 = kept == 0 ? 0 : UInt8.max << UInt8(8 - kept)
+            bytes[index] &= mask
         }
         self.bytes = bytes
         self.length = length
@@ -102,8 +103,19 @@ struct Block {
     }
     var isWide: Bool { length < (bytes.count == 4 ? 8 : 16) }
     var isLocal: Bool {
-        if bytes.count == 4 { return bytes[0] == 127 || bytes[0] >= 224 || (bytes[0] == 169 && bytes[1] == 254) || (bytes[0] == 0 && length >= 8) }
-        return bytes.dropLast().allSatisfy { $0 == 0 } && length == 128 || bytes[0] == 0xFF || (bytes[0] == 0xFE && bytes[1] & 0xC0 == 0x80)
+        let first = bytes[0]
+        let second = bytes[1]
+        if bytes.count == 4 {
+            switch first {
+            case 127, 224...255: return true
+            case 169: return second == 254
+            case 0: return length >= 8
+            default: return false
+            }
+        }
+        // Multicast, addresses of one link and the Mac itself.
+        if first == 0xFF || (first == 0xFE && second & 0xC0 == 0x80) { return true }
+        return length == 128 && bytes.dropLast().allSatisfy { $0 == 0 }
     }
 }
 
@@ -178,8 +190,9 @@ public struct BlockPlan: Sendable {
                     "if ! pfctl -q -E -a \(Self.anchor) -f '\(rules)' 2>/dev/null; then rm -f '\(rules)' '\(daemon)'; echo 'The firewall of macOS refused the list.' >&2; exit 4; fi",
                 ]
                 // Connections already open would go on until they end.
-                lines += list.addresses.map {
-                    "pfctl -q -k \($0.contains(":") ? "::/0" : "0.0.0.0/0") -k \($0) 2>/dev/null || true"
+                for address in list.addresses {
+                    let all = address.contains(":") ? "::/0" : "0.0.0.0/0"
+                    lines.append("pfctl -q -k \(all) -k \(address) 2>/dev/null || true")
                 }
             }
         }

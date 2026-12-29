@@ -164,8 +164,9 @@ public enum Chat {
             return (id, (item["created"] as? NSNumber)?.doubleValue ?? 0)
         }
         // Claude already answers with the newest first and Gemini with the newest last. The other one gives dates.
-        let ordered = provider == .openai ? list.sorted { $0.date > $1.date } : provider == .gemini ? list.reversed() : list
-        let all = ordered.map(\.id)
+        var all = list.map { $0.id }
+        if provider == .openai { all = list.sorted { $0.date > $1.date }.map { $0.id } }
+        if provider == .gemini { all.reverse() }
         guard let first = all.first(where: { $0.contains(provider.family) && !$0.contains("lite") && !$0.contains("preview") }) ?? all.first
         else { throw Failure("This key has no model that answers in text.") }
         return (all, first)
