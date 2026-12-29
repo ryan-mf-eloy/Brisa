@@ -90,13 +90,14 @@ The rules are in the [visual language](DESIGN_SYSTEM.md).
 |---|---|---|
 | Debug and Release builds of the app | macOS 15.8, Xcode 16.4 | Approved. The original version did not build |
 | Release app open for 20 seconds | macOS 15.8 | Stays open |
-| App, real Trash, metrics and network against the system, stopping programs, sensors, assistant tools, malware rules of the machine, signatures, connection, chat, blocking, fonts, sounds and gauge geometry | macOS 15.8 | 64 tests, 0 failures |
+| App, real Trash, asking an open app to quit, metrics and network against the system, stopping programs, sensors, assistant tools, malware rules of the machine, archives, installers and disk images, signatures, a real browser without false alarms, Keychain, connection, chat, blocking, fonts, sounds and gauge geometry | macOS 15.8 | 75 tests, 0 failures |
 | Interface with motion on: screens, temperature, cleanup, undo, keyboard, assistant, choosing a folder, malware scan, blocking, connection, chat, speed test, permissions, menu bar without the window, cancellation and error | macOS 15.8 | 11 tests, 0 failures |
 | Blocking a site and an address on the real files, loading the list again and undoing it | macOS 15.8 | Both stop answering, the rest works, and the files end as they were |
 | Rules of XProtect 5287 | macOS 15.8 | 223 rules used and 4 left out. A program of 1.3 MB in 13 ms, and no false alarm in the programs of macOS |
 | Release app opened as an assistant tool | macOS 15.8 | Answers the messages of the protocol |
-| Core in Debug and Release | macOS 15.8 | 69 tests in each, 0 failures |
-| Core in Debug | Ubuntu 24.04, Swift 6 | 69 tests, 0 failures. Two of them only run on a Mac |
+| Core in Debug and Release | macOS 15.8 | 78 tests in each, 0 failures |
+| Core in Debug | Ubuntu 24.04, Swift 6 | 78 tests, 0 failures. Two of them only run in the validation |
+| Assistants open the Release app | macOS 15.8 | Claude Code 2.1 and Gemini CLI 0.74 say that Brisa is connected. Codex 0.180 lists it |
 | Malware engine against YARA 4.5.4, with 558 random rules on 480 random files | Ubuntu 24.04 | The same answer in every file |
 | Scan of 302 thousand synthetic items | Ubuntu 24.04 | 13 s to read. Each query in up to 0.35 s |
 
@@ -121,9 +122,9 @@ The screens are in the [visual review](VISUAL_REVIEW.md). Every cleanup test use
 - The sensors of Apple Silicon against another monitor. On a MacBook with two fans they answered and followed the load, in a picture sent by the owner. The names of the codes are not documented by Apple.
 - A VPN turned on, Wi-Fi, and the public address. The test machines use a virtual cable.
 - The chat with real accounts and keys. The three companies were asked with a wrong key, to read their real refusals, and Codex 0.180 answered a question against a local stand-in for its server.
-- The connection inside the Claude app, ChatGPT and Antigravity, which have a window. Claude Code 2.1, Gemini CLI 0.74 and Codex 0.180 read the settings, and the first two opened Brisa and said that it is connected.
+- The connection inside the Claude app, ChatGPT and Antigravity, which have a window. The ones for Terminal were tested, as in the table above.
 - The password window of macOS, for blocking. The same script was tested with `sudo` on the real files, and the list was loaded as after a restart, without restarting.
-- Emptying the Trash and removing an app of the administrator through the Finder.
+- Emptying the Trash and removing an app of the administrator through the Finder. The Finder moved a test file with the same script and gave it back. Emptying was never run, because no test erases the Trash.
 - Real malware. The rules were tested with samples written for the test and the EICAR file, and with programs of macOS, which gave no false alarm. ClamAV 1.5 was tried on Linux, with a signature made for the test.
 - Opening at login, and energy use after hours in the menu bar.
 - macOS permission requests, both allowed and denied. If Brisa is built again without a developer identity, macOS may treat it as another app and ask once more.

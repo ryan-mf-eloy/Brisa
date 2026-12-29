@@ -27,8 +27,10 @@ final class ServiceTests: XCTestCase {
     func testScriptsForTheFinderAndTheAdministratorAreValid() async throws {
         let f = try Fixture()
         defer { f.clean() }
-        for (index, script) in [Finder.script(Finder.trashing), Finder.script(Finder.emptying), Administrator.lines].enumerated() {
-            let answer = await Command.run("/usr/bin/osacompile", ["-o", f.home + "/\(index).scpt"] + script)
+        // The validation runs only the first one, on a file of its own, and takes the file back.
+        let folder = ProcessInfo.processInfo.environment["BRISA_SCRIPTS"] ?? f.home
+        for (name, script) in [("trash", Finder.script(Finder.trashing)), ("empty", Finder.script(Finder.emptying)), ("admin", Administrator.lines)] {
+            let answer = await Command.run("/usr/bin/osacompile", ["-o", folder + "/\(name).scpt"] + script)
             XCTAssertEqual(answer.status, 0, answer.error)
         }
     }

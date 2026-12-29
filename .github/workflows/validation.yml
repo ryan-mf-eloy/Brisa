@@ -83,11 +83,24 @@ jobs:
         timeout-minutes: 12
         run: |
           set -o pipefail
-          xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' \
+          TEST_RUNNER_BRISA_SCRIPTS="$RUNNER_TEMP" \
+            xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' \
             -derivedDataPath DerivedData -resultBundlePath BrisaTests.xcresult \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 60 \
             -maximum-test-execution-time-allowance 120 \
             -only-testing:BrisaTests test | tee app.log | grep --line-buffered -E 'error:|Test Case|Executed|\*\* '
+      - name: The Finder moves one file and gives it back
+        if: success() || failure()
+        timeout-minutes: 3
+        run: |
+          # The way of the app for items of the administrator. Nothing in the Trash is erased.
+          FILE="$HOME/Brisa's “odd” test $$.txt"
+          echo test > "$FILE"
+          PLACE=$(osascript "$RUNNER_TEMP/trash.scpt" "$FILE")
+          echo "Now in $PLACE"
+          [ ! -e "$FILE" ] && [ "$(cat "$PLACE")" = test ]
+          [ "$(osascript -e 'tell application "Finder" to return count items of trash')" -ge 1 ]
+          mv "$PLACE" "$FILE" && rm "$FILE" && echo "Moved and back"
       # The interface takes minutes. What failed before it can be read without waiting.
       - if: failure()
         uses: actions/upload-artifact@v4
