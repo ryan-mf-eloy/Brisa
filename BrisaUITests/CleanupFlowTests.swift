@@ -368,6 +368,9 @@ final class CleanupFlowTests: XCTestCase {
         capture(app, "71-speed-start")
 
         app.buttons["nav-sparkles"].click()
+        // The parts of a screen move while they arrive, and a click made by a machine is faster than that.
+        XCTAssertTrue(app.buttons["chat-slow"].waitForExistence(timeout: 5))
+        sleep(1)
         app.buttons["Connect"].firstMatch.click()
         XCTAssertTrue(app.buttons["connect-claudeApp"].waitForExistence(timeout: 5))
         app.buttons["connect-claudeApp"].click()
