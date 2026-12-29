@@ -117,7 +117,8 @@ enum Finder {
         "return POSIX path of gone",
     ]
     static let emptying = [
-        "tell application \"Finder\"", "if (count items of trash) > 0 then empty trash", "return count items of trash",
+        "tell application \"Finder\"", "if (count items of trash) > 0 then empty trash", "repeat 20 times",
+        "if (count items of trash) = 0 then exit repeat", "delay 0.5", "end repeat", "return count items of trash",
         "end tell",
     ]
     /// The path goes as an argument, never inside the script.
@@ -146,7 +147,10 @@ enum Finder {
 
     static func empty() async -> Problem? {
         await Task.detached(priority: .userInitiated) {
-            problem(ask(emptying))
+            let answer = ask(emptying)
+            if let problem = problem(answer) { return problem }
+            let left = Int(answer.out.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+            return left == 0 ? nil : Problem("The Finder kept \(left == 1 ? "1 item" : "\(left) items") in the Trash. Something may be using it.")
         }.value
     }
 }
