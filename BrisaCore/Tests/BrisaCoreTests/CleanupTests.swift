@@ -95,6 +95,14 @@ final class CleanupTests: XCTestCase {
         XCTAssertTrue(partial.impact.contains("download em andamento"))
     }
 
+    func testSettingsRepositoryAtHomeDoesNotProtectEverything() async throws {
+        try f.fm.createDirectory(atPath: f.home + "/.git", withIntermediateDirectories: true)
+        try f.file("vazio")
+        let (index, _, _) = try await scan([f.home])
+        let items = try await index.candidates(Query()).items
+        XCTAssertEqual(items.filter(\.canSelect).map(\.name), ["vazio"])
+    }
+
     func testFoldersNamedLikeAppsAreNotApps() async throws {
         let caches = f.home + "/Library/Caches"
         for path in [caches + "/com.exemplo.app/x", f.folder + "/com.exemplo.app/x", f.folder + "/Real.app/Contents"] {

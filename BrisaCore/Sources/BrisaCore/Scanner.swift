@@ -126,7 +126,8 @@ private final class Walker {
         }
         defer { closedir(stream) }
         let initialSkipped = info.skipped
-        let project = project || (index && versioned(fd))
+        // A repository at the home folder usually tracks settings. It must not cover everything the person has.
+        let project = project || (index && path != scope.home && versioned(fd))
         if scope.roots.contains(path) { info.readableRoots += 1 }
         var total: Int64 = 0
         var empty = true

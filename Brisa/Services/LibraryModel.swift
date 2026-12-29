@@ -317,6 +317,8 @@ final class LibraryModel {
         moveTotal = review.items.count
         moveName = ""
         let policy = LivePolicy(caches: review.scope.caches)
+        // Enough updates for a smooth bar without flooding the interface in large batches.
+        let step = max(1, review.items.count / 500)
         let work = Task.detached(priority: .userInitiated) {
             let service = TrashService(
                 allowed: { path, kind in policy.permits(path, kind) },
@@ -328,6 +330,7 @@ final class LibraryModel {
             return service.perform(
                 review, confirmed: true, appsConfirmed: appsConfirmed, stop: { Task.isCancelled },
                 progress: { [weak self] done, item in
+                    guard done.isMultiple(of: step) else { return }
                     let name = item.name
                     Task { @MainActor [weak self] in
                         guard let self, self.cleaning, done >= self.moveDone else { return }

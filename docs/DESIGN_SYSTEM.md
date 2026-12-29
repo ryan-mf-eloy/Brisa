@@ -4,7 +4,7 @@ Referência principal fornecida na conversa, **faxina_app.webp**. O recorte most
 
 ## Medidas de partida
 
-No recorte de 1824 × 1368 px, a lateral ocupa aproximadamente 141 px, o primeiro card 472 × 598 px, intervalos e respiros 37 px, bloco de ícone 68 px, botão inferior 49 px e raio externo 24 px. A escala aproximada de 1,52 px/pt dá uma lateral de 92 pt, intervalo e padding de 24, raios de 16, ícone sobre quadrado de 44 e botão de 32. Janela inicial 1200 × 800, mínima 960 × 640. Três colunas na largura inicial, reorganizadas em janelas estreitas, conteúdo com rolagem vertical.
+No recorte de 1824 × 1368 px, a lateral ocupa aproximadamente 141 px, o primeiro card 472 × 598 px, intervalos e respiros 37 px, bloco de ícone 68 px, botão inferior 49 px e raio externo 24 px. A escala aproximada de 1,52 px/pt dá uma lateral de 92 pt, intervalo e padding de 24, raios de 16, ícone sobre quadrado de 44 e botão de 32. Janela inicial 1200 × 800, mínima 960 × 640. As três métricas ocupam sempre a mesma linha, com altura entre 360 e 440. Conteúdo com rolagem vertical.
 
 - Lateral fixa, marca circular rosa de vento, divisores, ícones lineares e seleção com fundo elevado. Busca contextual no topo. Caminho, título, estado, atalhos, abas com sublinhado rosa, título de seção e dados.
 - SF Pro do sistema. Título 24–26 semibold, seção e rótulo de cartão 18 semibold, valor 40–42 semibold tabular, textos auxiliares 12–14. SF Symbols, sem emojis como controles.
@@ -17,6 +17,19 @@ No recorte de 1824 × 1368 px, a lateral ocupa aproximadamente 141 px, o primeir
 | Texto principal / secundário | #F8F8FA / #B4B6C0 |
 | Ação e seleção | #FA6195 |
 | CPU / memória / destaque positivo | #FD8E78 / #A596FF / #49CFB2 |
+| Atenção / espaço liberável pelo macOS | #E3BF77 / #79B8F7 |
+
+## Componentes compartilhados
+
+| Componente | Uso |
+|---|---|
+| `ActionStyle` | Botões. Um só botão rosa por área, para a ação principal |
+| `EmptyPane` | Vazio, bloqueio e espera em tela cheia: símbolo, título, explicação curta e ação quando houver |
+| `Mark` | Marcação de item ou grupo, com estado parcial e leitura por VoiceOver |
+| `RiskBadge` | Protegido em cinza, Atenção em dourado, Risco alto em coral, sempre com símbolo e texto |
+| `Note` | Explicação ou aviso em linha. Coral para erro, dourado para atenção |
+| `VolumeStats` | Capacidade do volume. As parcelas sempre somam o total |
+| `Fmt` | Números, tamanhos e datas em pt-BR, qualquer que seja o idioma do Mac |
 
 ## Visualizações e interação
 

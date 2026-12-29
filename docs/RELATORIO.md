@@ -1,45 +1,63 @@
-# Relatório de implementação
+# Relatório da consolidação
 
-## Entrega
+Parte do código em `main` (`3981b11`), preservando arquitetura, identidade visual e comportamento conservador da limpeza. Os problemas encontrados, com evidências e prioridades, estão no [diagnóstico](DIAGNOSTICO.md).
 
-O repositório inicial continha apenas a licença MIT, preservada. A especificação, o plano, a arquitetura, o design system e o roteiro de testes foram registrados antes da implementação. O projeto local inclui os destinos Brisa, BrisaTests e BrisaUITests, um esquema compartilhado, o pacote Swift BrisaCore e os recursos visuais do aplicativo.
+## O que mudou
 
-| Etapa | O que está no código | Verificação pendente |
+### Limpeza e proteção
+
+- **Mais protegido** — credenciais (`.ovpn`, `.gpg` e outras), downloads em andamento, arquivos de projetos com Git, Mercurial ou Subversion e itens sincronizados com o iCloud não podem mais ser marcados.
+- **Cache por app** — os arquivos aparecem agrupados pelo app de origem, com nome e ícone quando ele está instalado. Dá para marcar um app inteiro ou abrir a lista de arquivos.
+- **Seleção previsível** — nada começa marcado. Marcar todos existe só em Cache, Vazios e Instaladores. Limpar filtros não desmarca nada. Se um limite novo retirar itens da seleção, o Brisa avisa quantos.
+- **Confirmação que permite retirar** — a última tela mostra caminho, tamanho, risco e motivo, com os itens de risco alto primeiro, e aceita desmarcar. Não aceita acrescentar.
+- **Envio acompanhado** — barra de progresso, nome do item e botão Interromper. O que já foi enviado fica na Lixeira, e o resto não é tocado.
+- **Desfazer** — o relatório devolve um item ou todos ao local original. A devolução confere se o arquivo na Lixeira é o mesmo e falha se já houver outro no destino.
+- **Motivos claros** — item alterado, removido, em uso, sem permissão, volume sem Lixeira ou falta de espaço têm textos próprios, com atalho para o ajuste do macOS quando a causa é permissão.
+
+### Busca e análise
+
+- A busca ignora acentos e maiúsculas. No explorador, compara só os nomes do nível aberto.
+- A ordem por nome usa o nome, não o caminho.
+- Cada categoria mostra quantidade e tamanho.
+- Avisos de leitura em português. Pastas podem ser arrastadas do Finder e retiradas da lista.
+- Um link escolhido como pasta gera uma explicação, sem ser seguido.
+
+### Monitoramento e interface
+
+- **Próximo passo** no topo da visão geral: analisar, acompanhar, revisar, continuar a seleção ou ver o resultado.
+- As três métricas ficam na mesma linha também na janela mínima. A barra lateral ganhou nomes.
+- O volume separa o espaço que o macOS pode liberar sozinho, o que explica a diferença em relação ao Finder.
+- Atualizar duas vezes seguidas não apaga mais o gráfico. A CPU dos processos aparece em cerca de 1 segundo.
+- Números, tamanhos e datas sempre em pt-BR.
+- Vazio, erro, espera e cancelamento seguem um só padrão, com uma ação quando ela existe.
+- Setas, espaço e retorno funcionam na lista da Limpeza.
+
+## Validação
+
+| Verificação | Ambiente | Resultado |
 |---|---|---|
-| Fundação | Janela nativa, marca de vento própria, tema, navegação, busca, estados e atalhos | Capturas e interação no macOS |
-| Monitoramento | Diferenças de CPU, estimativa de RAM, pressão do sistema, histórico e capacidade do volume | Consistência com contadores reais, retomada, energia |
-| Processos | Identidade por PID e início, tempo de CPU por núcleo, memória residente, grupos estimados, encerramento normal confirmado | Precisão, autorização e recusa pelo app real |
-| Análise | Escopos rápidos e análise recursiva do disco interno, progresso, cancelamento, índice SQLite temporário | TCC, firmlinks e escala de um volume APFS completo |
-| Explorador | Até quatro níveis por visão, agregação de setores pequenos, navegação por pasta e paginação de 100 itens | Renderização, acessibilidade e desempenho no Mac |
-| Revisão | Motivos, datas, filtros, seleção e confirmação congelada com passo adicional para apps | Fluxo completo de interface e confirmação |
-| Lixeira | Verificação por descritores, revalidação de metadados, validação de apps, movimento pelo FileManager e resultado por item | Lixeira real e restauração no macOS |
-| Rede | Observação passiva de rota e recomendações condicionadas ao estado | Mudanças reais de interface, modo de economia de dados e rotas |
+| Compilação Debug e Release do app | macOS 15, Xcode 16.4 | Aprovada. A versão original não compilava |
+| Núcleo, fluxo do app, Lixeira real e métricas | macOS 15 | Aprovados, 0 falhas |
+| Núcleo em Debug e Release, como administrador e como usuário comum | Ubuntu 24.04, Swift 6.2 | Aprovados, 0 falhas |
+| Análise de 302 mil itens sintéticos | Ubuntu 24.04 | 13 s de leitura. Cada consulta em até 0,35 s |
+| Interface | macOS 15 | Em execução. Ver [revisão visual](../design-qa.md) |
 
-## Verificações executadas
+## Problemas restantes
 
-Ambiente Debian Linux x86_64, Swift 6.1.2 e SQLite 3.46.1. Ferramentas instaladas fora da pasta do projeto.
+- A devolução vale enquanto o resultado estiver aberto. Depois de outra análise ou de fechar o Brisa, use Colocar de Volta na Lixeira.
+- A marcação em massa vai até 50 mil itens por vez. O Brisa avisa ao atingir o limite.
+- No explorador radial, a navegação por teclado depende do acesso por teclado do macOS.
+- O app não tem assinatura de distribuição nem notarização. Compile pelo Xcode.
+- Existe um intervalo mínimo entre a última verificação e o envio. Evite reorganizar a mesma pasta durante a limpeza.
 
-| Verificação | Resultado |
-|---|---|
-| `swift test --package-path BrisaCore` | 12 testes aprovados, 0 falhas |
-| `swift test --package-path BrisaCore -c release` | Os mesmos 12 testes aprovados, 0 falhas |
-| C de acesso a arquivos | Compilado no pacote e verificado com Clang, avisos tratados como erros na variante Linux |
-| Fontes Swift do app e testes nativos | Análise sintática com alvos macOS Intel e Apple Silicon. Não inclui resolução dos frameworks da Apple |
-| Estrutura Xcode | Leitura do projeto com plutil e parser PBX, verificação dos três destinos e das referências do esquema |
-| Recursos | Catálogo e tamanhos dos ícones conferidos sem actool |
+## O que não foi possível validar
 
-O núcleo foi testado com diretórios temporários. Os casos incluem primeira amostra, contadores reiniciados, memória inválida, CPU multicore, recomendações de rede, pastas realmente vazias, idade, tamanho, arquivos protegidos, instaladores, caches, apps, negação de acesso via permissões Unix, cancelamento antes e durante a análise, arquivo substituído, links simbólicos e físicos, seleção deduplicada, falha parcial, paginação e agrupamento radial.
+- Pedidos de permissão do macOS para pastas pessoais, com aceitar e negar.
+- Leitura e devolução pela Lixeira sem Acesso Total ao Disco.
+- Itens do iCloud Drive, em especial os disponíveis só na nuvem.
+- macOS 14 e Macs com processador Intel.
+- Remoção de um aplicativo instalado, inclusive o pedido de Gerenciamento de Apps.
+- Análise profunda de um disco em uso.
+- VoiceOver com uma pessoa usuária e consumo de energia no Instruments.
 
-A operação de movimentação no Linux usou uma pasta de teste isolada. Nenhum dado real do usuário foi removido. Uma checagem auxiliar de tipos dos serviços usou interfaces substitutas temporárias fora do projeto. Ela não comprova compatibilidade com o SDK da Apple. Não há provedor de métricas fictícias na aplicação.
-
-## Limites da entrega
-
-O ambiente não contém macOS, Xcode ou SDK da Apple. Não foi possível gerar ou abrir um .app, validar a aparência exata, executar XCUITest, medir desempenho nativo nem verificar permissões TCC, leitura real de processos, pressão, rede e Lixeira. O projeto inclui testes nativos para leituras reais, envio e restauração de um arquivo descartável e navegação básica, além do [roteiro manual](TESTES.md). A [revisão visual](../design-qa.md) permanece bloqueada.
-
-O indicador inicial de pressão via sysctl é opcional. Se não estiver disponível, o app aguarda eventos do macOS. CPU e RAM são aproximações sujeitas aos intervalos de amostragem. Classificar um serviço como de segundo plano é uma inferência. Não há promessa de ganho de desempenho.
-
-A análise conta blocos alocados de arquivos regulares acessíveis, agrega pacotes e evita seguir vínculos. Não inclui o custo de metadados dos diretórios, snapshots e demais volumes. O armazenamento APFS pode compartilhar blocos. O Brisa exibe até 100 exemplos de ocorrências e a primeira negativa, preservando a contagem total. A estimativa do cache é marcada como desatualizada após 15 minutos.
-
-A verificação de aplicativos utiliza localização, tipo de pacote, proprietário, identificador e sessão. A política é conservadora e pode bloquear itens de terceiros. A Lixeira usa caminhos do sistema. Existe um intervalo residual entre a verificação final e a movimentação, portanto evite reorganizar a mesma pasta durante o envio. Nunca há tentativa de apagar definitivamente.
-
-**Próxima validação** — abrir o [projeto](../Brisa.xcodeproj) em um Mac de teste, executar os comandos do [README](../README.md) e concluir o roteiro com arquivos descartáveis antes do uso em dados pessoais.
+O [roteiro de testes](TESTES.md) traz os passos para conferir cada ponto em um Mac.

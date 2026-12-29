@@ -8,8 +8,8 @@ Utilitário local para quem usa Mac e quer entender consumo e recuperar espaço 
 2. Investigar uma métrica, inspecionar processos ou consultar o caminho de rede.
 3. Em Armazenamento, definir locais, iniciar análise e acompanhar escopo, pasta, contagem, bytes, tempo e eventuais restrições. Cancelar mantém a parte observada apenas para consulta.
 4. Explorar a árvore, navegar pelos níveis, conferir o que ficou de fora e abrir a revisão. Descoberta e autorização de remoção são decisões distintas.
-5. Filtrar, inspecionar, marcar e conferir cada item, inclusive os ocultos pelo filtro. Nada começa marcado. Confirmar no resumo e confirmar apps separadamente.
-6. Revalidar cada item, mover para a Lixeira e mostrar relatório individual. Atualizar a capacidade e invalidar o inventário usado. Para recuperar, abrir a Lixeira e usar Colocar de Volta quando disponível.
+5. Filtrar, inspecionar, marcar e conferir cada item, inclusive os ocultos pelo filtro. Nada começa marcado. Marcar em massa só em Cache, Vazios e Instaladores, por ação explícita. No resumo, permitir retirar itens, nunca acrescentar. Confirmar apps separadamente.
+6. Revalidar cada item, mover para a Lixeira com progresso e opção de interromper e mostrar relatório individual. Atualizar a capacidade e invalidar o inventário usado. Oferecer a devolução ao local original, sem substituir arquivos e somente se o item na Lixeira for o mesmo que foi enviado.
 
 ## Requisitos verificáveis
 
@@ -29,7 +29,7 @@ Utilitário local para quem usa Mac e quer entender consumo e recuperar espaço 
 - Arquivo vazio tem comprimento lógico zero. Pasta vazia não contém nem entradas ocultas. Não confundir falha de enumeração com ausência de filhos.
 - Antiguidade usa modificação, não último uso. Arquivos grandes, antigos e instaladores podem continuar essenciais. Mostrar por que foram sugeridos. Limitar ação a locais pessoais elegíveis.
 - Tratar .app como unidade. Só considerar terceiros fechados, em diretórios de instalação suportados e com permissão. Não inferir resíduos, não limpar preferências nem suporte de aplicativo.
-- Inventário pode exibir itens protegidos. Nenhuma ação para sistema, outras contas, itens ocultos sensíveis, cópias de segurança, estruturas de bibliotecas, vínculos, pacotes internos e dados de provedores de nuvem. Não oferecer exclusão permanente em caso de erro.
+- Inventário pode exibir itens protegidos. Nenhuma ação para sistema, outras contas, itens ocultos sensíveis, cópias de segurança, estruturas de bibliotecas, vínculos, pacotes internos, credenciais, downloads em andamento, arquivos de projetos com controle de versão (Git, Mercurial ou Subversion) e dados de provedores de nuvem. Não oferecer exclusão permanente em caso de erro.
 
 ## Limites
 

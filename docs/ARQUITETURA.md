@@ -11,8 +11,8 @@ O pacote local BrisaCore separa cálculos, classificação, análise, índice e 
 - SystemMetricsProviding obtém contadores Mach, memória e volume. Diferença de CPU usa ticks ocupados sobre total entre duas leituras válidas. RAM estimada combina páginas anônimas descontando purgáveis, cabeadas e comprimidas, limitada ao total físico. Pressão vem do sistema. Não confundir pressão com percentagem usada.
 - ProcessProviding obtém amostras libproc e identifica apps via NSWorkspace. CPU por núcleo compara tempos acumulados e intervalo monotônico, considerando PID e instante de criação.
 - NetworkMonitoring observa NWPathMonitor passivamente. A apresentação traduz sinais para recomendações locais.
-- FileScanning percorre diretórios com prioridade de utilitário. Uma análise por vez, cancelamento cooperativo e progresso agregado. FileIndex mantém pesos, hierarquia, tempos, identidades e informações de elegibilidade. Leitura paginada. Usar bytes alocados quando disponíveis e explicitar estimativas.
-- CleanupPolicy separa visibilidade e elegibilidade. TrashService revalida a operação e usa a Lixeira. Uma confirmação só vale para a seleção exibida. Descartar resultados obsoletos ao iniciar outra análise.
+- FileScanning percorre diretórios com prioridade de utilitário. Uma análise por vez, cancelamento cooperativo e progresso agregado. FileIndex mantém pesos, hierarquia, tempos, identidades e informações de elegibilidade. Leitura paginada, com resumo por categoria e cache agrupado pela primeira pasta abaixo de Caches. Busca e ordem usam uma forma do nome sem acentos e sem diferença entre maiúsculas e minúsculas. Usar bytes alocados quando disponíveis e explicitar estimativas.
+- CleanupPolicy separa visibilidade e elegibilidade. TrashService revalida a operação e usa a Lixeira. A devolução confere dispositivo e inode do item e usa renomeação exclusiva, que falha se o destino existir. A lista de apps abertos é lida de novo para cada aplicativo e no máximo a cada segundo para cache. Uma confirmação só vale para a seleção exibida. Descartar resultados obsoletos ao iniciar outra análise.
 
 ## Permissões
 
