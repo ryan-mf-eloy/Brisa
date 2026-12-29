@@ -1,0 +1,68 @@
+name: Facts
+
+# Temporary. Reads how the tools of macOS answer, to write code that matches them. Removed before the pull request.
+on:
+  push:
+    branches: [claude/friendly-hawking-en6a9e]
+
+permissions:
+  contents: read
+
+jobs:
+  facts:
+    runs-on: macos-15-intel
+    timeout-minutes: 12
+    steps:
+      - name: Speed test
+        run: |
+          networkQuality -h 2>&1 | head -30 || true
+          time networkQuality -c -s > nq.json || true
+          python3 -c "
+          import json; d=json.load(open('nq.json')); print({k:(v if not isinstance(v,(list,dict)) else type(v).__name__) for k,v in d.items()})"
+      - name: XProtect
+        if: always()
+        run: |
+          which xprotect && xprotect help 2>&1 | head -30; xprotect version 2>&1 | head; xprotect status 2>&1 | head
+          for d in /Library/Apple/System/Library/CoreServices/XProtect.bundle /var/protected/xprotect/XProtect.bundle; do
+            ls -la $d/Contents/Resources 2>&1 | head -20; done
+          F=/Library/Apple/System/Library/CoreServices/XProtect.bundle/Contents/Resources/XProtect.yara
+          wc $F; grep -cE '^(private )?(global )?rule ' $F; grep -E '^import|^include' $F | sort | uniq -c
+          python3 - "$F" <<'P'
+          import re,sys,collections
+          s=open(sys.argv[1],errors='replace').read()
+          conds=re.findall(r'condition:(.*?)\n\}',s,re.S)
+          shape=collections.Counter()
+          for c in conds:
+              c=re.sub(r'/\*.*?\*/|//[^\n]*','',c,flags=re.S); c=re.sub(r'"[^"]*"','"S"',c); c=re.sub(r'\$[\w]+\*?','$v',c); c=re.sub(r'0x[0-9a-fA-F]+|\b\d+(KB|MB)?\b','N',c); c=re.sub(r'\s+',' ',c).strip()
+              shape[c[:230]]+=1
+          print(len(conds),'conditions',len(shape),'shapes')
+          for k,v in shape.most_common(70): print(v,k)
+          strs=re.findall(r'\n\s*\$\w*\s*=\s*(.*)',s)
+          kinds=collections.Counter(('hex' if x.strip().startswith('{') else 'regex' if x.strip().startswith('/') else 'text')+' '+' '.join(re.findall(r'\b(ascii|wide|nocase|fullword|xor|base64|private)\b',re.sub(r'"(\\.|[^"\\])*"|/(\\.|[^/\\])*/','',x))) for x in strs)
+          print(len(strs),kinds.most_common(30))
+          print('jumps',len(re.findall(r'\[\d*-?\d*\]',s)),'alternatives',len(re.findall(r'\{[^}"]*\([^)]*\|',s)),'nibbles',len(re.findall(r'[ {]([0-9A-Fa-f]\?|\?[0-9A-Fa-f])[ }]',s)))
+          P
+      - name: Signatures
+        if: always()
+        run: |
+          for a in "/Applications/Firefox.app" "/Applications/Google Chrome.app" /bin/ls; do
+            codesign -dv "$a" 2>&1 | grep -E "Authority|TeamIdentifier|Signature" ; spctl --assess --type execute -vv "$a" 2>&1; echo "exit $?"; done
+          printf '#!/bin/sh\necho hi\n' > t.sh; chmod +x t.sh; spctl --assess --type execute -vv t.sh 2>&1; echo "exit $?"
+          ls /Library/LaunchAgents /Library/LaunchDaemons ~/Library/LaunchAgents 2>&1 | head -30
+      - name: Firewall
+        if: always()
+        run: |
+          cat /etc/pf.conf | grep -v '^#'; sudo pfctl -s info 2>&1 | head -4
+          echo "block drop quick from any to 1.1.1.1" > r.txt; echo "block drop quick from 1.1.1.1 to any" >> r.txt
+          curl -m 5 -so /dev/null -w "before %{http_code}\n" https://1.1.1.1/ || true
+          sudo pfctl -q -E -a com.apple/org.brisa.blocker -f r.txt 2>&1; echo "load $?"
+          sudo pfctl -q -a com.apple/org.brisa.blocker -s rules 2>&1
+          curl -m 5 -so /dev/null -w "blocked %{http_code}\n" https://1.1.1.1/ || echo "curl refused as expected"
+          sudo pfctl -q -a com.apple/org.brisa.blocker -F rules 2>&1
+          curl -m 5 -so /dev/null -w "after %{http_code}\n" https://1.1.1.1/ || true
+          cat /etc/hosts; ls -la /etc/hosts
+      - name: Trash and permissions
+        if: always()
+        run: |
+          ls -la ~/.Trash 2>&1 | head -5; ls "$HOME/Library/Application Support/com.apple.TCC" 2>&1 | head -3
+          osascript -e 'tell application "Finder" to count items of trash' 2>&1 | head -3 || true
