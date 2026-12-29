@@ -15,6 +15,7 @@ struct CleanupView: View {
     @State private var modal: Review?
     @State private var loading = true
     @State private var marking = false
+    @State private var showFilters = false
     @State private var failure: String?
     @FocusState private var listFocused: Bool
 
@@ -41,7 +42,7 @@ struct CleanupView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                Text("Revisar arquivos").pageTitle()
+                Text(model.report.isEmpty ? "Revisar arquivos" : "Resultado da limpeza").pageTitle()
                 Spacer()
                 if model.canReview && model.report.isEmpty { toolbar }
             }
@@ -186,6 +187,11 @@ struct CleanupView: View {
                     router.search = ""
                 }.buttonStyle(ActionStyle())
             }
+            Button(activeFilters == 0 ? "Filtros" : "Filtros · \(activeFilters)") { showFilters.toggle() }
+                .buttonStyle(ActionStyle()).accessibilityIdentifier("filters")
+                .popover(isPresented: $showFilters, arrowEdge: .bottom) {
+                    options.padding(18).frame(width: 270).foregroundStyle(Ink.text).background(Ink.panel)
+                }
             Picker("Ordenar por", selection: $model.query.order) {
                 ForEach(Query.Order.allCases, id: \.self) { order in Text(order.rawValue).tag(order) }
             }.frame(width: 200).disabled(grouped)
@@ -203,12 +209,15 @@ struct CleanupView: View {
                         model.query.origin = ""
                     }
                 }
-                Divider().padding(.vertical, 10)
-                options
             }.padding(.trailing, 6)
         }.scrollIndicators(.never)
     }
 
+    private var activeFilters: Int {
+        [model.query.eligibleOnly, model.query.risk != nil, !model.query.location.isEmpty].count { $0 }
+    }
+
+    /// In its own panel: below the categories these controls stayed out of sight in smaller windows.
     private var options: some View {
         @Bindable var model = model
         return VStack(alignment: .leading, spacing: 10) {
@@ -503,7 +512,7 @@ struct CleanupView: View {
                     model.notice
                         ?? (count == 0
                             ? "Marque os itens que deseja revisar. Nada é marcado automaticamente."
-                            : "Inclui marcações fora dos filtros atuais.")
+                            : "A seleção reúne todas as categorias e páginas.")
                 ).font(.system(size: 12)).foregroundStyle(model.notice == nil ? Ink.muted : Ink.gold)
             }
             Spacer()

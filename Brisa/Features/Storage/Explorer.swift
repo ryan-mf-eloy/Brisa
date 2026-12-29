@@ -168,6 +168,12 @@ private struct Sunburst: View {
             let center = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
             ZStack {
                 Canvas { context, _ in
+                    if arcs.isEmpty {
+                        let middle = radius * 0.395
+                        let ring = CGRect(
+                            x: center.x - middle, y: center.y - middle, width: middle * 2, height: middle * 2)
+                        context.stroke(Path(ellipseIn: ring), with: .color(Ink.raised), lineWidth: radius * 0.17)
+                    }
                     for arc in arcs {
                         let inner = radius * (0.31 + 0.17 * Double(arc.level))
                         let outer = inner + radius * 0.17

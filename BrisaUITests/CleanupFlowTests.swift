@@ -55,6 +55,17 @@ final class CleanupFlowTests: XCTestCase {
         XCTAssertFalse(app.buttons["review-selection"].isEnabled)
         sleep(1)
         capture(app, "12-limpeza-todos")
+        XCTAssertTrue(app.buttons["category-all"].label.contains("17 itens"))
+        app.buttons["filters"].click()
+        XCTAssertTrue(app.checkBoxes["Ocultar protegidos"].waitForExistence(timeout: 5))
+        app.checkBoxes["Ocultar protegidos"].click()
+        sleep(1)
+        capture(app, "12-limpeza-filtros")
+        XCTAssertTrue(app.buttons["category-all"].label.contains("13 itens"))
+        app.typeKey(.escape, modifierFlags: [])
+        app.buttons["Limpar filtros"].click()
+        sleep(1)
+        XCTAssertTrue(app.buttons["category-all"].label.contains("17 itens"))
 
         app.buttons["category-cache"].click()
         let mark = app.checkBoxes["Selecionar cache de org.exemplo.navegador"]
@@ -63,6 +74,22 @@ final class CleanupFlowTests: XCTestCase {
         mark.click()
         sleep(1)
         capture(app, "13-limpeza-cache-por-app")
+
+        // Keyboard: down to the next app, space marks and unmarks it, return opens its files.
+        let summary = app.staticTexts["selection-summary"]
+        func selected(_ count: Int) -> Bool { ((summary.value as? String) ?? summary.label).hasPrefix("\(count) ") }
+        XCTAssertTrue(selected(4))
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'org.exemplo.navegador'")).firstMatch.click()
+        app.typeKey(.downArrow, modifierFlags: [])
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(selected(6))
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(selected(4))
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(app.buttons["Voltar para todos os apps"].waitForExistence(timeout: 5))
+        sleep(1)
+        capture(app, "13-limpeza-arquivos-do-app")
+
         app.buttons["category-installer"].click()
         sleep(1)
         app.buttons["Marcar todos os elegíveis"].click()
