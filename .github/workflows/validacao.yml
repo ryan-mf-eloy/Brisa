@@ -1,0 +1,72 @@
+name: Validação
+
+# Compila e testa o Brisa em macOS real. Só usa arquivos temporários criados pelos próprios testes.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validacao-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  nucleo:
+    name: Núcleo (BrisaCore)
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift --version
+      - run: swift test --package-path BrisaCore
+
+  aplicativo:
+    name: App e integração com o macOS
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sw_vers && xcodebuild -version
+      - name: Compilar e testar
+        run: |
+          set -o pipefail
+          xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' \
+            -derivedDataPath DerivedData -resultBundlePath BrisaTests.xcresult \
+            -only-testing:BrisaTests test | tee xcodebuild.log | grep -E 'error:|warning:|Test Case|Executed|\*\* '
+      - name: Compilar em Release
+        run: |
+          set -o pipefail
+          xcodebuild -project Brisa.xcodeproj -scheme Brisa -configuration Release \
+            -destination 'platform=macOS' -derivedDataPath DerivedData build \
+            | tee release.log | grep -E 'error:|warning:|\*\* '
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: registros-aplicativo
+          path: '*.log'
+
+  interface:
+    name: Interface
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Testes de interface
+        run: |
+          set -o pipefail
+          xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' \
+            -derivedDataPath DerivedData -resultBundlePath Interface.xcresult \
+            -only-testing:BrisaUITests test | tee interface.log | grep -E 'error:|Test Case|Executed|\*\* '
+      - name: Extrair capturas
+        if: always()
+        run: xcrun xcresulttool export attachments --path Interface.xcresult --output-path capturas || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: capturas
+          path: |
+            capturas
+            interface.log
