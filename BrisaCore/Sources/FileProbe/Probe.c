@@ -49,7 +49,10 @@ int br_info(int fd, const char *name, BrisaStat *out) {
     out->bytes = s.st_size;
     out->allocated = s.st_blocks * 512LL;
     out->offline = 0;
+    out->locked = 0;
 #ifdef __APPLE__
+    // Set by macOS on what it protects by itself, and by the person with "Locked" in the Finder.
+    out->locked = !!(s.st_flags & (SF_RESTRICTED | SF_NOUNLINK | SF_IMMUTABLE | UF_IMMUTABLE));
     out->modified = nanos(s.st_mtimespec);
     out->changed = nanos(s.st_ctimespec);
 #ifdef SF_DATALESS

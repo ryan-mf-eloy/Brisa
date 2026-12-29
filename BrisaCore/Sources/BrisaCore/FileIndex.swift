@@ -27,7 +27,7 @@ final class Database {
                 id INTEGER PRIMARY KEY, parent INTEGER, path TEXT, kind INTEGER, bytes INTEGER,
                 logical INTEGER, risk INTEGER, cache INTEGER, empty INTEGER, installer INTEGER,
                 incomplete INTEGER, device INTEGER, inode INTEGER, modified INTEGER, changed INTEGER,
-                owner INTEGER, links INTEGER, project INTEGER, origin TEXT, name TEXT, folded TEXT
+                owner INTEGER, links INTEGER, care INTEGER, origin TEXT, name TEXT, folded TEXT, tier INTEGER
             );
             CREATE INDEX hierarchy ON files(parent, bytes DESC);
             CREATE TABLE seen(device INTEGER, inode INTEGER, PRIMARY KEY(device,inode)) WITHOUT ROWID;
@@ -90,13 +90,14 @@ final class Database {
     func insert(_ e: Entry) throws {
         let ascii = e.path.utf8.allSatisfy { $0 < 0x80 }
         try execute(
-            "INSERT INTO files VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO files VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
                 .int(e.id), .int(e.parent), .text(e.path), .int(Int64(e.kind.rawValue)), .int(e.bytes),
                 .int(e.logical), .int(Int64(e.risk.rawValue)), .int(e.cache ? 1 : 0), .int(e.empty ? 1 : 0),
                 .int(e.installer ? 1 : 0), .int(e.incomplete ? 1 : 0), .int(e.device), .int(e.inode),
-                .int(e.modified), .int(e.changed), .int(e.owner), .int(e.links), .int(e.project ? 1 : 0),
+                .int(e.modified), .int(e.changed), .int(e.owner), .int(e.links), .int(Int64(e.care.rawValue)),
                 .text(e.origin), .text(fold(e.name)), ascii ? .null : .text(fold(e.path)),
+                .int(Int64(e.tier.rawValue)),
             ])
     }
 
@@ -109,7 +110,7 @@ final class Database {
                     id: n(0), parent: n(1), path: String(cString: sqlite3_column_text(stmt, 2)),
                     kind: Kind(rawValue: Int(n(3))) ?? .package, bytes: n(4), logical: n(5),
                     risk: Risk(rawValue: Int(n(6))) ?? .protected, cache: n(7) != 0, empty: n(8) != 0,
-                    installer: n(9) != 0, incomplete: n(10) != 0, project: n(17) != 0,
+                    installer: n(9) != 0, incomplete: n(10) != 0, care: Care(rawValue: Int(n(17))) ?? .system,
                     origin: String(cString: sqlite3_column_text(stmt, 18)), device: n(11), inode: n(12),
                     modified: n(13), changed: n(14), owner: n(15), links: n(16)))
         }
@@ -171,11 +172,8 @@ public actor FileIndex {
         return try page(condition, args, order: .size, offset: offset, limit: limit)
     }
 
-    private static let selectable = "(risk<>0 AND incomplete=0)"
-    /// The same decision as `Entry.tier`, for whole lists.
-    private static let tier =
-        "(CASE WHEN NOT \(selectable) THEN \(Tier.protected.rawValue) WHEN cache=1 THEN \(Tier.recommended.rawValue) "
-        + "WHEN installer=1 OR empty=1 THEN \(Tier.check.rawValue) ELSE \(Tier.high.rawValue) END)"
+    /// The tier is decided once, by `Entry.tier`, and stored with the item.
+    private static let selectable = "(tier<>\(Tier.protected.rawValue))"
 
     private func rules(_ criteria: Criteria) -> [(Category, String, [Database.Value])] {
         [
@@ -195,7 +193,7 @@ public actor FileIndex {
             args.append(.int(Int64(risk.rawValue)))
         }
         if let tier = query.tier {
-            condition += " AND " + Self.tier + "=?"
+            condition += " AND tier=?"
             args.append(.int(Int64(tier.rawValue)))
         }
         let text = fold(query.text.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -272,7 +270,7 @@ public actor FileIndex {
     public func tiers(_ query: Query) throws -> [Tier: [Category: Tally]] {
         let list = rules(query.criteria)
         let columns = [(Category.all, list.map(\.1).joined(separator: " OR "), list.flatMap(\.2))] + list
-        var fields = [Self.tier]
+        var fields = ["tier"]
         var args = [Database.Value]()
         for (_, rule, values) in columns {
             for amount in ["1", "bytes"] {

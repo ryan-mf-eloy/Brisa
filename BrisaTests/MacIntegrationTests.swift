@@ -219,7 +219,7 @@ final class MacIntegrationTests: XCTestCase {
         let item = try XCTUnwrap(page.items.first)
         XCTAssertEqual(item.path, test.path)
         let review = try XCTUnwrap(Review(items: [item], criteria: Criteria(), scope: scope, scan: status))
-        let service = TrashService(allowed: { path, _ in path == test.path }) { url in
+        let service = TrashService(allowed: { path, _ in path == test.path ? .free : .blocked }) { url in
             guard url.path == test.path else { throw CocoaError(.fileWriteNoPermission) }
             var trashed: NSURL?
             try FileManager.default.trashItem(at: url, resultingItemURL: &trashed)

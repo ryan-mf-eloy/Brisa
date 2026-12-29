@@ -12,7 +12,7 @@ final class CleanupTests: XCTestCase {
     private func scan(_ roots: [String]? = nil) async throws -> (FileIndex, Scope, ProgressInfo) {
         let scope = Scope(home: f.home, roots: roots ?? [f.folder])
         let index = try FileIndex()
-        let info = try await index.scan(scope, allowed: { _, _ in true })
+        let info = try await index.scan(scope, allowed: { _, _ in .free })
         return (index, scope, info)
     }
 
@@ -30,7 +30,7 @@ final class CleanupTests: XCTestCase {
     }
 
     private func service(_ move: @escaping @Sendable (URL) throws -> URL?) -> TrashService {
-        TrashService(allowed: { _, _ in true }, move: move)
+        TrashService(allowed: { _, _ in .free }, move: move)
     }
 
     // MARK: Search and ordering
@@ -80,19 +80,77 @@ final class CleanupTests: XCTestCase {
 
     // MARK: Protection
 
-    func testCredentialsPartialDownloadsAndProjectsAreProtected() async throws {
+    /// The person decides about what is theirs. What deserves care says why and never comes as a recommendation.
+    func testCredentialsPartialDownloadsAndProjectsCanGoWithAWarning() async throws {
         for name in ["movie.mkv.crdownload", "vpn.ovpn", "wallet.gpg", "loose"] { try f.file(name) }
         for path in ["project/.git", "project/module", "project/hollow", "common"] { try f.dir(path) }
         for path in ["project/module/__init__.py", "project/package.dmg", "common/empty"] { try f.file(path) }
         let (index, scope, info) = try await scan()
         let items = try await index.candidates(Query()).items
-        XCTAssertEqual(Set(items.filter(\.canSelect).map(\.name)), ["loose", "empty"])
-        let inside = try XCTUnwrap(items.first { $0.name == "__init__.py" })
-        XCTAssertTrue(inside.project)
-        XCTAssertTrue(inside.impact.contains("project"))
-        XCTAssertNil(Review(items: [inside], criteria: Criteria(), scope: scope, scan: info))
-        let partial = try XCTUnwrap(items.first { $0.name == "movie.mkv.crdownload" })
-        XCTAssertTrue(partial.impact.contains("download in progress"))
+        XCTAssertTrue(items.allSatisfy(\.canSelect), "\(items.filter { !$0.canSelect }.map(\.name))")
+        func found(_ name: String) throws -> Entry { try XCTUnwrap(items.first { $0.name == name }, name) }
+        let expected: [(String, Care, Tier)] = [
+            ("loose", .none, .check), ("empty", .none, .check), ("__init__.py", .project, .high),
+            ("package.dmg", .project, .high), ("vpn.ovpn", .secret, .high), ("wallet.gpg", .secret, .high),
+            ("movie.mkv.crdownload", .partial, .check),
+        ]
+        for (name, care, tier) in expected {
+            XCTAssertEqual(try found(name).care, care, name)
+            XCTAssertEqual(try found(name).tier, tier, name)
+        }
+        XCTAssertTrue(try found("__init__.py").impact.contains("project"))
+        XCTAssertTrue(try found("vpn.ovpn").impact.contains("keys or passwords"))
+        XCTAssertNotNil(Review(items: [try found("__init__.py")], criteria: Criteria(), scope: scope, scan: info))
+    }
+
+    /// Whatever the person asks, these stay: the account, other users, macOS and Brisa.
+    func testWhatWouldDamageTheMacOrTheAccountStays() async throws {
+        let library = f.home + "/Library"
+        for path in ["Keychains", "Mail/V10", "Preferences", "Containers/a", "Application Support/com.apple.TCC", "Caches/org.brisa.app"] {
+            try f.fm.createDirectory(atPath: library + "/" + path, withIntermediateDirectories: true)
+            f.fm.createFile(atPath: library + "/" + path + "/item", contents: nil)
+        }
+        for path in ["Application Support/Editor", "Developer/Xcode/DerivedData", "Logs/Editor"] {
+            try f.fm.createDirectory(atPath: library + "/" + path, withIntermediateDirectories: true)
+            f.fm.createFile(atPath: library + "/" + path + "/free", contents: nil)
+        }
+        let (index, _, _) = try await scan([f.home])
+        let items = try await index.candidates(Query(), limit: 100).items
+        XCTAssertEqual(items.filter { $0.name == "item" }.count, 6)
+        XCTAssertTrue(items.filter { $0.name == "item" }.allSatisfy { !$0.canSelect && $0.care.blocks })
+        XCTAssertEqual(items.filter { $0.name == "free" && $0.canSelect }.count, 3)
+        XCTAssertEqual(items.first { $0.path.contains("Application Support/Editor") }?.care, .support)
+        // The standard folders stay, and so does a folder with something that has to stay inside.
+        let home = try await index.children(0).items[0].id
+        let top = try await index.children(home).items
+        XCTAssertEqual(Set(top.map(\.name)), ["Library", "Downloads"])
+        XCTAssertTrue(top.allSatisfy { $0.care == .account && !$0.canSelect })
+        let folder = try XCTUnwrap(top.first { $0.name == "Library" })
+        let inside = try await index.children(folder.id).items
+        XCTAssertFalse(inside.contains(where: \.canSelect))
+    }
+
+    /// A folder goes as one thing, only when the person picks it, and comes back as one thing.
+    func testPickedFolderGoesWholeAndComesBack() async throws {
+        try f.dir("trip/photos")
+        try f.file("trip/photos/a.jpg", text: "a")
+        try f.file("trip/notes.txt", text: "b")
+        let (index, scope, info) = try await scan()
+        let root = try await index.children(0).items[0].id
+        let level = try await index.children(root).items
+        let trip = try XCTUnwrap(level.first { $0.name == "trip" })
+        XCTAssertTrue(trip.canSelect)
+        XCTAssertEqual(trip.care, .folder)
+        let listed = try await index.candidates(Query()).items
+        XCTAssertFalse(listed.contains { $0.id == trip.id }, "A folder with content is never suggested")
+        XCTAssertNil(Review(items: [trip], criteria: Criteria(), scope: scope, scan: info))
+        let review = try XCTUnwrap(Review(items: [trip], criteria: Criteria(), scope: scope, scan: info, picked: [trip.id]))
+        let (move, _) = try fakeTrash()
+        let sent = try XCTUnwrap(service(move).perform(review, confirmed: true, appsConfirmed: false).first)
+        XCTAssertNil(sent.failure)
+        XCTAssertFalse(f.fm.fileExists(atPath: trip.path))
+        XCTAssertEqual(TrashService.restore(sent).state, .restored)
+        XCTAssertEqual(try String(contentsOfFile: trip.path + "/photos/a.jpg", encoding: .utf8), "a")
     }
 
     func testSettingsRepositoryAtHomeDoesNotProtectEverything() async throws {
@@ -100,7 +158,7 @@ final class CleanupTests: XCTestCase {
         try f.file("empty")
         let (index, _, _) = try await scan([f.home])
         let items = try await index.candidates(Query()).items
-        XCTAssertEqual(items.filter(\.canSelect).map(\.name), ["empty"])
+        XCTAssertEqual(items.first { $0.name == "empty" }?.care, Care.none)
     }
 
     func testFoldersNamedLikeAppsAreNotApps() async throws {
@@ -142,8 +200,11 @@ final class CleanupTests: XCTestCase {
         let groups = try await index.cacheGroups(Query())
         XCTAssertEqual(groups.map(\.origin), ["org.example.app", "br.com.other", "com.apple.foo"])
         XCTAssertEqual(groups.map(\.tally.count), [5, 3, 2])
-        XCTAssertEqual(groups.map(\.tally.eligible), [5, 3, 0])
-        XCTAssertEqual(groups[2].tally.eligibleBytes, 0)
+        XCTAssertEqual(groups.map(\.tally.eligible), [5, 3, 2])
+        var recommended = Query()
+        recommended.tier = .recommended
+        let safe = try await index.cacheGroups(recommended)
+        XCTAssertEqual(safe.map(\.origin), ["org.example.app", "br.com.other"], "Caches of Apple are never recommended")
 
         let summary = try await index.summary(Query())
         for category in Category.allCases {
@@ -169,8 +230,8 @@ final class CleanupTests: XCTestCase {
         XCTAssertEqual(limited.count, 2)
         query.origin = ""
         let every = try await index.eligible(query, limit: 100)
-        XCTAssertEqual(every.count, 8)
-        XCTAssertFalse(every.contains { $0.origin.hasPrefix("com.apple.") })
+        XCTAssertEqual(every.count, 10)
+        XCTAssertTrue(every.filter { $0.origin.hasPrefix("com.apple.") }.allSatisfy { $0.tier == .check && $0.care == .apple })
     }
 
     func testBulkSelectionExcludesPersonalFilesAndApps() {
@@ -283,7 +344,7 @@ final class CleanupTests: XCTestCase {
         try f.fm.removeItem(atPath: f.folder + "/deleted")
         try f.file("edited", text: "x")
         let service = TrashService(
-            allowed: { path, _ in !path.hasSuffix("blocked") },
+            allowed: { path, _ in path.hasSuffix("blocked") ? .open : .free },
             move: { url in
                 throw CocoaError(url.lastPathComponent == "denied" ? .fileWriteNoPermission : .featureUnsupported)
             })
@@ -294,7 +355,7 @@ final class CleanupTests: XCTestCase {
         XCTAssertTrue(text["edited"]!.contains("changed"))
         XCTAssertTrue(text["denied"]!.contains("Files and Folders"))
         XCTAssertTrue(text["no-trash"]!.contains("has no Trash"))
-        XCTAssertTrue(text["blocked"]!.contains("used by an open app"))
+        XCTAssertTrue(text["blocked"]!.contains("still open"))
         XCTAssertEqual(report.filter(\.denied).map(\.item.name), ["denied"])
         XCTAssertTrue(f.fm.fileExists(atPath: f.folder + "/denied"))
     }

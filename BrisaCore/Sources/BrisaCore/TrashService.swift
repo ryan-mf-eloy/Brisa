@@ -33,9 +33,14 @@ public struct Review: Sendable, Identifiable {
     public var hasApps: Bool { items.contains { $0.kind == .application } }
     public var bytes: Int64 { items.reduce(0) { $0 + $1.bytes } }
 
-    public init?(items: [Entry], criteria: Criteria, scope: Scope, scan: ProgressInfo) {
+    /// - Parameter picked: items the person chose one by one in the explorer, which need no other reason.
+    public init?(
+        items: [Entry], criteria: Criteria, scope: Scope, scan: ProgressInfo, picked: Set<Int64> = []
+    ) {
         guard scan.finished != nil, !scan.cancelled, !items.isEmpty,
-            items.allSatisfy({ $0.canSelect && scope.includes($0.path) && !$0.reasons(criteria).isEmpty })
+            items.allSatisfy({
+                $0.canSelect && scope.includes($0.path) && (picked.contains($0.id) || !$0.reasons(criteria).isEmpty)
+            })
         else { return nil }
         var seen = Set<Int64>()
         self.items = items.filter { seen.insert($0.id).inserted }
@@ -99,20 +104,23 @@ public struct TrashService: Sendable {
             guard meta.owner == item.owner, meta.modified == item.modified, meta.changed == item.changed,
                 meta.bytes == item.logical, meta.links == item.links
             else { return "The item changed after the scan. Scan again to review it." }
-            let risk = CleanupPolicy.risk(
+            let verdict = CleanupPolicy.judge(
                 item.path, meta, kind: item.kind, empty: item.empty,
-                cache: item.cache, scope: scope, writable: br_writable(parent, name) != 0, project: item.project)
-            return risk == item.risk ? nil : "The item is protected or cannot be removed."
+                cache: item.cache, scope: scope, writable: br_writable(parent, name) != 0,
+                project: item.care == .project)
+            return verdict.care.blocks ? "The item has to stay. " + verdict.care.text : nil
         }
         guard item.canSelect else { return refuse("The item is protected.") }
         if let reason = problem() { return refuse(reason) }
-        guard allowed(item.path, item.kind) else {
+        switch allowed(item.path, item.kind) {
+        case .free, .synced: break
+        case .open:
             return refuse(
                 item.kind == .application
-                    ? "The app is open or not identified. Close it and try again."
-                    : "The item is used by an open app or synced with the cloud.")
+                    ? "The app is still open. Quit it and try again." : "The app that uses it is still open. Quit it and try again.")
+        case .blocked: return refuse("The item has to stay. " + Care.system.text)
         }
-        if item.kind == .directory {
+        if item.kind == .directory && item.empty {
             let child = br_child(parent, name)
             guard child >= 0 else { return refuse("The folder is not accessible.") }
             defer { close(child) }

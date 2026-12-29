@@ -4,7 +4,7 @@
 
 typedef struct {
     int64_t device, inode, bytes, allocated, modified, changed, links, owner;
-    int directory, regular, offline;
+    int directory, regular, offline, locked;
 } BrisaStat;
 
 int br_root(const char *path);
