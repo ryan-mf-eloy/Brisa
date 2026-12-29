@@ -177,7 +177,7 @@ private struct Shell: View {
                 .entrance().id(router.current)
         }
         .background(Ink.background).foregroundStyle(Ink.text).tint(Ink.pink)
-        .modifier(Feedback())
+        .modifier(Feedback()).modifier(WorkFeedback())
         .modifier(PermissionSheet())
         .task(id: monitor.visible && listsProcesses) {
             await monitor.pollProcesses(active: monitor.visible && listsProcesses)
@@ -257,8 +257,6 @@ private struct Feedback: ViewModifier {
     @Environment(Router.self) private var router
     @Environment(LibraryModel.self) private var library
     @Environment(HeatMonitor.self) private var heat
-    @Environment(Guardian.self) private var guardian
-    @Environment(SpeedTest.self) private var speed
     private var board: Soundboard { .shared }
     func body(content: Content) -> some View {
         content
@@ -269,12 +267,6 @@ private struct Feedback: ViewModifier {
                 } else {
                     board.play(library.status.cancelled ? .stop : library.errorText == nil ? .scanDone : .notice)
                 }
-            }
-            .onChange(of: guardian.busy) { _, busy in
-                board.play(busy ? .scanStart : guardian.stopped ? .stop : guardian.findings.isEmpty ? .scanDone : .notice)
-            }
-            .onChange(of: speed.running) { _, running in
-                board.play(running ? .scanStart : speed.problem == nil ? .scanDone : .notice)
             }
             .onChange(of: library.cleaning) { _, cleaning in
                 if cleaning { board.play(.cleanStart) }
@@ -292,6 +284,23 @@ private struct Feedback: ViewModifier {
             }
             .onChange(of: heat.reading?.state) { old, new in
                 if let new, new >= .serious, new > (old ?? .nominal) { board.play(.notice) }
+            }
+    }
+}
+
+/// The same, for the scan of malware and the test of speed.
+private struct WorkFeedback: ViewModifier {
+    @Environment(Guardian.self) private var guardian
+    @Environment(SpeedTest.self) private var speed
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: guardian.busy) { _, busy in
+                let end: Cue = guardian.stopped ? .stop : guardian.findings.isEmpty ? .scanDone : .notice
+                Soundboard.shared.play(busy ? .scanStart : end)
+            }
+            .onChange(of: speed.running) { _, running in
+                let end: Cue = speed.problem == nil ? .scanDone : .notice
+                Soundboard.shared.play(running ? .scanStart : end)
             }
     }
 }

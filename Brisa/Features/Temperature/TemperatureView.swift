@@ -552,9 +552,15 @@ private struct SensorCell: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(code.isEmpty ? name : name + ", code " + code)
-        .accessibilityValue(now + (low.map { ", low " + $0 } ?? "") + (high.map { ", high " + $0 } ?? ""))
-        .accessibilityIdentifier("sensor-" + (code.isEmpty ? name : code))
+        .accessibilityLabel(code.isEmpty ? name : "\(name), code \(code)")
+        .accessibilityValue(spoken)
+        .accessibilityIdentifier("sensor-\(code.isEmpty ? name : code)")
+    }
+    private var spoken: String {
+        var parts = [now]
+        if let low { parts.append("low \(low)") }
+        if let high { parts.append("high \(high)") }
+        return parts.joined(separator: ", ")
     }
     private func limit(_ symbol: String, _ value: String?) -> some View {
         HStack(spacing: 4) {
