@@ -22,6 +22,13 @@ public enum Parcel: Sendable, Equatable {
         }
     }
 
+    /// Where an image is open now, from the list of the tool of macOS.
+    public static func mounted(_ path: String, _ list: Data) -> String? {
+        let object = (try? PropertyListSerialization.propertyList(from: list, format: nil)) as? [String: Any]
+        let image = (object?["images"] as? [[String: Any]])?.first { $0["image-path"] as? String == path }
+        return (image?["system-entities"] as? [[String: Any]])?.compactMap { $0["mount-point"] as? String }.first
+    }
+
     /// Asks for the list with owners as numbers: a name with a space would move the columns.
     public static let listing = ["--numeric-owner", "-tvf"]
 

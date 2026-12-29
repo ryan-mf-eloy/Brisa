@@ -443,6 +443,9 @@ enum SignatureCheck {
             guard size * 10 < Int64(room) else { return nil }
             guard await use("/usr/sbin/pkgutil", ["--expand-full", path, inside]).status == 0 else { return nil }
         case .image:
+            // Already open by the person: it is read where it is, and stays open.
+            let open = await use("/usr/bin/hdiutil", ["info", "-plist"])
+            if let place = Parcel.mounted(path, Data(open.out.utf8)) { return place }
             // One with a password would open a question of macOS in the middle of the scan.
             let locked = await use("/usr/bin/hdiutil", ["isencrypted", path])
             guard !(locked.out + locked.error).lowercased().contains("encrypted: yes"),
@@ -453,14 +456,9 @@ enum SignatureCheck {
                 "/usr/bin/hdiutil", ["attach", path, "-nobrowse", "-readonly", "-noautoopen", "-noverify", "-mountpoint", inside],
                 input: "Y\n")
             guard answer.status == 0 else { return nil }
+            // An empty folder is not a clean image.
             func device(_ path: String) -> Int? { (try? fm.attributesOfItem(atPath: path)[.systemNumber]) as? Int }
-            if device(inside) == device(folder) {
-                // Already open by the person: macOS answers with the place where it is. It is read there and left open.
-                return answer.out.split(separator: "\n").compactMap { line -> String? in
-                    let place = line.split(separator: "\t").last?.trimmingCharacters(in: .whitespaces) ?? ""
-                    return place.hasPrefix("/Volumes/") ? place : nil
-                }.first
-            }
+            guard device(inside) != device(folder) else { return nil }
         }
         return inside
     }

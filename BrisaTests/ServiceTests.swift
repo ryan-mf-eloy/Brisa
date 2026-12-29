@@ -152,6 +152,7 @@ final class ServiceTests: XCTestCase {
         try await wait { !guardian.busy }
         XCTAssertEqual(guardian.findings.map(\.name), ["Plain"])
         XCTAssertEqual(guardian.signed, 0)
+        try f.fm.removeItem(atPath: f.folder + "/Tools")
         let agents = f.home + "/Library/LaunchAgents"
         try f.fm.createDirectory(atPath: agents + "/.hidden", withIntermediateDirectories: true)
         try "#!/bin/sh\n".write(toFile: agents + "/.hidden/run", atomically: true, encoding: .utf8)
