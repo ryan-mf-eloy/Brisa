@@ -112,9 +112,20 @@ struct Problem: LocalizedError, Sendable, Equatable {
 
 /// What only the Finder may do: move an app of the administrator, with the password, and empty the Trash.
 enum Finder {
+    static let trashing = [
+        "tell application \"Finder\" to set gone to (delete (POSIX file (item 1 of argv) as alias)) as alias",
+        "return POSIX path of gone",
+    ]
+    static let emptying = [
+        "tell application \"Finder\"", "if (count items of trash) > 0 then empty trash", "return count items of trash",
+        "end tell",
+    ]
+    /// The path goes as an argument, never inside the script.
+    static func script(_ lines: [String]) -> [String] {
+        (["on run argv", "with timeout of 900 seconds"] + lines + ["end timeout", "end run"]).flatMap { ["-e", $0] }
+    }
     private static func ask(_ lines: [String], _ arguments: [String] = []) -> Command.Answer {
-        let script = ["on run argv", "with timeout of 900 seconds"] + lines + ["end timeout", "end run"]
-        return Command.wait("/usr/bin/osascript", script.flatMap { ["-e", $0] } + arguments)
+        Command.wait("/usr/bin/osascript", script(lines) + arguments)
     }
 
     private static func problem(_ answer: Command.Answer) -> Problem? {
@@ -127,11 +138,7 @@ enum Finder {
     }
 
     static func trash(_ url: URL) throws -> URL? {
-        let answer = ask(
-            [
-                "tell application \"Finder\" to set gone to (delete (POSIX file (item 1 of argv) as alias)) as alias",
-                "return POSIX path of gone",
-            ], [url.path])
+        let answer = ask(trashing, [url.path])
         if let problem = problem(answer) { throw problem }
         let path = answer.out.trimmingCharacters(in: .whitespacesAndNewlines)
         return path.hasPrefix("/") ? URL(fileURLWithPath: path) : nil
@@ -139,11 +146,7 @@ enum Finder {
 
     static func empty() async -> Problem? {
         await Task.detached(priority: .userInitiated) {
-            problem(
-                ask([
-                    "tell application \"Finder\"", "if (count items of trash) > 0 then empty trash",
-                    "return count items of trash", "end tell",
-                ]))
+            problem(ask(emptying))
         }.value
     }
 }
@@ -166,13 +169,12 @@ enum Mover {
 
 /// Runs a script with the password of the administrator, asked by macOS. Brisa never sees it.
 enum Administrator {
+    static let lines = [
+        "-e", "on run argv", "-e",
+        "do shell script (item 1 of argv) with prompt (item 2 of argv) with administrator privileges", "-e", "end run",
+    ]
     static func run(_ script: String, reason: String) async -> Problem? {
-        let lines = [
-            "on run argv",
-            "do shell script (item 1 of argv) with prompt (item 2 of argv) with administrator privileges",
-            "end run",
-        ]
-        let answer = await Command.run("/usr/bin/osascript", lines.flatMap { ["-e", $0] } + [script, reason])
+        let answer = await Command.run("/usr/bin/osascript", lines + [script, reason])
         guard answer.status != 0 else { return nil }
         if answer.error.contains("-128") { return Problem("Nothing changed. The password was not given.") }
         let detail = answer.error.split(separator: "\n").last.map(String.init) ?? ""

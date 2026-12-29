@@ -23,6 +23,16 @@ final class ServiceTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(began), 10)
     }
 
+    /// Only compiled, never run: they would erase the Trash or ask for a password.
+    func testScriptsForTheFinderAndTheAdministratorAreValid() async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        for (index, script) in [Finder.script(Finder.trashing), Finder.script(Finder.emptying), Administrator.lines].enumerated() {
+            let answer = await Command.run("/usr/bin/osacompile", ["-o", f.home + "/\(index).scpt"] + script)
+            XCTAssertEqual(answer.status, 0, answer.error)
+        }
+    }
+
     // MARK: Malware
 
     /// The rules of this Mac have to be readable, almost all of them, and may not accuse macOS itself.
