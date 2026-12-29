@@ -88,7 +88,7 @@ struct StorageView: View {
             HStack(spacing: 14) {
                 Button("Start scan") {
                     router.search = ""
-                    withAnimation(still ? nil : Motion.flow) { model.scan() }
+                    model.scan()
                 }
                 .buttonStyle(ActionStyle(primary: true)).disabled(!model.deep && model.chosen.isEmpty)
                 .accessibilityIdentifier("start-scan")
