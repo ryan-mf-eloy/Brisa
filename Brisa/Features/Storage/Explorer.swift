@@ -12,7 +12,7 @@ struct Explorer: View {
     @State private var loading = true
     /// The chart unrolls, like the wind around the logo, each time a folder opens.
     @State private var reveal = 0.0
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.still) private var still
 
     private var parent: Int64 { model.trail.last?.id ?? 0 }
     private var total: Int64 { model.trail.last?.bytes ?? model.status.bytes }

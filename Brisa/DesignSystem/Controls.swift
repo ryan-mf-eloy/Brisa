@@ -57,7 +57,7 @@ struct Segmented<Value: Hashable>: View {
     let options: [(value: Value, title: String)]
     @Binding var selection: Value
     @Namespace private var space
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.still) private var still
     var body: some View {
         HStack(spacing: 2) {
             ForEach(options.indices, id: \.self) { index in
@@ -199,7 +199,7 @@ struct Chip: View {
             Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(tint)
             Text(text).font(Face.text(12, .medium)).foregroundStyle(Ink.muted)
         }
-        .lineLimit(1).fixedSize().padding(.horizontal, 11).frame(height: 28).background(Ink.panel, in: Capsule())
+        .lineLimit(1).fixedSize().padding(.horizontal, 11).frame(height: 28).background(Ink.track, in: Capsule())
         .accessibilityElement(children: .combine)
     }
 }
@@ -209,7 +209,7 @@ struct Meter: View {
     let level: Int
     let of: Int
     let color: Color
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.still) private var still
     var body: some View {
         HStack(spacing: 4) {
             ForEach(0..<of, id: \.self) { index in
@@ -226,7 +226,7 @@ struct ChoiceCard: View {
     let active: Bool
     let choose: () -> Void
     @State private var hovering = false
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.still) private var still
     var body: some View {
         Button(action: choose) {
             HStack(spacing: 14) {

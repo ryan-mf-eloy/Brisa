@@ -29,6 +29,7 @@ final class CleanupFlowTests: XCTestCase {
         sleep(1)
         capture(app, "03-cleanup-empty")
         app.buttons["nav-network"].click()
+        burst(app, "04-network-arriving", count: 3)
         sleep(2)
         capture(app, "04-network")
         app.buttons["nav-thermometer.medium"].click()
@@ -208,7 +209,7 @@ final class CleanupFlowTests: XCTestCase {
         app.buttons["start-scan"].click()
         let cancel = app.buttons["cancel-scan"]
         guard cancel.waitForExistence(timeout: 2) else { throw XCTSkip("The scan ended before the picture") }
-        capture(app, "22-scan-running")
+        burst(app, "22-scan-running", count: 4)
         guard cancel.exists else { throw XCTSkip("The scan ended before it was cancelled") }
         cancel.click()
         XCTAssertTrue(app.buttons["new-scan"].waitForExistence(timeout: 10))
@@ -223,7 +224,7 @@ final class CleanupFlowTests: XCTestCase {
     }
 
     func testMissingFoldersShowAnError() throws {
-        let app = launch(try temporaryHome())
+        let app = launch(try temporaryHome(), motion: false)
         app.buttons["nav-internaldrive"].click()
         XCTAssertTrue(app.buttons["start-scan"].waitForExistence(timeout: 5))
         app.buttons["start-scan"].click()
@@ -248,10 +249,12 @@ final class CleanupFlowTests: XCTestCase {
         return home
     }
 
-    private func launch(_ home: URL, sensors: String? = nil) -> XCUIApplication {
+    /// With motion, as most people use it. One test keeps the setting of the machine.
+    private func launch(_ home: URL, sensors: String? = nil, motion: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["BRISA_TEST_HOME"] = home.path
         app.launchEnvironment["BRISA_TEST_SENSORS"] = sensors
+        app.launchEnvironment["BRISA_TEST_MOTION"] = motion ? "1" : nil
         app.launchArguments = ["-ApplePersistenceIgnoreState", "YES"]
         app.launch()
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 15))

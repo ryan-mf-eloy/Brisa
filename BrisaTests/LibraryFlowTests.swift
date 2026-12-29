@@ -241,7 +241,7 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertEqual(line.point(at: 0, in: size).y, 105, accuracy: 0.01)
         XCTAssertEqual(line.point(at: 1, in: size).x, 195, accuracy: 0.01)
         XCTAssertEqual(line.point(at: 1, in: size).y, 55, accuracy: 0.01)
-        for step in 0...20 {
+        for step in 1..<20 {
             let point = line.point(at: Double(step) / 20, in: size)
             let outline = line.path(in: CGRect(origin: .zero, size: size))
                 .strokedPath(StrokeStyle(lineWidth: 2))

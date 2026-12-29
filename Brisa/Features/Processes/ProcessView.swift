@@ -7,7 +7,7 @@ struct ProcessView: View {
     @State private var group = "All"
     @State private var target: ProcessRow?
     @State private var key: ProcessRow.Key?
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.still) private var still
     private var filtered: [ProcessRow] {
         monitor.rows.filter { row in
             (group == "All" || group == row.group)

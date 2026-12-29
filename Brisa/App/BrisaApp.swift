@@ -58,7 +58,7 @@ enum Destination: String, CaseIterable, Identifiable {
         Window("Brisa", id: "main") {
             Shell()
                 .environment(router).environment(monitor).environment(library).environment(heat)
-                .environment(\.locale, Fmt.locale).font(Face.text())
+                .environment(\.locale, Fmt.locale).font(Face.text()).modifier(MotionSetting())
                 .preferredColorScheme(.dark)
                 .frame(minWidth: 960, minHeight: 640)
         }
@@ -101,7 +101,7 @@ private struct Shell: View {
     @Environment(Monitor.self) private var monitor
     @Environment(LibraryModel.self) private var library
     @Environment(HeatMonitor.self) private var heat
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.still) private var still
     @AppStorage(Soundboard.setting) private var sounds = true
     @Namespace private var space
 
@@ -222,7 +222,7 @@ private struct NavItem: View {
     let space: Namespace.ID
     let choose: () -> Void
     @State private var hovering = false
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.still) private var still
     var body: some View {
         Button(action: choose) {
             VStack(spacing: 5) {

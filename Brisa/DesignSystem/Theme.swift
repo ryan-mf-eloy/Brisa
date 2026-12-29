@@ -112,7 +112,7 @@ private struct Surface: View {
     let primary, quiet: Bool
     let configuration: ButtonStyleConfiguration
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.still) private var still
     @State private var hovering = false
     private var fill: Color {
         if primary { return Ink.pink }
@@ -252,7 +252,7 @@ struct Mark: View {
 /// The check is drawn by hand, stroke by stroke, and the box answers with a small bounce.
 struct MarkBox: View {
     let value: Mark.Value
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.still) private var still
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         ZStack {

@@ -303,7 +303,7 @@ struct Tile<Content: View>: View {
     let action: () -> Void
     @ViewBuilder let content: () -> Content
     @State private var hovering = false
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.still) private var still
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 2) {

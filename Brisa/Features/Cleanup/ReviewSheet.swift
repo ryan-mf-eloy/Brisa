@@ -163,7 +163,7 @@ struct CleanupReport: View {
     @Environment(LibraryModel.self) private var model
     @Environment(Router.self) private var router
     @Environment(Monitor.self) private var monitor
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.still) private var still
 
     var body: some View {
         let sent = model.report.filter { $0.state == .moved }

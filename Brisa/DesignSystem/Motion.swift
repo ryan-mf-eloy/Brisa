@@ -8,9 +8,30 @@ enum Motion {
     static let reveal = Animation.smooth(duration: 0.9)
 }
 
+private struct StillKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// True when the person asked macOS to reduce motion. Every animation of the app asks this first.
+    var still: Bool {
+        get { self[StillKey.self] }
+        set { self[StillKey.self] = newValue }
+    }
+}
+
+struct MotionSetting: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    #if DEBUG
+        // Test machines come with motion reduced. The interface tests ask for it back.
+        private let forced = ProcessInfo.processInfo.environment["BRISA_TEST_MOTION"] != nil
+    #else
+        private let forced = false
+    #endif
+    func body(content: Content) -> some View { content.environment(\.still, reduced && !forced) }
+}
+
 private struct Entrance: ViewModifier {
     let index: Int
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.still) private var still
     @State private var shown = false
     /// Rows far down a list are already there when the person scrolls to them.
     private var settled: Bool { shown || still || index > 12 }
@@ -32,7 +53,7 @@ extension View {
 struct RollingFigure: View {
     let text: String
     var size: CGFloat = 28
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.still) private var still
     @State private var shown = 0.0
     init(_ text: String, size: CGFloat = 28) {
         self.text = text
@@ -89,7 +110,7 @@ struct RollingFigure: View {
 struct DoneMark: View {
     var color = Ink.mint
     var symbol: String?
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.still) private var still
     @State private var ring = 0.0
     @State private var check = 0.0
     @State private var burst = 0.0

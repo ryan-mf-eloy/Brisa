@@ -169,8 +169,8 @@ private struct HeatSummary: View {
                 }
             }.frame(height: 28)
             Meter(level: reading.state.rawValue + 1, of: HeatState.allCases.count, color: reading.state.color)
-                .frame(width: 230)
-            if reading.state > .nominal {
+                .frame(width: 230).help(reading.state.guidance)
+            if reading.state == .fair {
                 Text(reading.state.guidance).secondaryText(13).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
             if reading.state >= .serious {

@@ -122,7 +122,7 @@ private struct RouteStatus: View {
 /// Three short lines of wind between two points.
 private struct WindLink: View {
     let open: Bool
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.still) private var still
     var body: some View {
         GeometryReader { geo in
             TimelineView(.animation(minimumInterval: 1 / 30, paused: still || !open)) { clock in

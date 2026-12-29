@@ -5,7 +5,7 @@ struct StorageView: View {
     @Environment(LibraryModel.self) private var model
     @Environment(Router.self) private var router
     @Environment(Monitor.self) private var monitor
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.still) private var still
     @State private var issues = false
     @State private var confirmReset = false
 

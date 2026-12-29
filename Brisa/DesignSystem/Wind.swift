@@ -79,7 +79,7 @@ struct WindGauge<Center: View>: View {
     /// A gust runs along the lines each time this number changes.
     var pulse = 0
     @ViewBuilder let center: () -> Center
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.still) private var still
     @State private var shown = false
     @State private var gust = 1.0
     @State private var hovered: String?
@@ -177,7 +177,7 @@ struct WindRest: View {
 struct WindProgress: View {
     var fraction: Double?
     var symbol = "magnifyingglass"
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.still) private var still
     private static let leaves = 11
 
     var body: some View {

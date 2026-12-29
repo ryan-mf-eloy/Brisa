@@ -18,7 +18,7 @@ struct CleanupView: View {
     @State private var showFilters = false
     @State private var failure: String?
     @FocusState private var listFocused: Bool
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.still) private var still
 
     private struct Request: Equatable {
         let filter: Query
@@ -504,7 +504,9 @@ struct CleanupView: View {
     }
 
     private func name(_ text: String) -> some View {
-        Text(text).font(Face.display(18)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        // Identifiers have no spaces. They may break after a dot, never in the middle of a word.
+        Text(text.contains(" ") ? text : text.replacingOccurrences(of: ".", with: ".\u{200B}"))
+            .font(Face.display(18)).fixedSize(horizontal: false, vertical: true).accessibilityLabel(text)
     }
     /// The path is also the way to the Finder.
     private func place(_ path: String) -> some View {
