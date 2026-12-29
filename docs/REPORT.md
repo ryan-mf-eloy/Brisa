@@ -87,11 +87,13 @@ The rules are in the [visual language](DESIGN_SYSTEM.md).
 |---|---|---|
 | Debug and Release builds of the app | macOS 15.8, Xcode 16.4 | Approved. The original version did not build |
 | Release app open for 20 seconds | macOS 15.8 | Stays open |
-| App, real Trash, metrics and network against the system, stopping programs, sensors, assistant tools, fonts, sounds and gauge geometry | macOS 15.8 | 52 tests, 0 failures |
-| Interface with motion on: screens, temperature, cleanup, undo, keyboard, assistant, menu bar without the window, cancellation and error | macOS 15.8 | 7 tests, 0 failures |
+| App, real Trash, metrics and network against the system, stopping programs, sensors, assistant tools, malware rules of the machine, signatures, connection, chat, blocking, fonts, sounds and gauge geometry | macOS 15.8 | 64 tests, 0 failures |
+| Interface with motion on: screens, temperature, cleanup, undo, keyboard, assistant, choosing a folder, malware scan, blocking, connection, chat, speed test, permissions, menu bar without the window, cancellation and error | macOS 15.8 | 11 tests, 0 failures |
+| Blocking a site and an address on the real files, loading the list again and undoing it | macOS 15.8 | Both stop answering, the rest works, and the files end as they were |
+| Rules of XProtect 5287 | macOS 15.8 | 223 rules used and 4 left out. A program of 1.3 MB in 13 ms, and no false alarm in the programs of macOS |
 | Release app opened as an assistant tool | macOS 15.8 | Answers the messages of the protocol |
-| Core in Debug and Release | macOS 15.8 | 47 tests in each, 0 failures |
-| Core in Debug | Ubuntu 24.04, Swift 6 | 47 tests, 0 failures |
+| Core in Debug and Release | macOS 15.8 | 69 tests in each, 0 failures |
+| Core in Debug | Ubuntu 24.04, Swift 6 | 69 tests, 0 failures. Two of them only run on a Mac |
 | Malware engine against YARA 4.5.4, with 558 random rules on 480 random files | Ubuntu 24.04 | The same answer in every file |
 | Scan of 302 thousand synthetic items | Ubuntu 24.04 | 13 s to read. Each query in up to 0.35 s |
 

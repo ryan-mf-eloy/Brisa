@@ -156,7 +156,10 @@ public struct BlockPlan: Sendable {
         let firewall = (try? String(contentsOfFile: rules, encoding: .utf8)) ?? ""
         let start = "block drop quick from any to "
         let addresses = firewall.split(separator: "\n").filter { $0.hasPrefix(start) }.map { String($0.dropFirst(start.count)) }
-        return BlockList(sites: sites, addresses: addresses)
+        // The same letters are accepted from the files as from the person.
+        var list = BlockList()
+        for entry in sites + addresses { try? list.add(entry) }
+        return list
     }
 
     /// Every entry was checked letter by letter before it got here, so nothing in it can become a command.
