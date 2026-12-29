@@ -12,7 +12,7 @@ O fluxo de trabalho [Validação](../.github/workflows/validacao.yml) faz o mesm
 |---|---|---|
 | `InventoryTests`, `CleanupTests`, `MetricsTests` | Análise, proteção, busca, agrupamento, seleção, interrupção, devolução, motivos de falha e fórmulas | Pasta temporária própria e uma Lixeira simulada |
 | `LibraryFlowTests`, `MacIntegrationTests` | Fluxo completo do app, permissões negadas, cancelamento, Lixeira real e comparação de métricas com o sistema | Pasta temporária própria. O item enviado à Lixeira volta por devolução. Nada é apagado da Lixeira |
-| `NavigationTests`, `CleanupFlowTests` | Telas, seleção, confirmação, envio, desfazer e capturas em 1200 × 800 e na janela mínima | Pasta descartável indicada por `BRISA_TEST_HOME`, aceita só em Debug |
+| `NavigationTests`, `CleanupFlowTests` | Telas, seleção, confirmação, envio, desfazer e teclado, análise cancelada, erro e capturas na janela padrão e na mínima | Pasta descartável indicada por `BRISA_TEST_HOME`, aceita só em Debug |
 
 Se um teste da Lixeira for interrompido no meio, pode restar nela um arquivo de teste com nome aleatório ou `Editor 1.dmg`. Ele pode ser apagado.
 

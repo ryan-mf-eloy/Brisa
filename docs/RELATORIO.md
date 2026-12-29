@@ -31,16 +31,25 @@ Parte do código em `main` (`3981b11`), preservando arquitetura, identidade visu
 - Números, tamanhos e datas sempre em pt-BR.
 - Vazio, erro, espera e cancelamento seguem um só padrão, com uma ação quando ela existe.
 - Setas, espaço e retorno funcionam na lista da Limpeza.
+- Risco, local e limites ficam no botão Filtros, sempre à vista.
+- O cartão de cache e o estado vazio da Limpeza passaram a ter ícone.
 
 ## Validação
 
 | Verificação | Ambiente | Resultado |
 |---|---|---|
-| Compilação Debug e Release do app | macOS 15, Xcode 16.4 | Aprovada. A versão original não compilava |
-| Núcleo, fluxo do app, Lixeira real e métricas | macOS 15 | Aprovados, 0 falhas |
-| Núcleo em Debug e Release, como administrador e como usuário comum | Ubuntu 24.04, Swift 6.2 | Aprovados, 0 falhas |
+| Compilação Debug e Release do app | macOS 15.8, Xcode 16.4 | Aprovada. A versão original não compilava |
+| App, Lixeira real e métricas comparadas ao sistema | macOS 15.8 | 37 testes, 0 falhas |
+| Interface: telas, limpeza, desfazer, cancelamento e erro | macOS 15.8 | 5 testes, 0 falhas |
+| Núcleo em Debug e Release | macOS 15.8 | 28 testes em cada, 0 falhas |
+| Núcleo em Debug | Ubuntu 24.04, Swift 6 | 28 testes, 0 falhas |
 | Análise de 302 mil itens sintéticos | Ubuntu 24.04 | 13 s de leitura. Cada consulta em até 0,35 s |
-| Interface | macOS 15 | Em execução. Ver [revisão visual](../design-qa.md) |
+
+Execução completa mais recente: [52432946224](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52432946224), no commit `20ecf32`. O painel Filtros, o título do resultado, o anel vazio e o teste de teclado entraram depois dela e ainda dependem de uma nova execução.
+
+As telas estão na [revisão visual](../design-qa.md).
+
+Todos os testes de limpeza usam arquivos criados por eles em pastas temporárias. Os itens enviados à Lixeira voltaram por devolução. Nenhum arquivo pessoal foi analisado ou removido.
 
 ## Problemas restantes
 
@@ -56,6 +65,8 @@ Parte do código em `main` (`3981b11`), preservando arquitetura, identidade visu
 - Leitura e devolução pela Lixeira sem Acesso Total ao Disco.
 - Itens do iCloud Drive, em especial os disponíveis só na nuvem.
 - macOS 14 e Macs com processador Intel.
+- Tela Retina e janela de 1200 × 800. A tela da máquina de teste é menor.
+- Comparação com a imagem de referência, que não está no repositório.
 - Remoção de um aplicativo instalado, inclusive o pedido de Gerenciamento de Apps.
 - Análise profunda de um disco em uso.
 - VoiceOver com uma pessoa usuária e consumo de energia no Instruments.
