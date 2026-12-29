@@ -78,7 +78,7 @@ The rules are in the [visual language](DESIGN_SYSTEM.md).
 | Core in Debug | Ubuntu 24.04, Swift 6 | 47 tests, 0 failures |
 | Scan of 302 thousand synthetic items | Ubuntu 24.04 | 13 s to read. Each query in up to 0.35 s |
 
-The macOS lines come from a virtual Intel machine: run [52572199211](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52572199211), at commit `c8a698a`. GitHub had no Apple Silicon machine free for it. The version before this one passed on both: run [52546431526](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52546431526), at commit `6518bca`.
+The macOS lines come from a virtual Intel machine: run [52572199211](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52572199211), at commit `c8a698a`. On Apple Silicon, in run [52575318332](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52575318332), everything passed but one interface test: on its smaller display, the button that closes a long list of sensors was below the visible part. The button is now beside the title.
 
 The screens are in the [visual review](VISUAL_REVIEW.md). Every cleanup test uses files created by the test in temporary folders. The items sent to the Trash came back by restoring. No personal file was scanned or removed.
 
