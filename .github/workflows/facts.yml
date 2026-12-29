@@ -1,0 +1,123 @@
+name: Facts
+# Temporary. Reads how the list of System Settings answers to a dragged app, on the machines of the test.
+on:
+  push:
+    branches: [claude/friendly-hawking-en6a9e]
+    paths: ['.github/workflows/facts.yml']
+jobs:
+  facts:
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [macos-14, macos-15, macos-26]
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 12
+    steps:
+      - name: Register
+        run: |
+          sw_vers
+          for DB in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
+            ls -l "$DB"; ls -l "$(dirname "$DB")"
+            sqlite3 "file:$DB?mode=ro" "pragma journal_mode; select sql from sqlite_master where name='access'; select service, client, client_type, auth_value, length(csreq) from access where service like '%AllFiles%' or service like '%Bundles%' or service like '%Access%' or service like '%Post%';" || true
+          done
+      - name: Probe
+        run: |
+          mkdir -p Probe.app/Contents/MacOS shots
+          cat > Probe.app/Contents/Info.plist <<'END'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict><key>CFBundleIdentifier</key><string>org.brisa.Probe</string><key>CFBundleName</key><string>Probe</string><key>CFBundleExecutable</key><string>Probe</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>1.0</string></dict></plist>
+          END
+          cat > probe.swift <<'END'
+          import AppKit
+          import ApplicationServices
+          setvbuf(stdout, nil, _IONBF, 0)
+          let pane = CommandLine.arguments[1]
+          final class Source: NSView, NSDraggingSource {
+              override func draw(_ r: NSRect) { NSColor.systemPink.setFill(); r.fill() }
+              override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+              override func mouseDown(with event: NSEvent) { print("mouse down") }
+              var started = false
+              override func mouseDragged(with event: NSEvent) {
+                  guard !started else { return }
+                  started = true
+                  let item = NSDraggingItem(pasteboardWriter: Bundle.main.bundleURL as NSURL)
+                  item.setDraggingFrame(NSRect(x: 0, y: 0, width: 48, height: 48), contents: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
+                  beginDraggingSession(with: [item], event: event, source: self)
+                  print("drag began", NSPasteboard(name: .drag).types ?? [])
+              }
+              func draggingSession(_ s: NSDraggingSession, sourceOperationMaskFor c: NSDraggingContext) -> NSDragOperation { [.copy, .link, .generic] }
+              func draggingSession(_ s: NSDraggingSession, endedAt p: NSPoint, operation: NSDragOperation) { print("drag ended", p, "operation", operation.rawValue) }
+          }
+          func windows(_ pid: pid_t?) -> [(String, Int, CGRect, Int)] {
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+              return list.compactMap { w in
+                  guard pid == nil || (w[kCGWindowOwnerPID as String] as? pid_t) == pid, let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b) else { return nil }
+                  return (w[kCGWindowOwnerName as String] as? String ?? "?", w[kCGWindowLayer as String] as? Int ?? -1, r, w[kCGWindowNumber as String] as? Int ?? 0)
+              }
+          }
+          func shot(_ name: String) { let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); p.arguments = ["-x", "shots/\(pane)-\(name).png"]; try? p.run(); p.waitUntilExit() }
+          func attribute(_ e: AXUIElement, _ n: String) -> AnyObject? { var v: AnyObject?; AXUIElementCopyAttributeValue(e, n as CFString, &v); return v }
+          func frame(_ e: AXUIElement) -> CGRect { var p = CGPoint.zero, s = CGSize.zero; if let v = attribute(e, "AXPosition") { AXValueGetValue(v as! AXValue, .cgPoint, &p) }; if let v = attribute(e, "AXSize") { AXValueGetValue(v as! AXValue, .cgSize, &s) }; return CGRect(origin: p, size: s) }
+          func dump(_ e: AXUIElement, _ depth: Int) {
+              guard depth < 14 else { return }
+              let role = attribute(e, "AXRole") as? String ?? "?"
+              if !["AXRow", "AXCell"].contains(role) || depth < 11 {
+                  let text = [attribute(e, "AXTitle"), attribute(e, "AXValue"), attribute(e, "AXDescription"), attribute(e, "AXIdentifier")].compactMap { $0 as? String }.filter { !$0.isEmpty }.map { String($0.prefix(50)) }
+                  print(String(repeating: " ", count: depth), role, frame(e), text)
+              }
+              for c in (attribute(e, "AXChildren") as? [AXUIElement] ?? []).prefix(30) { dump(c, depth + 1) }
+          }
+          let app = NSApplication.shared
+          app.setActivationPolicy(.accessory)
+          Task { @MainActor in
+              print("trusted", AXIsProcessTrusted(), "screen", NSScreen.screens.map { ($0.frame, $0.visibleFrame) })
+              NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane)!)
+              var pid: pid_t?; var place: CGRect?
+              let start = Date()
+              while place == nil && Date().timeIntervalSince(start) < 30 {
+                  try? await Task.sleep(for: .milliseconds(200))
+                  pid = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences").first?.processIdentifier
+                  if let pid { place = windows(pid).filter { $0.1 == 0 }.map(\.2).max { $0.width * $0.height < $1.width * $1.height } }
+              }
+              print("found after", Date().timeIntervalSince(start), windows(pid))
+              try? await Task.sleep(for: .seconds(5))
+              print("front", NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "-")
+              print("later", windows(pid))
+              shot("1-before")
+              guard let pid, let place = windows(pid).filter({ $0.1 == 0 }).map(\.2).max(by: { $0.width * $0.height < $1.width * $1.height }) else { exit(1) }
+              let element = AXUIElementCreateApplication(pid)
+              for w in attribute(element, "AXWindows") as? [AXUIElement] ?? [] { for c in attribute(w, "AXChildren") as? [AXUIElement] ?? [] { dump(c, 1) } }
+              let top = NSScreen.screens[0].frame.maxY
+              let panel = NSPanel(contentRect: NSRect(x: place.maxX - 300, y: top - place.maxY + 10, width: 80, height: 60), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+              panel.level = .floating; panel.hidesOnDeactivate = false
+              panel.contentView = Source(frame: NSRect(x: 0, y: 0, width: 80, height: 60))
+              panel.orderFrontRegardless()
+              try? await Task.sleep(for: .seconds(1))
+              let from = CGPoint(x: panel.frame.midX, y: top - panel.frame.midY), to = CGPoint(x: place.maxX - 250, y: place.minY + 190)
+              shot("2-panel")
+              Thread.detachNewThread {
+                  func send(_ t: CGEventType, _ p: CGPoint) { CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap); usleep(25000) }
+                  send(.mouseMoved, from); usleep(300000); send(.leftMouseDown, from); usleep(200000)
+                  for i in 1...40 { let f = Double(i) / 40; send(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * f, y: from.y + (to.y - from.y) * f)) }
+                  usleep(500000); DispatchQueue.global().async { shot("3-over") }; sleep(2)
+                  send(.leftMouseDragged, CGPoint(x: to.x + 1, y: to.y)); send(.leftMouseUp, to)
+              }
+              try? await Task.sleep(for: .seconds(8))
+              shot("4-after")
+              print("front after", NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "-")
+              for w in windows(nil) where w.1 >= 0 && w.1 < 1000 { print(w) }
+              exit(0)
+          }
+          app.run()
+          END
+          swiftc -swift-version 5 probe.swift -o Probe.app/Contents/MacOS/Probe
+          codesign -s - -f Probe.app
+          for PANE in Privacy_AppBundles Privacy_AllFiles; do
+            echo "== $PANE"; ./Probe.app/Contents/MacOS/Probe $PANE 2>&1 | cut -c1-260 || true
+            for DB in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do sudo sqlite3 "$DB" "select service, client, auth_value, auth_reason, length(csreq) from access where client like '%robe%';"; done
+            killall "System Settings"; sleep 2
+          done
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: 'facts-${{ matrix.machine }}', path: shots }
