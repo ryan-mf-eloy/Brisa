@@ -103,11 +103,11 @@ struct Explorer: View {
                     LazyVStack(spacing: 3) { ForEach(page.items) { row($0) } }
                 }.id("\(parent)-\(offset)").opacity(loading ? 0.55 : 1)
             }
-            PageBar(offset: offset, count: page.count) { offset = $0 }
+            if page.count > PageBar.size { PageBar(offset: offset, count: page.count) { offset = $0 } }
         }
     }
 
-    /// The bar behind each row is its share of the current folder, in the color of its arc.
+    /// The line under each row is its share of the current folder, in the color of its arc.
     private func row(_ item: Entry) -> some View {
         HStack(spacing: 6) {
             Button {
@@ -133,10 +133,10 @@ struct Explorer: View {
             }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
                 .accessibilityLabel("Ações de " + item.name)
         }
-        .padding(.leading, 12).padding(.trailing, 6).frame(height: 42)
+        .padding(.leading, 12).padding(.trailing, 6).frame(height: 38)
         .rowSurface(
             active: (hover?.entry?.id ?? highlighted?.id) == item.id,
-            share: total > 0 ? Double(item.bytes) / Double(total) : 0, color: color(item))
+            share: total > 0 ? Double(item.bytes) / Double(total) : nil, color: color(item))
         .onHover { inside in hover = inside ? arcs.first { $0.level == 0 && $0.entry?.id == item.id } : nil }
     }
 

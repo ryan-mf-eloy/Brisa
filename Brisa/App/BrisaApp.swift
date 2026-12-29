@@ -136,9 +136,9 @@ private struct Shell: View {
 
     /// Long work stays visible, and one click away, on every screen.
     @ViewBuilder private var activity: some View {
-        if library.busy {
+        if library.busy && router.current != .storage {
             working("Analisando", Fmt.count(library.status.visited), .storage, "Ver análise em andamento")
-        } else if library.cleaning {
+        } else if library.cleaning && router.current != .cleanup {
             working("Enviando", "\(Fmt.count(library.moveDone)) de \(Fmt.count(library.moveTotal))", .cleanup,
                 "Ver envio à Lixeira")
         }

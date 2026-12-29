@@ -102,7 +102,7 @@ struct ProcessView: View {
         }
     }
 
-    /// The bar behind each row compares it with the largest one, in the measure that orders the list.
+    /// The line under each row compares it with the largest one, in the measure that orders the list.
     private func list(_ rows: [ProcessRow]) -> some View {
         let byCPU = router.processByCPU
         let top = byCPU ? max(1, rows.first?.cpu ?? 0) : Double(max(1, rows.first?.bytes ?? 0))
@@ -125,7 +125,7 @@ struct ProcessView: View {
                                 .foregroundStyle(byCPU ? Ink.text : Ink.muted)
                             Text(Fmt.bytes(row.bytes)).frame(width: 100, alignment: .trailing)
                                 .foregroundStyle(byCPU ? Ink.muted : Ink.text)
-                        }.monospacedDigit().padding(.horizontal, 12).frame(height: 42)
+                        }.monospacedDigit().padding(.horizontal, 12).frame(height: 38)
                             .rowSurface(
                                 active: key == row.id, share: (byCPU ? row.cpu ?? 0 : Double(row.bytes)) / top,
                                 color: byCPU ? Ink.coral : Ink.violet

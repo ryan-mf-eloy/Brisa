@@ -238,7 +238,8 @@ final class LibraryModel {
                     overview = nil
                 }
                 if result.readableRoots == 0 && !status.cancelled {
-                    errorText = "Não foi possível ler os locais marcados. Os motivos estão em Armazenamento, em locais ignorados."
+                    errorText =
+                        "Não foi possível ler os locais marcados. A lista de locais ignorados, em Armazenamento, mostra o motivo."
                 }
                 query.criteria.reference = Date()
             } catch {

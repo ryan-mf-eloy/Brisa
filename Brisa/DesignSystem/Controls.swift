@@ -22,8 +22,8 @@ struct SearchField: View {
         @Bindable var router = router
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
-            TextField(placeholder, text: $router.search).textFieldStyle(.plain).font(.system(size: 13))
-                .focused($searching)
+            TextField(placeholder, text: $router.search, prompt: Text(placeholder).foregroundStyle(Ink.muted))
+                .textFieldStyle(.plain).font(.system(size: 13)).focused($searching)
             if !router.search.isEmpty {
                 Button {
                     router.search = ""
@@ -148,30 +148,32 @@ struct MarkToggle: ToggleStyle {
     }
 }
 
-/// Background of a list row: a quiet highlight, and optionally its share of the total as a bar.
+/// Background of a list row: a quiet highlight, and optionally its share as a line under the text.
 struct RowSurface: ViewModifier {
     var active = false
-    var share: Double = 0
+    var share: Double?
     var color = Ink.raised
     @State private var hovering = false
     func body(content: Content) -> some View {
-        content.background(alignment: .leading) {
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(active ? Ink.raised.opacity(0.75) : Ink.text.opacity(hovering ? 0.045 : 0))
-                    if share > 0 {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous).fill(color.opacity(0.17))
-                            .frame(width: max(6, geo.size.width * min(1, share)))
+        content.padding(.bottom, share == nil ? 0 : 6).background {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(active ? Ink.raised.opacity(0.75) : Ink.text.opacity(hovering ? 0.045 : 0))
+        }.overlay(alignment: .bottom) {
+            if let share {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Ink.track)
+                        if share > 0 { Capsule().fill(color).frame(width: max(3, geo.size.width * min(1, share))) }
                     }
-                }
-            }.accessibilityHidden(true)
+                }.frame(height: 3).padding(.horizontal, 12).padding(.bottom, 4)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
         }.onHover { hovering = $0 }
     }
 }
 
 extension View {
-    func rowSurface(active: Bool = false, share: Double = 0, color: Color = Ink.raised) -> some View {
+    func rowSurface(active: Bool = false, share: Double? = nil, color: Color = Ink.raised) -> some View {
         modifier(RowSurface(active: active, share: share, color: color))
     }
     /// A short entrance when the screen changes.

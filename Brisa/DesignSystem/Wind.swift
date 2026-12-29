@@ -129,6 +129,28 @@ extension WindGauge where Center == EmptyView {
     }
 }
 
+/// The gauge at rest, for screens that have nothing to measure yet. The symbol in the center says why.
+struct WindRest: View {
+    let symbol: String
+    let tint: Color
+    var body: some View {
+        GeometryReader { geo in
+            let height = geo.size.height
+            let width = height * 0.075
+            let tone = LinearGradient(
+                colors: [Ink.track.opacity(0), Ink.track], startPoint: .leading, endPoint: UnitPoint(x: 0.6, y: 0.5))
+            ForEach(0..<3, id: \.self) { index in
+                WindLine(
+                    fraction: 1, inset: CGFloat(2 - index) * height * 0.13, width: width,
+                    lead: CGFloat([1, 0, 2][index]) * height * 0.16
+                ).stroke(tone, style: StrokeStyle(lineWidth: width, lineCap: .round))
+            }
+            Image(systemName: symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(tint)
+                .frame(width: height, height: height).offset(x: geo.size.width - height)
+        }.accessibilityHidden(true)
+    }
+}
+
 /// The logo in motion. It fills as the work advances, or blows continuously while the total is unknown.
 struct WindProgress: View {
     var fraction: Double?

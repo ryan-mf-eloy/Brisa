@@ -46,6 +46,9 @@ enum Fmt {
     static func date(_ date: Date?) -> String {
         date?.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale)) ?? "Sem data"
     }
+    static func day(_ date: Date?) -> String {
+        date?.formatted(Date.FormatStyle(locale: locale).day(.twoDigits).month(.twoDigits).year()) ?? "Sem data"
+    }
     /// Home folder as a tilde, as people write it. The full path stays in the tooltip and in the confirmation.
     static func path(_ path: String, home: String) -> String {
         path == home ? "~" : path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
@@ -142,12 +145,13 @@ struct Note: View {
     }
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 9) {
-            Image(systemName: symbol).foregroundStyle(tint)
+            Image(systemName: symbol).foregroundStyle(tint).frame(width: 18)
             Text(text).secondaryText().fixedSize(horizontal: false, vertical: true)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
+/// Only for lists with more than one page.
 struct PageBar: View {
     static let size = 100
     let offset: Int
@@ -162,12 +166,10 @@ struct PageBar: View {
         HStack {
             Text(range).secondaryText(12).monospacedDigit()
             Spacer()
-            if count > Self.size {
-                Button("Página anterior", systemImage: "chevron.left") { change(max(0, offset - Self.size)) }
-                    .disabled(offset == 0)
-                Button("Próxima página", systemImage: "chevron.right") { change(offset + Self.size) }
-                    .disabled(offset + Self.size >= count)
-            }
+            Button("Página anterior", systemImage: "chevron.left") { change(max(0, offset - Self.size)) }
+                .disabled(offset == 0)
+            Button("Próxima página", systemImage: "chevron.right") { change(offset + Self.size) }
+                .disabled(offset + Self.size >= count)
         }.labelStyle(.iconOnly).padding(.horizontal, 12).frame(height: 40)
     }
 }
@@ -181,8 +183,7 @@ struct EmptyPane<Actions: View>: View {
     @ViewBuilder let actions: () -> Actions
     var body: some View {
         VStack(spacing: 14) {
-            Image(systemName: symbol).font(.system(size: 38, weight: .light)).foregroundStyle(tint)
-                .frame(height: 52).accessibilityHidden(true)
+            WindRest(symbol: symbol, tint: tint).frame(width: 230, height: 116).padding(.bottom, 10)
             Text(title).sectionTitle().multilineTextAlignment(.center)
             Text(text).secondaryText().multilineTextAlignment(.center).frame(maxWidth: 420)
                 .fixedSize(horizontal: false, vertical: true)

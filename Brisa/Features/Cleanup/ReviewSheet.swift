@@ -159,13 +159,20 @@ struct CleanupReport: View {
         let restorable = Set(model.report.filter(\.canRestore).map(\.id))
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .lastTextBaseline, spacing: 14) {
-                Figure(Fmt.bytes(sent.reduce(0) { $0 + $1.item.bytes }), size: 50)
-                Text("na Lixeira").secondaryText(15)
+                if !sent.isEmpty {
+                    Figure(Fmt.bytes(sent.reduce(0) { $0 + $1.item.bytes }), size: 50)
+                    Text("na Lixeira").secondaryText(15)
+                } else if restored > 0 {
+                    Figure(Fmt.items(restored), size: 50)
+                    Text("de volta ao local original").secondaryText(15)
+                } else {
+                    Text("Nada foi movido").font(.system(size: 34, weight: .semibold, design: .rounded))
+                }
                 Spacer()
                 HStack(spacing: 22) {
-                    Fact("Enviados", Fmt.count(sent.count), tint: Ink.mint)
+                    if !sent.isEmpty { Fact("Enviados", Fmt.count(sent.count), tint: Ink.mint) }
                     if kept > 0 { Fact("Não movidos", Fmt.count(kept), tint: Ink.coral) }
-                    if restored > 0 { Fact("Devolvidos", Fmt.count(restored), tint: Ink.violet) }
+                    if restored > 0 && !sent.isEmpty { Fact("Devolvidos", Fmt.count(restored), tint: Ink.violet) }
                     Fact("Livre agora", monitor.disk.map { Fmt.bytes($0.free) } ?? "—")
                 }
             }.lineLimit(1)
@@ -235,14 +242,17 @@ struct CleanupReport: View {
                     Spacer()
                     Text(Fmt.bytes(result.item.bytes)).secondaryText(12).monospacedDigit()
                 }
-                Text(Fmt.path(result.item.path, home: model.home)).secondaryText(12).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                    .help(result.item.path)
-                Text(result.failure ?? text).font(.system(size: 12))
-                    .foregroundStyle(result.failure == nil ? Ink.muted : tint == Ink.mint ? Ink.coral : tint)
-                    .fixedSize(horizontal: false, vertical: true)
+                // A failure already says where the item is now.
+                Text((result.failure == nil ? text + " · " : "") + Fmt.path(result.item.path, home: model.home))
+                    .secondaryText(12).lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(result.item.path)
+                if let failure = result.failure {
+                    Text(failure).font(.system(size: 12)).foregroundStyle(tint == Ink.mint ? Ink.coral : tint)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             if result.canRestore {
-                Button("Devolver") { model.restore([result.id], monitor: monitor) }.buttonStyle(ActionStyle())
+                Button("Devolver") { model.restore([result.id], monitor: monitor) }
+                    .buttonStyle(ActionStyle(quiet: true))
                     .disabled(model.restoring).accessibilityLabel("Devolver " + result.item.name)
             }
         }.padding(.horizontal, 12).padding(.vertical, 9).rowSurface()

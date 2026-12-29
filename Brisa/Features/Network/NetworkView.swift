@@ -63,7 +63,7 @@ struct NetworkView: View {
         let calm = available && !route.costly && !route.restricted && route.dns
         let tips = route.state.guidance(expensive: route.costly, constrained: route.restricted, dns: route.dns)
         return GeometryReader { geo in
-            let height = min(400, max(260, geo.size.height * 0.62))
+            let height = min(430, max(260, geo.size.height * 0.62))
             VStack(alignment: .leading, spacing: 30) {
                 ZStack(alignment: .topLeading) {
                     WindGauge(
@@ -83,8 +83,8 @@ struct NetworkView: View {
                                 Fact("Economia de dados", route.restricted ? "Ativa" : "Inativa")
                             }.padding(.top, 14)
                         }
-                    }.padding(.top, 20).frame(width: max(260, geo.size.width - height - 20), alignment: .leading)
-                }.frame(height: height)
+                    }.padding(.top, 12).frame(width: max(260, geo.size.width - height - 20), alignment: .leading)
+                }.frame(height: height).padding(.top, 18)
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(tips, id: \.self) { text in
                         Note(text, symbol: "lightbulb", tint: calm ? Ink.mint : Ink.gold)

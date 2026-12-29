@@ -53,7 +53,7 @@ struct CleanupView: View {
                 GeometryReader { geo in
                     let wide = geo.size.width >= 940
                     HStack(alignment: .top, spacing: wide ? 24 : 16) {
-                        filters.frame(width: wide ? 200 : 176)
+                        filters.frame(width: wide ? 204 : 190)
                         results.frame(maxWidth: .infinity, maxHeight: .infinity)
                         detail.frame(width: wide ? 252 : 206).frame(maxHeight: .infinity).card()
                     }
@@ -189,7 +189,7 @@ struct CleanupView: View {
             Button(activeFilters == 0 ? "Filtros" : "Filtros · \(activeFilters)") { showFilters.toggle() }
                 .buttonStyle(ActionStyle()).accessibilityIdentifier("filters")
                 .popover(isPresented: $showFilters, arrowEdge: .bottom) {
-                    options.padding(18).frame(width: 270).foregroundStyle(Ink.text).background(Ink.panel)
+                    options.padding(18).frame(width: 290).foregroundStyle(Ink.text).background(Ink.panel)
                 }
             PillMenu(label: "Ordenar por", title: model.query.order.rawValue) {
                 Picker("Ordenar por", selection: $model.query.order) {
@@ -226,34 +226,48 @@ struct CleanupView: View {
                 .onChange(of: model.query.eligibleOnly) { _, value in
                     if value && model.query.risk == .protected { model.query.risk = nil }
                 }
-            Text("Risco").secondaryText(12)
-            Picker("Risco", selection: $model.query.risk) {
-                Text("Qualquer risco").tag(nil as Risk?)
-                ForEach(Risk.allCases.filter { !model.query.eligibleOnly || $0 != .protected }, id: \.self) { risk in
-                    Text(risk.label).tag(Optional(risk))
+            HStack {
+                Text("Risco").secondaryText()
+                Spacer()
+                PillMenu(label: "Risco", title: model.query.risk?.label ?? "Qualquer") {
+                    Picker("Risco", selection: $model.query.risk) {
+                        Text("Qualquer").tag(nil as Risk?)
+                        ForEach(Risk.allCases.filter { !model.query.eligibleOnly || $0 != .protected }, id: \.self) {
+                            Text($0.label).tag(Optional($0))
+                        }
+                    }.pickerStyle(.inline)
                 }
-            }.labelsHidden().frame(maxWidth: .infinity)
-            Text("Local").secondaryText(12)
-            Menu(
-                model.query.location.isEmpty
-                    ? "Todo o escopo" : (model.query.location as NSString).lastPathComponent
-            ) {
-                Button("Todo o escopo") { model.query.location = "" }
-                ForEach(model.scope?.roots ?? [], id: \.self) { root in
-                    Button(root) { model.query.location = root == "/" ? "" : root }
-                }
-            }.lineLimit(1).help(model.query.location)
-            Text("Limites").secondaryText(12).padding(.top, 6)
-            Stepper(
-                "Grandes: \(Fmt.count(model.query.criteria.megabytes)) MB ou mais",
-                value: $model.query.criteria.megabytes, in: 50...10000, step: 50
-            ).font(.system(size: 12))
-            Stepper(
-                "Antigos: \(Fmt.count(model.query.criteria.days)) dias ou mais", value: $model.query.criteria.days,
-                in: 30...3650, step: 30
-            ).font(.system(size: 12))
-            Text("A idade usa a última modificação. Tamanho e idade não indicam desuso.").secondaryText(11)
-                .fixedSize(horizontal: false, vertical: true)
+            }.padding(.top, 4)
+            HStack {
+                Text("Local").secondaryText()
+                Spacer()
+                PillMenu(label: "Local", title: placeName) {
+                    Button("Todos") { model.query.location = "" }
+                    ForEach(model.scope?.roots ?? [], id: \.self) { root in
+                        Button(Fmt.path(root, home: model.home)) { model.query.location = root == "/" ? "" : root }
+                    }
+                }.help(model.query.location)
+            }
+            Stepper(value: $model.query.criteria.megabytes, in: 50...10000, step: 50) {
+                limit("Grandes", "\(Fmt.count(model.query.criteria.megabytes)) MB ou mais")
+            }.padding(.top, 8)
+            Stepper(value: $model.query.criteria.days, in: 30...3650, step: 30) {
+                limit("Antigos", "\(Fmt.count(model.query.criteria.days)) dias ou mais")
+            }
+            Text("A idade usa a última modificação. Tamanho e idade não indicam desuso.").secondaryText(12)
+                .fixedSize(horizontal: false, vertical: true).padding(.top, 4)
+        }
+    }
+
+    private var placeName: String {
+        let name = (model.query.location as NSString).lastPathComponent
+        return name.isEmpty ? "Todos" : name.count > 18 ? String(name.prefix(17)) + "…" : name
+    }
+    private func limit(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title).secondaryText()
+            Spacer()
+            Text(value).font(.system(size: 13, weight: .medium)).monospacedDigit()
         }
     }
 
@@ -453,7 +467,7 @@ struct CleanupView: View {
         VStack(spacing: 8) {
             fact("Tamanho", (item.incomplete ? "≥ " : "") + Fmt.bytes(item.bytes))
             fact("Tipo", item.type)
-            fact("Modificado", Fmt.date(item.date))
+            fact("Modificado", Fmt.day(item.date))
             fact("Motivo", item.reasons(model.query.criteria).map(\.rawValue).joined(separator: ", "))
         }.padding(.vertical, 6)
         place(item.path)
@@ -533,6 +547,10 @@ private struct CategoryRow: View {
     let active: Bool
     let choose: () -> Void
     private var empty: Bool { tally?.count == 0 }
+    /// Empty items have no size to show.
+    private func weight(_ tally: Tally) -> String {
+        category == .empty ? Fmt.items(tally.count) : Fmt.bytes(tally.bytes)
+    }
     private var symbol: String {
         switch category {
         case .all: "square.grid.2x2"
@@ -553,7 +571,7 @@ private struct CategoryRow: View {
                     .font(.system(size: 13, weight: active ? .semibold : .regular))
                     .foregroundStyle(empty ? Ink.muted : Ink.text)
                 Spacer(minLength: 4)
-                if !empty { Text(tally.map { Fmt.bytes($0.bytes) } ?? "").secondaryText(12).monospacedDigit() }
+                if !empty { Text(tally.map(weight) ?? "").secondaryText(12).monospacedDigit() }
             }.lineLimit(1).padding(.horizontal, 10).frame(height: 36).rowSurface(active: active)
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
@@ -633,7 +651,7 @@ private struct CandidateRow: View {
                     }
                     VStack(alignment: .trailing, spacing: 4) {
                         Text((item.incomplete ? "≥ " : "") + Fmt.bytes(item.bytes)).monospacedDigit()
-                        Text(Fmt.date(item.date)).secondaryText(11)
+                        Text(Fmt.day(item.date)).secondaryText(11)
                     }.fixedSize().frame(minWidth: 104, alignment: .trailing)
                 }.frame(height: 52).contentShape(Rectangle())
             }.buttonStyle(.plain).help(item.path)

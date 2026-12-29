@@ -202,7 +202,7 @@ struct StorageView: View {
                 Fmt.bytes(info.bytes), tint: info.cancelled || info.skipped > 0 ? Ink.gold : Ink.violet)
             if let ready = model.overview { Fact("Para revisar", Fmt.bytes(ready.eligibleBytes), tint: Ink.pink) }
             Fact("Examinados", Fmt.items(info.visited))
-            Fact("Às", Fmt.time(info.finished))
+            Fact("Concluída às", Fmt.time(info.finished))
             InfoTip(explanation)
             Spacer(minLength: 0)
         }.frame(height: 24)
