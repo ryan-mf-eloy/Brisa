@@ -40,7 +40,7 @@ The pictures come from the app itself, running on macOS 15.8 and driven by the i
 - Identifiers of apps broke in the middle of a word. They now break after a dot.
 - Small labels on a panel had the same color as the panel.
 - With high heat in the smallest window, the button touched the names of the lines.
-- The motion had never been exercised by the tests, because test machines come with Reduce Motion on.
+- The motion had never been exercised by the tests, because test machines come with Reduce Motion on. With it on purpose, the app quit on the virtual Intel Mac when the selection bar changed the size of its text during an animation. Text and symbols are no longer interpolated.
 
 ## Corrected before
 

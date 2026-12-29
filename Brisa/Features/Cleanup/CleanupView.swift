@@ -535,16 +535,21 @@ struct CleanupView: View {
     private var footer: some View {
         let count = model.selected.count
         return HStack(spacing: 14) {
-            Image(systemName: count == 0 ? "hand.tap" : "checkmark").font(.system(size: 14, weight: .bold))
-                .foregroundStyle(count == 0 ? Ink.muted : Ink.background).frame(width: 36, height: 36)
-                .background(count == 0 ? Ink.track : Ink.pink, in: Circle())
+            ZStack {
+                Circle().fill(Ink.track)
+                Circle().fill(Ink.pink).scaleEffect(count == 0 ? 0.2 : 1).opacity(count == 0 ? 0 : 1)
+                Image(systemName: "hand.tap").foregroundStyle(Ink.muted).opacity(count == 0 ? 1 : 0)
+                CheckLine().trim(from: 0, to: count == 0 ? 0 : 1)
+                    .stroke(Ink.background, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                    .padding(11)
+            }.frame(width: 36, height: 36).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(count == 0 ? "Nothing selected" : "\(Fmt.count(count)) selected · \(Fmt.bytes(model.selectedBytes))")
                     .font(count == 0 ? Face.text(14, .medium) : Face.display(20)).monospacedDigit()
                     .foregroundStyle(count == 0 ? Ink.muted : Ink.text)
                     .accessibilityIdentifier("selection-summary")
                 if let notice = model.notice { Text(notice).font(Face.text(12)).foregroundStyle(Ink.gold) }
-            }.lineLimit(1)
+            }.lineLimit(1).steady()
             Spacer()
             if count > 0 {
                 Button("Clear") { model.unmarkAll() }.buttonStyle(ActionStyle(quiet: true))
@@ -589,7 +594,7 @@ private struct CategoryRow: View {
             HStack(spacing: 8) {
                 Image(systemName: symbol).font(.system(size: 13, weight: .medium)).frame(width: 18)
                     .foregroundStyle(active ? Ink.pink : Ink.muted)
-                Text(category.rawValue).font(Face.text(14, active ? .bold : .medium))
+                Text(category.rawValue).font(Face.text(14, active ? .bold : .medium)).steady()
                     .foregroundStyle(empty ? Ink.muted : Ink.text)
                 Spacer(minLength: 4)
                 if !empty { Text(tally.map(weight) ?? "").secondaryText(12).monospacedDigit() }

@@ -8,6 +8,7 @@ struct Dashboard: View {
     @Environment(HeatMonitor.self) private var heat
     @AppStorage("fahrenheit") private var fahrenheit = false
     @State private var pulse = 0
+    @Environment(\.still) private var still
 
     var body: some View {
         GeometryReader { geo in
@@ -110,7 +111,7 @@ struct Dashboard: View {
             VStack(spacing: 2) {
                 Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Ink.muted).rotationEffect(.degrees(Double(pulse) * 360))
-                    .animation(.smooth(duration: 0.9), value: pulse)
+                    .animation(still ? nil : .smooth(duration: 0.9), value: pulse)
                 Text(monitor.reading.map { Fmt.time($0.id) } ?? "—").font(Face.display(15)).monospacedDigit()
             }.frame(width: 96, height: 48).contentShape(Rectangle())
         }.buttonStyle(.plain).help("Refresh").accessibilityLabel("Refresh readings")
@@ -357,6 +358,7 @@ private struct HistoryPlot: View {
 private struct Marks: View {
     static let count = 24
     let fraction: Double
+    @Environment(\.still) private var still
     var body: some View {
         let filled = min(Self.count, max(0, Int((fraction * Double(Self.count)).rounded())))
         GeometryReader { geo in
@@ -364,7 +366,7 @@ private struct Marks: View {
             HStack(spacing: slot * 0.45) {
                 ForEach(0..<Self.count, id: \.self) { index in
                     Capsule().fill(index < filled ? Ink.violet : Ink.raised).frame(width: slot * 0.55)
-                        .animation(.smooth(duration: 0.3).delay(Double(index) * 0.018), value: filled)
+                        .animation(still ? nil : .smooth(duration: 0.3).delay(Double(index) * 0.018), value: filled)
                 }
             }
         }.frame(height: 26).accessibilityHidden(true)

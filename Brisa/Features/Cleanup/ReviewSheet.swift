@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ReviewSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.still) private var still
     let review: Review
     let confirm: (Review, Bool) -> Void
     @State private var removed = Set<Int64>()
@@ -125,7 +126,7 @@ struct ReviewSheet: View {
                 value: kept == 0 ? .off : kept == section.items.count ? .on : .mixed
             ) { set(section.items, kept: kept < section.items.count) }
             Button {
-                withAnimation(Motion.touch) {
+                withAnimation(still ? nil : Motion.touch) {
                     if expanded { open.remove(section.id) } else { open.insert(section.id) }
                 }
             } label: {
@@ -163,7 +164,6 @@ struct CleanupReport: View {
     @Environment(LibraryModel.self) private var model
     @Environment(Router.self) private var router
     @Environment(Monitor.self) private var monitor
-    @Environment(\.still) private var still
 
     var body: some View {
         let sent = model.report.filter { $0.state == .moved }
@@ -278,6 +278,5 @@ struct CleanupReport: View {
                     .disabled(model.restoring).accessibilityLabel("Restore " + result.item.name)
             }
         }.padding(.horizontal, 12).padding(.vertical, 8).rowSurface().help(result.item.path)
-            .animation(still ? nil : Motion.touch, value: result.state)
     }
 }

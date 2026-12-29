@@ -96,6 +96,7 @@ private struct HeatSummary: View {
     let main: SensorPart
     let fahrenheit: Bool
     @State private var pulse = 0
+    @Environment(\.still) private var still
 
     var body: some View {
         GeometryReader { geo in
@@ -138,7 +139,7 @@ private struct HeatSummary: View {
                     VStack(spacing: 2) {
                         Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(Ink.muted).rotationEffect(.degrees(Double(pulse) * 360))
-                            .animation(.smooth(duration: 0.9), value: pulse)
+                            .animation(still ? nil : .smooth(duration: 0.9), value: pulse)
                         Text(Fmt.time(reading.id)).font(Face.display(15)).monospacedDigit()
                     }.frame(width: 96, height: 48).contentShape(Rectangle())
                 }.buttonStyle(.plain).help("Refresh").accessibilityLabel("Refresh readings")

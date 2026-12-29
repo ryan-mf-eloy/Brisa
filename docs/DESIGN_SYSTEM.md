@@ -90,7 +90,7 @@ Movement has a meaning, is short and stops with Reduce Motion.
 | Readings are refreshed | One gust runs along the gauge |
 | There is a network route | The wind runs from the Mac to the network |
 
-Everything uses SwiftUI shapes at up to 30 frames per second in continuous movement. Canvas, Swift Charts, symbol effects and shaders are out, because they need Metal and end the app on a virtual Intel Mac.
+Everything uses SwiftUI shapes at up to 30 frames per second in continuous movement. Canvas, Swift Charts, symbol effects, shaders and the interpolation of text or symbols are out, because they need Metal and end the app on a virtual Intel Mac. Text that changes its face changes at once (`steady()`), and what is around it moves.
 
 ## Sound
 

@@ -237,7 +237,7 @@ private struct NavItem: View {
                     .scaleEffect(still ? 1 : active ? 1.1 : hovering ? 1.06 : 1)
                     .frame(width: 52, height: 34)
                 Text(screen.rawValue).font(Face.text(11, active ? .bold : .medium)).lineLimit(1)
-                    .foregroundStyle(active || hovering ? Ink.text : Ink.muted)
+                    .foregroundStyle(active || hovering ? Ink.text : Ink.muted).steady()
             }.frame(width: 84, height: Self.step, alignment: .top).contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hovering = $0 }

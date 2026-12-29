@@ -47,6 +47,9 @@ private struct Entrance: ViewModifier {
 extension View {
     /// Parts of a screen arrive one after the other, in reading order.
     func entrance(_ index: Int = 0) -> some View { modifier(Entrance(index: index)) }
+    /// For text that changes its face or size and symbols that become others. Interpolating them needs Metal, which ends
+    /// the app on a virtual Intel Mac. They change at once, and what is around them moves.
+    func steady() -> some View { transaction { $0.animation = nil } }
 }
 
 /// A figure that runs to its new value. The unit does not change on the way, and VoiceOver hears only the result.
