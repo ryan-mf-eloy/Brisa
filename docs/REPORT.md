@@ -49,7 +49,7 @@ What changed since `main` at `3981b11`, keeping the architecture, the identity a
 ## Readings
 
 - **Overview** with the free space, the next step and the gauge of CPU, memory and disk.
-- **Temperature** with the average and the hottest point, ten minutes of history, fans, the heat level of macOS and every known sensor with its low and high. It only reads.
+- **Temperature** with the average and the hottest point, ten minutes of history, fans, the heat level of macOS and every known sensor by part, on a scale of dots with its low and high. It only reads.
 - Refreshing twice or getting repeated counters from macOS no longer erases the chart. The CPU of processes appears in about one second.
 - The volume shows apart what macOS can reclaim by itself, which explains the difference from the Finder.
 - The app no longer quits when drawing charts on a virtual Intel Mac.
@@ -71,13 +71,14 @@ The rules are in the [visual language](DESIGN_SYSTEM.md).
 |---|---|---|
 | Debug and Release builds of the app | macOS 15.8, Xcode 16.4 | Approved. The original version did not build |
 | Release app open for 20 seconds | macOS 15.8 | Stays open |
-| App, real Trash, metrics against the system, sensors, fonts, sounds and gauge geometry | macOS 15.8 | 45 tests, 0 failures |
-| Interface with motion on: screens, temperature, cleanup, undo, keyboard, cancellation and error | macOS 15.8 | 6 tests, 0 failures |
-| Core in Debug and Release | macOS 15.8 | 35 tests in each, 0 failures |
-| Core in Debug | Ubuntu 24.04, Swift 6 | 35 tests, 0 failures |
+| App, real Trash, metrics and network against the system, stopping programs, sensors, assistant tools, fonts, sounds and gauge geometry | macOS 15.8 | 52 tests, 0 failures |
+| Interface with motion on: screens, temperature, cleanup, undo, keyboard, assistant, menu bar without the window, cancellation and error | macOS 15.8 | 7 tests, 0 failures |
+| Release app opened as an assistant tool | macOS 15.8 | Answers the messages of the protocol |
+| Core in Debug and Release | macOS 15.8 | 47 tests in each, 0 failures |
+| Core in Debug | Ubuntu 24.04, Swift 6 | 47 tests, 0 failures |
 | Scan of 302 thousand synthetic items | Ubuntu 24.04 | 13 s to read. Each query in up to 0.35 s |
 
-The macOS lines are valid for Apple Silicon and Intel, both on virtual machines. Latest complete run: [52546431526](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52546431526), at commit `6518bca`.
+The macOS lines come from a virtual Intel machine: run [52572199211](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52572199211), at commit `c8a698a`. GitHub had no Apple Silicon machine free for it. The version before this one passed on both: run [52546431526](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52546431526), at commit `6518bca`.
 
 The screens are in the [visual review](VISUAL_REVIEW.md). Every cleanup test uses files created by the test in temporary folders. The items sent to the Trash came back by restoring. No personal file was scanned or removed.
 
