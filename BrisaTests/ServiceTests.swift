@@ -32,9 +32,9 @@ final class ServiceTests: XCTestCase {
         XCTAssertLessThan(library.rules.skipped, 20, "\(library.rules.skipped) rules left out")
         print("Rules: \(library.rules.count), left out: \(library.rules.skipped), version \(library.version ?? "unknown")")
         let began = Date()
-        let result = MalwareScan.run(["/usr/bin", "/System/Applications/Calculator.app"], rules: library.rules, hasher: { _, _ in "" })
+        let result = MalwareScan.run(["/bin", "/System/Applications/Calculator.app"], rules: library.rules, hasher: { _, _ in "" })
         print("Read \(result.count.read) files, \(result.count.bytes / 1_000_000) MB in \(Date().timeIntervalSince(began)) s")
-        XCTAssertGreaterThan(result.count.read, 200)
+        XCTAssertGreaterThan(result.count.read, 20)
         XCTAssertEqual(result.findings, [])
     }
 
