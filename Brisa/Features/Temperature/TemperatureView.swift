@@ -417,27 +417,28 @@ private struct SensorList: View {
             HStack(spacing: 14) {
                 TileIcon(symbol: part.symbol, size: 42).foregroundStyle(part.color)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(part.name).sectionTitle()
+                    Text(part.name).sectionTitle().accessibilityAddTraits(.isHeader)
                     if let top {
                         Text("Hottest: \(top.label.name), \(text(top.celsius))").secondaryText(12).monospacedDigit()
                     }
                 }
                 Spacer(minLength: 8)
+                // Beside the title, so that a long list closes without scrolling to its end.
+                if long {
+                    Button(open.contains(part) ? "Show less" : "Show all \(items.count)") {
+                        withAnimation(still ? nil : Motion.flow) {
+                            if open.contains(part) { open.remove(part) } else { open.insert(part) }
+                        }
+                    }.buttonStyle(LinkStyle()).padding(.trailing, 14)
+                }
                 if let typical = reading.typical(part) {
                     VStack(alignment: .trailing, spacing: 0) {
                         Figure(text(typical), size: 30)
                         Text(part.averaged ? "average" : "hottest").secondaryText(11)
                     }.accessibilityElement(children: .combine)
                 }
-            }.lineLimit(1).accessibilityAddTraits(.isHeader)
+            }.lineLimit(1)
             grid { ForEach(shown) { cell($0) } }
-            if long {
-                Button(open.contains(part) ? "Show less" : "Show all \(items.count)") {
-                    withAnimation(still ? nil : Motion.flow) {
-                        if open.contains(part) { open.remove(part) } else { open.insert(part) }
-                    }
-                }.buttonStyle(LinkStyle())
-            }
         }.padding(20).frame(maxWidth: .infinity, alignment: .leading).card()
     }
 
