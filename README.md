@@ -32,27 +32,37 @@ Brisa is a native macOS app. It follows CPU, memory, temperature, disk and netwo
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/images/storage.png" alt="Storage with a folder chart and a list">
-<br><b>Storage</b><br>Quick or deep scan. The chart and the list move together, down to the file.
+<img src="docs/images/scan.png" alt="Storage before a scan, with cards for Quick scan and Deep scan">
+<br><b>Choose what to scan</b><br><b>Quick scan</b> reads only the folders you pick. <b>Deep scan</b> reads the whole internal disk.
 </td>
 <td width="50%" valign="top">
-<img src="docs/images/cleanup.png" alt="Cleanup with cache grouped by app">
-<br><b>Cleanup</b><br>Cache by app, installers, and empty, old or large items, with size, place and risk.
+<img src="docs/images/scanning.png" alt="A scan in progress, with lines of wind and leaves around a lens">
+<br><b>Watch it work</b><br>The wind of the logo carries what it finds. Cancel at any time.
 </td>
 </tr>
 <tr>
 <td valign="top">
-<img src="docs/images/confirm.png" alt="Confirmation before moving items to the Trash">
-<br><b>Confirmation</b><br>One last look at everything that goes, and what happens next.
+<img src="docs/images/storage.png" alt="Storage with a folder chart and a list">
+<br><b>See what takes up space</b><br>The chart and the list move together, down to the file.
 </td>
 <td valign="top">
-<img src="docs/images/result.png" alt="Result of a cleanup with an undo button">
-<br><b>Result</b><br>What went, what stayed and why, with the way back beside each item.
+<img src="docs/images/cleanup.png" alt="Cleanup with categories, cache grouped by app and the risk of the selected app">
+<br><b>Select what can go</b><br>Cache by app, installers, and empty, old or large items, with size, place and a risk meter.
 </td>
 </tr>
 <tr>
 <td valign="top">
-<img src="docs/images/temperature.png" alt="Temperature with history and fans">
+<img src="docs/images/confirm.png" alt="Confirmation with the steps ahead and the items that go">
+<br><b>Check once more</b><br>Everything that goes, what happens next, and a last chance to keep an item.
+</td>
+<td valign="top">
+<img src="docs/images/result.png" alt="Result of a cleanup, with Undo and a Restore button beside each item">
+<br><b>Change your mind</b><br><b>Undo</b> brings everything back. <b>Restore</b> brings back one item.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<img src="docs/images/temperature.png" alt="Temperature summary with the gauge, the heat level, history and fans">
 <br><b>Temperature</b><br>Hottest point, history, fans and the heat level macOS reports.
 </td>
 <td valign="top">
@@ -62,11 +72,11 @@ Brisa is a native macOS app. It follows CPU, memory, temperature, disk and netwo
 </tr>
 <tr>
 <td valign="top">
-<img src="docs/images/processes.png" alt="List of processes by memory">
+<img src="docs/images/processes.png" alt="List of processes by memory, with the details of one of them">
 <br><b>Processes</b><br>Who uses more CPU or memory, and a normal request to quit.
 </td>
 <td valign="top">
-<img src="docs/images/network.png" alt="Network route from the Mac to the network">
+<img src="docs/images/network.png" alt="Network route drawn from this Mac to the network">
 <br><b>Network</b><br>The way from your Mac to the network, read passively.
 </td>
 </tr>
@@ -121,11 +131,13 @@ If `xcodebuild` is not found, choose the full Xcode in **Xcode → Settings → 
 ## How to use
 
 1. **Overview** shows the free space and suggests the next step.
-2. In **Storage**, choose the folders and start the scan. It only reads, and you can cancel at any time.
-3. Open folders in the chart or in the list to see what takes up space.
-4. In **Cleanup**, filter and select what you no longer need.
-5. Press **Review cleanup**, check the list and confirm.
-6. Changed your mind? Press **Undo** in the result.
+2. In **Storage**, choose **Quick scan** or **Deep scan** and press **Start scan**. It only reads, and you can cancel at any time.
+3. Open folders in the chart or in the list to see what takes up space. **Review files** takes you to the next step.
+4. In **Cleanup**, pick a category, select what you no longer need and press **Review cleanup**.
+5. Check the list, clear what you want to keep and press **Move**.
+6. Changed your mind? Press **Undo**, or **Restore** beside one item.
+
+The **ⓘ** button beside a number explains what it means and its limits.
 
 For a first test, clear the suggested folders and add a disposable one inside Downloads.
 
@@ -151,7 +163,7 @@ For a first test, clear the suggested folders and add a disposable one inside Do
 
 ### Sounds and motion
 
-Short, soft sounds follow the actions. Turn them off with the speaker at the bottom of the sidebar or in the **Go** menu. Brisa also respects **System Settings → Sound → Play user interface sound effects**. Motion stops when **Reduce Motion** is on.
+Short, soft sounds follow the actions. Turn them off with the speaker at the bottom of the sidebar or with **Go → Interface Sounds**. Brisa also respects **System Settings → Sound → Play user interface sound effects**. Motion stops when **Reduce Motion** is on.
 
 ## Safety
 
@@ -199,7 +211,7 @@ Brisa/
 BrisaCore/          Scanning, protection, Trash and formulas, without interface
 BrisaTests/         App and macOS integration
 BrisaUITests/       Navigation, a complete cleanup and screenshots
-Tools/              Script that creates the interface sounds
+Tools/              Scripts for the interface sounds and the screenshots
 docs/               Specification, architecture, tests and report
 ```
 

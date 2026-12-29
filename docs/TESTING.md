@@ -16,6 +16,8 @@ The [Validation](../.github/workflows/validation.yml) workflow does the same on 
 
 If a Trash test is interrupted, a test file with a random name or `Editor 1.dmg` may stay there. It can be deleted.
 
+To refresh the pictures of the README after a change in the interface, download the artifact of the Intel machine and run `python3 Tools/update_screenshots.py` with its folder.
+
 The virtual Intel machine reports the sensors of the Mac that hosts it, and the Apple Silicon one reports none. Pictures `08` and `09` show what each one reported. Pictures `30` to `35` use values made up by the test, through `BRISA_TEST_SENSORS`, accepted only in Debug, and the screen shows Test data.
 
 ## By hand, on a Mac
