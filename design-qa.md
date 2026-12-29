@@ -6,7 +6,8 @@ As capturas vêm do próprio app em execução no macOS 15.8, feitas pelos teste
 
 ## Condições
 
-- Tema escuro, escala 1×. A tela da máquina limita a janela padrão a 1024 × 681 pt, então 1200 × 800 não foi capturado.
+- Tema escuro, escala 1×.
+- Janela padrão de 1200 × 800 pt no Mac Intel. No Apple Silicon, a tela da máquina a limita a 1024 × 681 pt.
 - A janela mínima foi capturada em 960 × 668 pt, com a barra de título.
 
 ## Medidas conferidas nas capturas
@@ -40,6 +41,8 @@ As capturas vêm do próprio app em execução no macOS 15.8, feitas pelos teste
 - O resultado da limpeza ainda tinha o título Revisar arquivos.
 - O rodapé dizia que a seleção incluía itens fora do filtro mesmo quando não incluía.
 - Uma pasta sem tamanho deixava o gráfico em branco. Agora mostra o anel vazio.
+- Na janela mínima, o cartão do próximo passo cortava o texto quando o nome do processador era longo.
+- Na janela mínima, o texto do uso de RAM encostava nas marcas do medidor.
 
 ## Contraste
 
@@ -56,7 +59,7 @@ Calculado a partir das cores da paleta, sem medir a tela. O mínimo recomendado 
 ## Pendente
 
 - Comparar lado a lado com a imagem de referência `faxina_app.webp`, que não está no repositório.
-- Tela Retina e janela de 1200 × 800 pt.
+- Tela Retina.
 - Envio à Lixeira em andamento: rápido demais nos testes para ser capturado.
 - VoiceOver, textos ampliados e redução de movimento.
 

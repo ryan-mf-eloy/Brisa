@@ -13,6 +13,7 @@ A base é boa: o núcleo separa análise, política e remoção, confere a ident
 | Problema | Evidência | Risco |
 |---|---|---|
 | O app não compila no Xcode 16.4. `Category` é ambíguo entre BrisaCore e o SDK | Reproduzido em macOS 15 · `CleanupView.swift:242: 'Category' is ambiguous for type lookup` | Nenhuma tela podia ser aberta |
+| O app fecha segundos depois de abrir em um Mac Intel virtual. O gráfico e o medidor usam Canvas e Swift Charts, e o Metal recusa a GPU da máquina virtual | Reproduzido durante a revisão, com cinco relatórios de falha iguais · `Target device architecture is nil`. A versão original usa os mesmos recursos | Nenhum uso em Mac Intel virtual. Em Mac Intel físico, não foi testado |
 | Os testes do núcleo falham no macOS. O diretório temporário passa por `/var`, que é um link, e o Brisa recusa links | Reproduzido em macOS 15 · 0 itens encontrados e interrupção por índice inválido | Nenhuma verificação da limpeza valia no sistema real |
 
 ## Prioridade 1 · limpeza e proteção de dados
@@ -46,6 +47,7 @@ A base é boa: o núcleo separa análise, política e remoção, confere a ident
 | Problema | Evidência |
 |---|---|
 | Atualizar logo depois de uma leitura podia zerar a CPU e apagar o gráfico | No código |
+| O macOS pode repetir os contadores de CPU por um instante. A CPU ficava sem valor, e o gráfico era apagado | No código. Uma leitura sem valor ocorreu em um teste no macOS 15 |
 | Espaço livre diferente do Finder, que soma o espaço liberável pelo macOS | No código |
 | Coluna de CPU dos processos vazia nos primeiros 5 segundos | No código |
 | Números e datas no idioma do Mac, misturados ao português da interface | No código |
@@ -56,6 +58,7 @@ A base é boa: o núcleo separa análise, política e remoção, confere a ident
 | `~/Applications` era sugerida mesmo sem existir e virava “local ignorado” | No código |
 | O ícone do cartão de cache e do estado vazio da Limpeza não aparecia: o símbolo usado não existe no macOS | Reproduzido em captura no macOS 15 |
 | Em Processos, o rótulo “Ordenar” quebrava em duas linhas | Reproduzido em captura no macOS 15 |
+| Na janela mínima, com 15 GB de RAM, o texto do medidor encostava nas marcas | Reproduzido em captura no macOS 15 |
 
 ## Hipóteses em aberto
 

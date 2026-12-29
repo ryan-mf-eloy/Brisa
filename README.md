@@ -2,7 +2,7 @@
 
 Monitor de recursos e revisão de armazenamento para **macOS 14 Sonoma ou posterior**, em português brasileiro. Projeto nativo em Swift 6, SwiftUI, AppKit e SQLite. Sem conta, telemetria, serviços remotos ou dependências de execução de terceiros.
 
-**Estado da entrega** — código-fonte para uso local. O app compila e passa nos testes em macOS 15 com Xcode 16.4, inclusive envio e devolução reais pela Lixeira com arquivos descartáveis. Permissões de pastas pessoais, iCloud e macOS 14 ainda dependem de um Mac de uso comum. Comece com arquivos descartáveis. Consulte o [diagnóstico](docs/DIAGNOSTICO.md) e o [relatório](docs/RELATORIO.md).
+**Estado da entrega** — código-fonte para uso local. O app compila e passa nos testes em macOS 15 com Xcode 16.4, em Apple Silicon e Intel, inclusive envio e devolução reais pela Lixeira com arquivos descartáveis. Permissões de pastas pessoais, iCloud e macOS 14 ainda dependem de um Mac de uso comum. Comece com arquivos descartáveis. Consulte o [diagnóstico](docs/DIAGNOSTICO.md) e o [relatório](docs/RELATORIO.md).
 
 ## Abrir no Mac
 

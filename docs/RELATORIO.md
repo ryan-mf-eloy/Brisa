@@ -27,25 +27,27 @@ Parte do código em `main` (`3981b11`), preservando arquitetura, identidade visu
 - **Próximo passo** no topo da visão geral: analisar, acompanhar, revisar, continuar a seleção ou ver o resultado.
 - As três métricas ficam na mesma linha também na janela mínima. A barra lateral ganhou nomes.
 - O volume separa o espaço que o macOS pode liberar sozinho, o que explica a diferença em relação ao Finder.
-- Atualizar duas vezes seguidas não apaga mais o gráfico. A CPU dos processos aparece em cerca de 1 segundo.
+- Atualizar duas vezes seguidas ou receber contadores repetidos do macOS não apaga mais o gráfico. A CPU dos processos aparece em cerca de 1 segundo.
 - Números, tamanhos e datas sempre em pt-BR.
 - Vazio, erro, espera e cancelamento seguem um só padrão, com uma ação quando ela existe.
 - Setas, espaço e retorno funcionam na lista da Limpeza.
 - Risco, local e limites ficam no botão Filtros, sempre à vista.
 - O cartão de cache e o estado vazio da Limpeza passaram a ter ícone.
+- O app não fecha mais ao desenhar gráficos em um Mac Intel virtual. Histórico, medidor, barras e gráfico radial usam formas do SwiftUI, com o mesmo aspecto.
 
 ## Validação
 
 | Verificação | Ambiente | Resultado |
 |---|---|---|
 | Compilação Debug e Release do app | macOS 15.8, Xcode 16.4 | Aprovada. A versão original não compilava |
-| App, Lixeira real e métricas comparadas ao sistema | macOS 15.8 | 37 testes, 0 falhas |
-| Interface: telas, limpeza, desfazer, cancelamento e erro | macOS 15.8 | 5 testes, 0 falhas |
+| App em Release aberto por 20 segundos | macOS 15.8 | Continua aberto |
+| App, Lixeira real e métricas comparadas ao sistema | macOS 15.8 | 39 testes, 0 falhas |
+| Interface: telas, limpeza, desfazer, teclado, cancelamento e erro | macOS 15.8 | 5 testes, 0 falhas |
 | Núcleo em Debug e Release | macOS 15.8 | 28 testes em cada, 0 falhas |
 | Núcleo em Debug | Ubuntu 24.04, Swift 6 | 28 testes, 0 falhas |
 | Análise de 302 mil itens sintéticos | Ubuntu 24.04 | 13 s de leitura. Cada consulta em até 0,35 s |
 
-Execução completa mais recente: [52432946224](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52432946224), no commit `20ecf32`. O painel Filtros, o título do resultado, o anel vazio e o teste de teclado entraram depois dela e ainda dependem de uma nova execução.
+As linhas de macOS valem para Apple Silicon e Intel, ambos em máquinas virtuais. Execução completa mais recente: [52449721201](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52449721201), no commit `64055d6`.
 
 As telas estão na [revisão visual](../design-qa.md).
 
@@ -64,8 +66,8 @@ Todos os testes de limpeza usam arquivos criados por eles em pastas temporárias
 - Pedidos de permissão do macOS para pastas pessoais, com aceitar e negar.
 - Leitura e devolução pela Lixeira sem Acesso Total ao Disco.
 - Itens do iCloud Drive, em especial os disponíveis só na nuvem.
-- macOS 14 e Macs com processador Intel.
-- Tela Retina e janela de 1200 × 800. A tela da máquina de teste é menor.
+- macOS 14 e Macs físicos. Os testes rodaram em máquinas virtuais.
+- Tela Retina.
 - Comparação com a imagem de referência, que não está no repositório.
 - Remoção de um aplicativo instalado, inclusive o pedido de Gerenciamento de Apps.
 - Análise profunda de um disco em uso.
