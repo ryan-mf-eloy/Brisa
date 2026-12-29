@@ -184,7 +184,7 @@ In **Processes**, press the **×** beside a program, or open it and press **Quit
 
 ### Look for malware
 
-In **Security**, choose **Quick scan**, **Full scan** or **Choose…**, or drop an app, a folder or a file on the screen. **Check** does the same from Cleanup, and **⋯ → Check for malware** from Storage.
+In **Security**, choose **Quick scan**, **Full scan** or **Choose…**, or drop an app, a folder or a file on the screen. **Check for malware** does the same from the details of an item in Cleanup and from **⋯** in Storage.
 
 | What it checks | How |
 |---|---|

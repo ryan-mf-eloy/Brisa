@@ -527,12 +527,10 @@ struct CleanupView: View {
             fact("Changed", Fmt.date(item.date))
             fact("Found as", item.reasons(model.query.criteria).map(\.title).joined(separator: ", "))
         }.padding(.vertical, 4)
-        HStack(spacing: 8) {
-            if item.kind == .file && !item.cache {
-                Button("Preview") { preview = URL(fileURLWithPath: item.path) }.buttonStyle(ActionStyle())
-            }
-            CheckButton(paths: [item.path])
+        if item.kind == .file && !item.cache {
+            Button("Preview") { preview = URL(fileURLWithPath: item.path) }.buttonStyle(ActionStyle())
         }
+        CheckButton(paths: [item.path])
         place(item.path)
     }
 

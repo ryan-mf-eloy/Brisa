@@ -7,11 +7,10 @@ struct CheckButton: View {
     @Environment(Router.self) private var router
     let paths: [String]
     var body: some View {
-        Button("Check") {
+        Button("Check for malware") {
             router.go(.security)
             guardian.check(paths)
-        }.buttonStyle(ActionStyle(quiet: true)).disabled(guardian.busy).help("Check for malware")
-            .accessibilityLabel("Check for malware").accessibilityIdentifier("check-item")
+        }.buttonStyle(LinkStyle()).disabled(guardian.busy).accessibilityIdentifier("check-item")
     }
 }
 
