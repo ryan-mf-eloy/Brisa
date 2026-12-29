@@ -60,11 +60,7 @@ A interface foi redesenhada sobre a mesma identidade: tema escuro, paleta e marc
 | Núcleo em Debug | Ubuntu 24.04, Swift 6 | 28 testes, 0 falhas |
 | Análise de 302 mil itens sintéticos | Ubuntu 24.04 | 13 s de leitura. Cada consulta em até 0,35 s |
 
-As linhas de macOS valem para Apple Silicon e Intel, ambos em máquinas virtuais, e reúnem mais de uma execução:
-
-- [52449721201](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52449721201), no commit `64055d6`, antes do novo visual: completa e aprovada nos dois, com 39 testes do app.
-- [52452804502](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52452804502), no commit `6b8c7b3`, com o novo visual: completa e aprovada no Apple Silicon. No Intel, app e interface passaram, e um envio novo cancelou o restante.
-- [52455020605](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52455020605), no commit `5483366`, com os ajustes finais: em andamento quando este texto foi escrito.
+As linhas de macOS valem para Apple Silicon e Intel, ambos em máquinas virtuais. Execução completa mais recente, já com o novo visual: [52455020605](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52455020605), no commit `5483366`.
 
 As telas estão na [revisão visual](../design-qa.md).
 
