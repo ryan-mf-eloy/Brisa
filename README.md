@@ -36,13 +36,13 @@ Brisa is a native macOS app. It follows CPU, memory, temperature, disk and netwo
 <br><b>What can go</b><br><b>Recommended</b> has only files that apps create again. One click selects them, and nothing comes selected.
 </td>
 <td width="50%" valign="top">
-<img src="docs/images/high-risk.png" alt="Cleanup with the high risk group open, with apps and large and old files">
+<img src="docs/images/high-risk.png" alt="Cleanup with the high risk group open, showing old files of the person">
 <br><b>What may hurt</b><br><b>Check first</b> and <b>High risk</b> stay apart, by kind, with the icons you know. <b>Protected</b> items cannot be selected.
 </td>
 </tr>
 <tr>
 <td valign="top">
-<img src="docs/images/confirm.png" alt="Confirmation with the steps ahead and the items that go, high risk first">
+<img src="docs/images/confirm.png" alt="Confirmation with the steps ahead and the items that go, by group">
 <br><b>Check once more</b><br>Everything that goes, what happens next, and a last chance to keep an item.
 </td>
 <td valign="top">
