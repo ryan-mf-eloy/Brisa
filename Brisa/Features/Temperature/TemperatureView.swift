@@ -130,7 +130,7 @@ private struct HeatSummary: View {
         }
         let large = size.height > 340
         return ZStack(alignment: .topLeading) {
-            WindGauge(tracks: tracks, lead: 164) {
+            WindGauge(tracks: tracks, lead: 188) {
                 VStack(spacing: 2) {
                     Text("condição").secondaryText(11)
                     Text(reading.state.name).font(.system(size: 14, weight: .semibold, design: .rounded))
@@ -388,7 +388,8 @@ private struct SensorList: View {
         _ name: String, _ key: String, _ now: Double, _ range: ClosedRange<Double>?, share: Double?, color: Color,
         format: @escaping (Double) -> String
     ) -> some View {
-        HStack(spacing: 0) {
+        let spoken = range.map { ", mínima \(format($0.lowerBound)), máxima \(format($0.upperBound))" } ?? ""
+        return HStack(spacing: 0) {
             Text(name).lineLimit(1)
             Text(key).secondaryText(11).lineLimit(1).padding(.leading, 8)
             Spacer(minLength: 8)
@@ -398,7 +399,8 @@ private struct SensorList: View {
             Text(range.map { format($0.upperBound) } ?? "—").foregroundStyle(Ink.muted)
                 .frame(width: 84, alignment: .trailing)
         }.monospacedDigit().padding(.horizontal, 12).frame(height: 32).rowSurface(share: share, color: color)
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(key.isEmpty ? name : name + ", código " + key).accessibilityValue(format(now) + spoken)
     }
 
     private var footer: some View {

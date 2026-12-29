@@ -69,10 +69,13 @@ final class CleanupFlowTests: XCTestCase {
         capture(app, "31-temperatura-sensores")
         app.typeKey("f", modifierFlags: .command)
         app.typeText("bateria")
-        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'TB0T'")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
-        let other = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Tp01'")).firstMatch
-        XCTAssertFalse(other.exists)
+        // macOS may publish the text of a row as its label or as its value.
+        func row(_ key: String) -> XCUIElement {
+            app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", key, key)).firstMatch
+        }
+        XCTAssertTrue(row("TB0T").waitForExistence(timeout: 5))
+        XCTAssertFalse(row("Tp01").exists)
         capture(app, "32-temperatura-busca")
         app.buttons["Limpar busca"].click()
         app.buttons["°F"].click()

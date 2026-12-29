@@ -35,6 +35,14 @@ A interface foi redesenhada sobre a mesma identidade: tema escuro, paleta e marc
 - **Controles próprios.** Botões, busca, menus, seletores e caixas de marcação seguem um só desenho. A confirmação continua com caminhos completos.
 - **Movimento curto**, desligado com Reduzir Movimento.
 
+### Temperatura
+
+- **Tela própria** com o ponto mais quente, a média, até três partes no medidor, o histórico de dez minutos, as ventoinhas e a condição térmica do macOS.
+- **Todos os sensores reconhecidos**, por parte do Mac, com valor atual, mínima e máxima da sessão, busca, °C ou °F e cópia para planilha.
+- **Leitura honesta.** Os sensores não são documentados pela Apple. O código original aparece ao lado do nome, valores impossíveis são descartados e códigos sem descrição pública são apenas contados. Sem sensor, a tela diz isso.
+- **Sem julgar pelo número.** O aviso de calor vem só da condição térmica do macOS e leva aos processos que mais usam a CPU.
+- **Só leitura.** O Brisa não altera ventoinhas nem ajustes de energia.
+
 ### Monitoramento e interface
 
 - **Próximo passo** na visão geral: analisar, acompanhar, revisar, continuar a seleção ou ver o resultado.
@@ -76,6 +84,7 @@ Todos os testes de limpeza usam arquivos criados por eles em pastas temporárias
 
 ## O que não foi possível validar
 
+- Temperaturas e ventoinhas de um Mac físico. As máquinas virtuais não têm sensores, e as capturas com valores usam dados de teste identificados na tela.
 - Pedidos de permissão do macOS para pastas pessoais, com aceitar e negar.
 - Leitura e devolução pela Lixeira sem Acesso Total ao Disco.
 - Itens do iCloud Drive, em especial os disponíveis só na nuvem.

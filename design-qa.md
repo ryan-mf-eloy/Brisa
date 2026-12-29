@@ -25,6 +25,7 @@ As capturas vêm do próprio app em execução no macOS 15.8, feitas pelos teste
 |---|---|
 | Visão geral | Sem análise, com análise e janela mínima |
 | Processos | Lista com dados reais, detalhes de um processo e janela mínima |
+| Temperatura | Máquina sem sensores, com dados reais. Resumo, sensores, busca, janela mínima em °F e aquecimento, com dados de teste identificados na tela |
 | Armazenamento | Análise rápida, análise profunda antes de iniciar, em andamento, cancelada, sem leitura e explorador |
 | Limpeza | Antes da análise, todas as categorias, filtros, cache por app, arquivos de um app, instaladores, janela mínima, análise cancelada e erro |
 | Confirmação e resultado | Item desmarcado na confirmação, itens na Lixeira e itens devolvidos |
@@ -71,6 +72,7 @@ As linhas do medidor têm de 6,1 a 9,1 de contraste com o fundo. O trilho vazio 
 
 - Comparar lado a lado com a imagem de referência `faxina_app.webp`, que não está no repositório.
 - Tela Retina.
+- Temperatura com os sensores de um Mac físico.
 - Envio à Lixeira em andamento: rápido demais nos testes para ser capturado.
 - VoiceOver, textos ampliados e redução de movimento.
 - Animações: as capturas são estáticas.
