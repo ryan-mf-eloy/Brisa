@@ -90,6 +90,14 @@ public struct TrashService: Sendable {
         }
     }
 
+    private static func finderWasHere(_ parent: Int32, _ name: String, since moment: Int64) -> Bool {
+        let folder = br_child(parent, name)
+        guard folder >= 0 else { return false }
+        defer { close(folder) }
+        var meta = BrisaStat()
+        return br_info(folder, ".DS_Store", &meta) == 0 && meta.changed > moment
+    }
+
     /// Whether nothing below this folder was created or changed after the moment, in nanoseconds.
     private static func unchanged(_ parent: Int32, _ name: String, since moment: Int64) -> Bool {
         let folder = br_child(parent, name)
@@ -100,8 +108,11 @@ public struct TrashService: Sendable {
         var code: Int32 = 0
         while let pointer = br_next(stream, &code) {
             var meta = BrisaStat()
-            guard let child = String(validatingCString: pointer), br_info(folder, child, &meta) == 0, meta.changed <= moment
-            else { return false }
+            guard let child = String(validatingCString: pointer), br_info(folder, child, &meta) == 0 else { return false }
+            if child == ".DS_Store" { continue }
+            guard meta.changed <= moment || (meta.directory != 0 && finderWasHere(folder, child, since: moment)) else {
+                return false
+            }
             if meta.directory != 0 && !unchanged(folder, child, since: moment) { return false }
         }
         return code == 0
@@ -122,9 +133,13 @@ public struct TrashService: Sendable {
             guard (item.kind == .file ? meta.regular : meta.directory) != 0,
                 meta.device == item.device, meta.inode == item.inode
             else { return "Another item took this path after the scan." }
-            guard meta.owner == item.owner, meta.modified == item.modified, meta.changed == item.changed,
-                meta.bytes == item.logical, meta.links == item.links
-            else { return "The item changed after the scan. Scan again to review it." }
+            let same = meta.modified == item.modified && meta.changed == item.changed && meta.bytes == item.logical
+                && meta.links == item.links
+            // Looking at a folder in the Finder may leave its note inside, and that alone is not a change.
+            let looked = item.kind == .directory && !item.empty && Self.finderWasHere(parent, name, since: started)
+            guard meta.owner == item.owner, same || looked else {
+                return "The item changed after the scan. Scan again to review it."
+            }
             let verdict = CleanupPolicy.judge(
                 item.path, meta, kind: item.kind, empty: item.empty,
                 cache: item.cache, scope: scope, writable: br_writable(parent) != 0,

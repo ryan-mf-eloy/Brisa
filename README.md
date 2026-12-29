@@ -270,7 +270,7 @@ Short, soft sounds follow the actions. Turn them off in **Settings** or with **G
 
 - **Your files, your choice.** You can select anything of yours. What deserves care, as keys, projects or synced files, says so and is never recommended.
 - **Protected for real.** What macOS, your account or another user needs cannot be selected: system folders, the Keychain, mail, messages, settings and the standard folders of your account.
-- **Checked twice.** Each item is checked again at the moment it moves. If it changed, it stays.
+- **Checked twice.** Each item is checked again at the moment it moves. If it changed, or if a folder has something new inside, it stays.
 - **No dangerous shortcuts.** Brisa does not follow links or cross to other volumes. It deletes for good in one case only: when you press **Empty Trash…** and confirm.
 - **Apps are separate.** Removing an app has its own confirmation and does not include its files.
 - **You decide about processes.** Each stop is confirmed, and force comes only after a request without an answer.

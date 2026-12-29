@@ -6,6 +6,7 @@ What changed since `main` at `3981b11`, keeping the architecture, the identity a
 
 - **Your files, your choice** — anything of the person can be selected, from an open app to a whole folder. Keys, downloads in progress, Git, Mercurial or Subversion projects, libraries and synced items say what may be lost, and are never recommended or selected in bulk. Only what macOS, the account or another user needs stays, and the item says why.
 - **Open apps** — Brisa asks them to quit before moving their items. What is still open stays.
+- **Nothing unseen** — a folder chosen whole waits for another scan if something inside is newer than the last one.
 - **Empty Trash** — offered at the end of a cleanup and before a search, with a confirmation that says it is for good.
 - **Search without leaving** — Cleanup finds what can go by itself. Storage remains for exploring the disk and choosing other folders.
 - **Advice first** — what was found is split into Recommended, Check first, High risk and Protected, and each group into kinds. Recommended has only cache of closed apps that did not come from Apple. One click selects it.

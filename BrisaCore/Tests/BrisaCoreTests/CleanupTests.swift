@@ -170,6 +170,24 @@ final class CleanupTests: XCTestCase {
         XCTAssertTrue(f.fm.fileExists(atPath: trip.path + "/photos/thesis.docx"))
     }
 
+    /// Opening the folder in the Finder before confirming is what a careful person does.
+    func testLookingInTheFinderIsNotAChange() async throws {
+        try f.dir("trip/photos")
+        try f.file("trip/photos/a.jpg", text: "a")
+        let (index, scope, info) = try await scan()
+        let root = try await index.children(0).items[0].id
+        let level = try await index.children(root).items
+        let trip = try XCTUnwrap(level.first { $0.name == "trip" })
+        let review = try XCTUnwrap(Review(items: [trip], criteria: Criteria(), scope: scope, scan: info, picked: [trip.id]))
+        try await Task.sleep(for: .milliseconds(20))
+        try f.file("trip/.DS_Store", text: "note")
+        try f.file("trip/photos/.DS_Store", text: "note")
+        let (move, _) = try fakeTrash()
+        let result = try XCTUnwrap(service(move).perform(review, confirmed: true, appsConfirmed: false).first)
+        XCTAssertNil(result.failure)
+        XCTAssertFalse(f.fm.fileExists(atPath: trip.path))
+    }
+
     /// A folder goes as one thing, only when the person picks it, and comes back as one thing.
     func testPickedFolderGoesWholeAndComesBack() async throws {
         try f.dir("trip/photos")
