@@ -10,7 +10,9 @@ struct PermissionSheet: ViewModifier {
         content.sheet(isPresented: $router.permissions) { PermissionsView() }
             .task {
                 await permissions.refresh()
-                if permissions.first {
+                let returning = UserDefaults.standard.bool(forKey: Guide.returning)
+                if returning { UserDefaults.standard.removeObject(forKey: Guide.returning) }
+                if permissions.first || returning {
                     UserDefaults.standard.set(true, forKey: Permissions.seen)
                     router.permissions = true
                 }
@@ -25,6 +27,7 @@ struct PermissionSheet: ViewModifier {
 /// What Brisa needs, why, and one button for each. macOS always asks the person, never Brisa.
 struct PermissionsView: View {
     @Environment(Permissions.self) private var permissions
+    @Environment(Guide.self) private var guide
     @Environment(\.dismiss) private var dismiss
     @AppStorage(Permissions.quiet) private var quiet = false
 
@@ -38,7 +41,7 @@ struct PermissionsView: View {
                 row(
                     "externaldrive.fill", "Full Disk Access", "Measures every folder, and lets the malware scan read all of them.",
                     permissions.disk, "Open Settings", "disk"
-                ) { PrivacyPane.disk.open() }
+                ) { guide.start(.disk) }
                 row(
                     "folder", "Downloads, Documents and Desktop", "For the scans, when full access is off.",
                     permissions.folders, permissions.folders == .off ? "Open Settings" : "Allow", "folders"
@@ -49,13 +52,13 @@ struct PermissionsView: View {
                 ) { Task { await permissions.askFinder() } }
                 row(
                     "app.dashed", "App Management", "macOS asks the first time Brisa moves an app to the Trash.",
-                    nil, "Open Settings", "apps"
-                ) { PrivacyPane.apps.open() }
+                    permissions.apps, "Open Settings", "apps"
+                ) { guide.start(.apps) }
             }.padding(8).card()
             if permissions.disk != .on {
-                Note(
-                    "In Full Disk Access, turn Brisa on. If it is not in the list, press + and choose it. Then reopen Brisa.",
-                    symbol: "lightbulb", tint: Ink.gold)
+                Note("A guide opens beside System Settings. Drag Brisa from it into the list.", symbol: "hand.draw", tint: Ink.gold)
+            } else if permissions.apps == .old {
+                Note("App Management still has an older Brisa. Remove it there with −, and drag this one.", symbol: "hand.draw", tint: Ink.gold)
             }
             HStack(spacing: 10) {
                 if permissions.missing { Toggle("Do not remind me", isOn: $quiet).toggleStyle(MarkToggle()).font(Face.text(13)) }

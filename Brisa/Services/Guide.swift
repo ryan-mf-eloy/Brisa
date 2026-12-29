@@ -1,0 +1,197 @@
+import AppKit
+import BrisaCore
+import Observation
+import SwiftUI
+
+/// Goes with the person into System Settings: a card with Brisa to drag, beside the window, and a drawing that shows where
+/// it goes. macOS keeps the last word. Brisa only follows the frame of that window, which needs no permission, and reads
+/// nothing in it.
+@MainActor @Observable final class Guide {
+    enum Phase { case showing, dragging, dropped, done }
+
+    private(set) var pane = PrivacyPane.disk
+    private(set) var phase = Phase.showing
+    private(set) var place: GuidePlace?
+    /// A click on the app, without dragging it, shows the way again.
+    private(set) var replay = 0
+
+    private let permissions: Permissions
+    @ObservationIgnored private var card: NSPanel?
+    @ObservationIgnored private var layer: NSPanel?
+    @ObservationIgnored private var following: Task<Void, Never>?
+    @ObservationIgnored private var settings = CGRect.zero
+
+    private static let app = "com.apple.systempreferences"
+    /// Set when the person gives access to the disk, so that Brisa opens again where they were.
+    static let returning = "permissionsReturning"
+
+    init(permissions: Permissions) { self.permissions = permissions }
+
+    /// Opens the list, and the card as soon as the window is there.
+    func start(_ pane: PrivacyPane) {
+        end()
+        self.pane = pane
+        phase = .showing
+        pane.open()
+        following = Task { [weak self] in await self?.follow() }
+    }
+
+    func end() {
+        following?.cancel()
+        following = nil
+        card?.orderOut(nil)
+        layer?.orderOut(nil)
+        card = nil
+        layer = nil
+        place = nil
+    }
+
+    // MARK: What the person does
+
+    func began() { phase = .dragging }
+
+    /// Told by macOS when the button of the mouse goes up. Only the window of System Settings counts.
+    func ended(at point: NSPoint, accepted: Bool) {
+        let inside = settings.contains(CGPoint(x: point.x, y: Self.height - point.y))
+        guard accepted && inside else {
+            phase = .showing
+            return
+        }
+        phase = .dropped
+        if pane == .disk { UserDefaults.standard.set(true, forKey: Self.returning) }
+        Soundboard.shared.play(.mark)
+    }
+
+    func again() { replay += 1 }
+
+    func leave() {
+        end()
+        NSApp.activate()
+        AppDelegate.window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Full access counts from the next time the app opens.
+    func reopen() {
+        let options = NSWorkspace.OpenConfiguration()
+        options.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: options) { app, _ in
+            guard app != nil else { return }
+            Task { @MainActor in NSApp.terminate(nil) }
+        }
+    }
+
+    // MARK: Following the window
+
+    private static var height: CGFloat { NSScreen.screens.first?.frame.maxY ?? 0 }
+
+    private func follow() async {
+        let start = ContinuousClock.now
+        var seen = false
+        var checked = start
+        var moved = start
+        while !Task.isCancelled {
+            let running = NSRunningApplication.runningApplications(withBundleIdentifier: Self.app).first
+            let now = ContinuousClock.now
+            // Closing the window ends System Settings.
+            if running == nil && (seen || start.duration(to: now) > .seconds(20)) { return end() }
+            let frame = running.flatMap { Self.window(of: $0.processIdentifier) }
+            if let frame, let screen = Self.screen(with: frame) {
+                seen = true
+                settings = frame
+                let new = GuidePlace(window: frame, screen: screen)
+                if new != place {
+                    place = new
+                    moved = now
+                    arrange(new)
+                }
+            }
+            let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.app
+            show(frame != nil && (front || phase == .dragging))
+            if phase != .done && checked.duration(to: now) > .seconds(1) {
+                checked = now
+                await permissions.refresh()
+                if permissions.state(of: pane) == .on { finish() }
+            }
+            // Close to the window while it moves, and light the rest of the time.
+            try? await Task.sleep(for: .milliseconds(moved.duration(to: now) < .seconds(1) ? 16 : 100))
+        }
+    }
+
+    private func finish() {
+        guard phase != .dragging else { return }
+        phase = .done
+        Soundboard.shared.play(.scanDone)
+    }
+
+    /// The largest window of the app. Its frame is public. Its title and content are not, and are not asked for.
+    private static func window(of process: pid_t) -> CGRect? {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        return (list as? [[String: Any]] ?? []).compactMap { item -> CGRect? in
+            guard item[kCGWindowOwnerPID as String] as? pid_t == process, item[kCGWindowLayer as String] as? Int == 0,
+                let bounds = item[kCGWindowBounds as String] as? NSDictionary,
+                let frame = CGRect(dictionaryRepresentation: bounds), frame.width > 400, frame.height > 200
+            else { return nil }
+            return frame
+        }.max { $0.width * $0.height < $1.width * $1.height }
+    }
+
+    /// The free part of the screen that holds most of the window, from the top left.
+    private static func screen(with window: CGRect) -> CGRect? {
+        func part(_ screen: NSScreen) -> CGFloat {
+            let common = flip(screen.frame).intersection(window)
+            return common.isNull ? 0 : common.width * common.height
+        }
+        return NSScreen.screens.max { part($0) < part($1) }.map { flip($0.visibleFrame) }
+    }
+
+    /// The list of windows counts from the top of the first screen, and AppKit from its bottom.
+    private static func flip(_ frame: CGRect) -> CGRect {
+        CGRect(x: frame.minX, y: height - frame.maxY, width: frame.width, height: frame.height)
+    }
+
+    // MARK: The two panels
+
+    private func arrange(_ place: GuidePlace) {
+        if card == nil {
+            card = panel("Brisa guide", GuideCard())
+            layer = panel("Brisa guide drawing", GuideLayer())
+            // Clicks and the dragged app go through the drawing to the list.
+            layer?.ignoresMouseEvents = true
+            layer?.setAccessibilityElement(false)
+        }
+        card?.setFrame(Self.flip(place.card), display: true)
+        layer?.setFrame(Self.flip(place.layer), display: true)
+    }
+
+    private func show(_ shown: Bool) {
+        guard let card, let layer, card.isVisible != shown else { return }
+        if shown {
+            card.orderFrontRegardless()
+            layer.orderFrontRegardless()
+        } else {
+            layer.orderOut(nil)
+            card.orderOut(nil)
+        }
+    }
+
+    private func panel(_ title: String, _ content: some View) -> NSPanel {
+        let panel = GuidePanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.title = title
+        panel.level = .floating
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = false
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        panel.contentView = NSHostingView(
+            rootView: content.environment(self).environment(\.locale, Fmt.locale).font(Face.text())
+                .foregroundStyle(Ink.text).modifier(MotionSetting()).preferredColorScheme(.dark))
+        return panel
+    }
+}
+
+/// Without a title bar a panel refuses the keyboard, and its buttons would not answer to it.
+private final class GuidePanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}

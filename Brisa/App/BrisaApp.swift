@@ -140,7 +140,7 @@ private struct Surroundings: ViewModifier {
         content
             .environment(Engine.shared.router).environment(Engine.shared.monitor)
             .environment(Engine.shared.library).environment(Engine.shared.heat).environment(Engine.shared.network)
-            .environment(Engine.shared.permissions).environment(Engine.shared.speed).environment(Engine.shared.blocker)
+            .environment(Engine.shared.permissions).environment(Engine.shared.guide).environment(Engine.shared.speed).environment(Engine.shared.blocker)
             .environment(Engine.shared.guardian).environment(Engine.shared.talk).environment(Engine.shared.links)
             .environment(\.locale, Fmt.locale).font(Face.text()).modifier(MotionSetting())
             .preferredColorScheme(.dark)

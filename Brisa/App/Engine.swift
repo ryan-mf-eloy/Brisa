@@ -37,6 +37,7 @@ enum MenuValue: String, CaseIterable, Identifiable {
     let library = LibraryModel()
     let network = NetworkMonitor()
     let permissions = Permissions()
+    let guide: Guide
     let speed: SpeedTest
     let blocker: Blocker
     let guardian = Guardian()
@@ -55,6 +56,7 @@ enum MenuValue: String, CaseIterable, Identifiable {
         #if DEBUG
             test = ProcessInfo.processInfo.environment["BRISA_TEST_HOME"]
         #endif
+        guide = Guide(permissions: permissions)
         speed = SpeedTest(store: test == nil ? .standard : nil)
         blocker = Blocker(
             plan: test.map {

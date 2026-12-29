@@ -275,7 +275,7 @@ struct CleanupReport: View {
         HStack(spacing: 10) {
             Note("macOS did not allow some items. Allow Brisa and scan again.", symbol: "hand.raised", tint: Ink.coral)
             if model.report.contains(where: { $0.denied && $0.item.kind == .application }) {
-                Button("App Management") { PrivacyPane.apps.open() }.buttonStyle(ActionStyle())
+                Button("App Management") { Engine.shared.guide.start(.apps) }.buttonStyle(ActionStyle())
             }
             if model.report.contains(where: { $0.denied && $0.item.kind != .application }) {
                 Button("Files and Folders") { PrivacyPane.files.open() }.buttonStyle(ActionStyle())
