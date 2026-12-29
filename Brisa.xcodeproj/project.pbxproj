@@ -1,0 +1,482 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		BAAAAAAAAAAAAAAAAAAAAA2F = {
+			isa = PBXBuildFile;
+			productRef = BAAAAAAAAAAAAAAAAAAAAA2E;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA30 = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAAA6;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA31 = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAAA8;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA32 = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAAAA;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA33 = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAAAB;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA34 = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAAAD;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA35 = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAAAF;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA36 = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAA11;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA37 = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAA13;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA38 = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAA14;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA39 = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAA17;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA3A = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAA18;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA3B = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAA19;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA3C = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAA1B;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA3F = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAA1D;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA46 = {
+			isa = PBXBuildFile;
+			productRef = BAAAAAAAAAAAAAAAAAAAAA45;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA47 = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAA18;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA48 = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAA19;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA49 = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAA24;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA4A = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAA25;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA4B = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAA20;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA55 = {
+			isa = PBXBuildFile;
+			fileRef = BAAAAAAAAAAAAAAAAAAAAA22;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA53 = {
+			isa = PBXContainerItemProxy;
+			containerPortal = BAAAAAAAAAAAAAAAAAAAAAA2; proxyType = 1; remoteGlobalIDString = BAAAAAAAAAAAAAAAAAAAAAA3; remoteInfo = Brisa;
+		};
+		BAAAAAAAAAAAAAAAAAAAAAA6 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift; path = "BrisaApp.swift"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAAA8 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift; path = "Theme.swift"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAAAA = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift; path = "CleanupView.swift"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAAAB = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift; path = "ReviewSheet.swift"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAAAD = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift; path = "Dashboard.swift"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAAAF = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift; path = "NetworkView.swift"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA11 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift; path = "ProcessView.swift"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA13 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift; path = "Explorer.swift"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA14 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift; path = "StorageView.swift"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA17 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift; path = "LibraryModel.swift"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA18 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift; path = "Monitoring.swift"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA19 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.c; path = "Native.c"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA1A = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h; path = "Native.h"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA1B = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift; path = "NetworkMonitor.swift"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA1D = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder.assetcatalog; path = "Assets.xcassets"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA20 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift; path = "MacIntegrationTests.swift"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA22 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift; path = "NavigationTests.swift"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA24 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift; path = "InventoryTests.swift"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA25 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift; path = "MetricsTests.swift"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA2D = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application; includeInIndex = 0; path = Brisa.app; sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA44 = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BrisaTests.xctest; sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA52 = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BrisaUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA3E = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647; files = (BAAAAAAAAAAAAAAAAAAAAA2F,); runOnlyForDeploymentPostprocessing = 0;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA4D = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647; files = (BAAAAAAAAAAAAAAAAAAAAA46,); runOnlyForDeploymentPostprocessing = 0;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA57 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;
+		};
+		BAAAAAAAAAAAAAAAAAAAAAA7 = {
+			isa = PBXGroup;
+			children = (BAAAAAAAAAAAAAAAAAAAAAA6,); path = "App"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAAA9 = {
+			isa = PBXGroup;
+			children = (BAAAAAAAAAAAAAAAAAAAAAA8,); path = "DesignSystem"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAAAC = {
+			isa = PBXGroup;
+			children = (BAAAAAAAAAAAAAAAAAAAAAAA, BAAAAAAAAAAAAAAAAAAAAAAB,); path = "Cleanup"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAAAE = {
+			isa = PBXGroup;
+			children = (BAAAAAAAAAAAAAAAAAAAAAAD,); path = "Dashboard"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA10 = {
+			isa = PBXGroup;
+			children = (BAAAAAAAAAAAAAAAAAAAAAAF,); path = "Network"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA12 = {
+			isa = PBXGroup;
+			children = (BAAAAAAAAAAAAAAAAAAAAA11,); path = "Processes"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA15 = {
+			isa = PBXGroup;
+			children = (BAAAAAAAAAAAAAAAAAAAAA13, BAAAAAAAAAAAAAAAAAAAAA14,); path = "Storage"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA16 = {
+			isa = PBXGroup;
+			children = (BAAAAAAAAAAAAAAAAAAAAAAC, BAAAAAAAAAAAAAAAAAAAAAAE, BAAAAAAAAAAAAAAAAAAAAA10, BAAAAAAAAAAAAAAAAAAAAA12, BAAAAAAAAAAAAAAAAAAAAA15,); path = "Features"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA1C = {
+			isa = PBXGroup;
+			children = (BAAAAAAAAAAAAAAAAAAAAA17, BAAAAAAAAAAAAAAAAAAAAA18, BAAAAAAAAAAAAAAAAAAAAA19, BAAAAAAAAAAAAAAAAAAAAA1A, BAAAAAAAAAAAAAAAAAAAAA1B,); path = "Services"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA1E = {
+			isa = PBXGroup;
+			children = (BAAAAAAAAAAAAAAAAAAAAA1D,); path = "Resources"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA1F = {
+			isa = PBXGroup;
+			children = (BAAAAAAAAAAAAAAAAAAAAAA7, BAAAAAAAAAAAAAAAAAAAAAA9, BAAAAAAAAAAAAAAAAAAAAA16, BAAAAAAAAAAAAAAAAAAAAA1C, BAAAAAAAAAAAAAAAAAAAAA1E,); path = "Brisa"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA21 = {
+			isa = PBXGroup;
+			children = (BAAAAAAAAAAAAAAAAAAAAA20,); path = "BrisaTests"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA23 = {
+			isa = PBXGroup;
+			children = (BAAAAAAAAAAAAAAAAAAAAA22,); path = "BrisaUITests"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA26 = {
+			isa = PBXGroup;
+			children = (BAAAAAAAAAAAAAAAAAAAAA24, BAAAAAAAAAAAAAAAAAAAAA25,); path = "BrisaCoreTests"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA27 = {
+			isa = PBXGroup;
+			children = (BAAAAAAAAAAAAAAAAAAAAA26,); path = "BrisaCore/Tests"; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAA28 = {
+			isa = PBXGroup;
+			children = (BAAAAAAAAAAAAAAAAAAAAA1F, BAAAAAAAAAAAAAAAAAAAAA21, BAAAAAAAAAAAAAAAAAAAAA23, BAAAAAAAAAAAAAAAAAAAAA27, BAAAAAAAAAAAAAAAAAAAAAA1,); sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAAA1 = {
+			isa = PBXGroup;
+			children = (BAAAAAAAAAAAAAAAAAAAAA2D, BAAAAAAAAAAAAAAAAAAAAA44, BAAAAAAAAAAAAAAAAAAAAA52,); name = Products; sourceTree = "<group>";
+		};
+		BAAAAAAAAAAAAAAAAAAAAAA3 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BAAAAAAAAAAAAAAAAAAAAA43;
+			buildPhases = (BAAAAAAAAAAAAAAAAAAAAA3D, BAAAAAAAAAAAAAAAAAAAAA3E, BAAAAAAAAAAAAAAAAAAAAA40,);
+			buildRules = (); dependencies = ();
+			name = Brisa; packageProductDependencies = (BAAAAAAAAAAAAAAAAAAAAA2E,); productName = Brisa;
+			productReference = BAAAAAAAAAAAAAAAAAAAAA2D; productType = "com.apple.product-type.application";
+		};
+		BAAAAAAAAAAAAAAAAAAAAAA4 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BAAAAAAAAAAAAAAAAAAAAA51;
+			buildPhases = (BAAAAAAAAAAAAAAAAAAAAA4C, BAAAAAAAAAAAAAAAAAAAAA4D, BAAAAAAAAAAAAAAAAAAAAA4E,);
+			buildRules = (); dependencies = ();
+			name = BrisaTests; packageProductDependencies = (BAAAAAAAAAAAAAAAAAAAAA45,); productName = BrisaTests;
+			productReference = BAAAAAAAAAAAAAAAAAAAAA44; productType = "com.apple.product-type.bundle.unit-test";
+		};
+		BAAAAAAAAAAAAAAAAAAAAAA5 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BAAAAAAAAAAAAAAAAAAAAA5B;
+			buildPhases = (BAAAAAAAAAAAAAAAAAAAAA56, BAAAAAAAAAAAAAAAAAAAAA57, BAAAAAAAAAAAAAAAAAAAAA58,);
+			buildRules = (); dependencies = (BAAAAAAAAAAAAAAAAAAAAA54,);
+			name = BrisaUITests; packageProductDependencies = (); productName = BrisaUITests;
+			productReference = BAAAAAAAAAAAAAAAAAAAAA52; productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		BAAAAAAAAAAAAAAAAAAAAAA2 = {
+			isa = PBXProject;
+			attributes = { BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 1600; LastUpgradeCheck = 1600; TargetAttributes = { BAAAAAAAAAAAAAAAAAAAAAA5 = { TestTargetID = BAAAAAAAAAAAAAAAAAAAAAA3; }; }; };
+			buildConfigurationList = BAAAAAAAAAAAAAAAAAAAAA2C; compatibilityVersion = "Xcode 14.0";
+			developmentRegion = "pt-BR"; knownRegions = ("pt-BR", Base, en,);
+			mainGroup = BAAAAAAAAAAAAAAAAAAAAA28; productRefGroup = BAAAAAAAAAAAAAAAAAAAAAA1; packageReferences = (BAAAAAAAAAAAAAAAAAAAAA29,);
+			projectDirPath = ""; projectRoot = ""; targets = (BAAAAAAAAAAAAAAAAAAAAAA3, BAAAAAAAAAAAAAAAAAAAAAA4, BAAAAAAAAAAAAAAAAAAAAAA5,);
+		};
+		BAAAAAAAAAAAAAAAAAAAAA40 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647; files = (BAAAAAAAAAAAAAAAAAAAAA3F,); runOnlyForDeploymentPostprocessing = 0;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA4E = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA58 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA3D = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647; files = (BAAAAAAAAAAAAAAAAAAAAA30, BAAAAAAAAAAAAAAAAAAAAA31, BAAAAAAAAAAAAAAAAAAAAA32, BAAAAAAAAAAAAAAAAAAAAA33, BAAAAAAAAAAAAAAAAAAAAA34, BAAAAAAAAAAAAAAAAAAAAA35, BAAAAAAAAAAAAAAAAAAAAA36, BAAAAAAAAAAAAAAAAAAAAA37, BAAAAAAAAAAAAAAAAAAAAA38, BAAAAAAAAAAAAAAAAAAAAA39, BAAAAAAAAAAAAAAAAAAAAA3A, BAAAAAAAAAAAAAAAAAAAAA3B, BAAAAAAAAAAAAAAAAAAAAA3C,); runOnlyForDeploymentPostprocessing = 0;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA4C = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647; files = (BAAAAAAAAAAAAAAAAAAAAA47, BAAAAAAAAAAAAAAAAAAAAA48, BAAAAAAAAAAAAAAAAAAAAA49, BAAAAAAAAAAAAAAAAAAAAA4A, BAAAAAAAAAAAAAAAAAAAAA4B,); runOnlyForDeploymentPostprocessing = 0;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA56 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647; files = (BAAAAAAAAAAAAAAAAAAAAA55,); runOnlyForDeploymentPostprocessing = 0;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA54 = {
+			isa = PBXTargetDependency;
+			target = BAAAAAAAAAAAAAAAAAAAAAA3; targetProxy = BAAAAAAAAAAAAAAAAAAAAA53;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA2A = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				SDKROOT = "macosx";
+				MACOSX_DEPLOYMENT_TARGET = "14.0";
+				SWIFT_VERSION = "6.0";
+				CLANG_ENABLE_MODULES = "YES";
+				CLANG_ENABLE_OBJC_ARC = "YES";
+				GCC_C_LANGUAGE_STANDARD = "gnu17";
+				ENABLE_USER_SCRIPT_SANDBOXING = "YES";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = "Manual";
+				MARKETING_VERSION = "1.0";
+				CURRENT_PROJECT_VERSION = "1";
+				ENABLE_TESTABILITY = "YES";
+				DEBUG_INFORMATION_FORMAT = "dwarf";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				ONLY_ACTIVE_ARCH = "YES";
+				GCC_OPTIMIZATION_LEVEL = "0";
+			};
+		};
+		BAAAAAAAAAAAAAAAAAAAAA2B = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				SDKROOT = "macosx";
+				MACOSX_DEPLOYMENT_TARGET = "14.0";
+				SWIFT_VERSION = "6.0";
+				CLANG_ENABLE_MODULES = "YES";
+				CLANG_ENABLE_OBJC_ARC = "YES";
+				GCC_C_LANGUAGE_STANDARD = "gnu17";
+				ENABLE_USER_SCRIPT_SANDBOXING = "YES";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = "Manual";
+				MARKETING_VERSION = "1.0";
+				CURRENT_PROJECT_VERSION = "1";
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_COMPILATION_MODE = "wholemodule";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+		};
+		BAAAAAAAAAAAAAAAAAAAAA41 = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = "YES";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = "org.brisa.Brisa";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @loader_path/../Frameworks";
+				SWIFT_OBJC_BRIDGING_HEADER = "Brisa/Services/Native.h";
+				ENABLE_APP_SANDBOX = "NO";
+				ENABLE_HARDENED_RUNTIME = "YES";
+				ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				INFOPLIST_KEY_NSDownloadsFolderUsageDescription = "O Brisa calcula os tamanhos em Downloads quando você inicia a análise e move apenas o que confirmar.";
+				INFOPLIST_KEY_NSDocumentsFolderUsageDescription = "O Brisa precisa ler os metadados dos documentos para a análise solicitada.";
+				INFOPLIST_KEY_NSDesktopFolderUsageDescription = "Permite analisar os itens da Mesa e revisar o que ocupa espaço.";
+				INFOPLIST_KEY_NSPrincipalClass = "NSApplication";
+			};
+		};
+		BAAAAAAAAAAAAAAAAAAAAA42 = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = "YES";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = "org.brisa.Brisa";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @loader_path/../Frameworks";
+				SWIFT_OBJC_BRIDGING_HEADER = "Brisa/Services/Native.h";
+				ENABLE_APP_SANDBOX = "NO";
+				ENABLE_HARDENED_RUNTIME = "YES";
+				ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				INFOPLIST_KEY_NSDownloadsFolderUsageDescription = "O Brisa calcula os tamanhos em Downloads quando você inicia a análise e move apenas o que confirmar.";
+				INFOPLIST_KEY_NSDocumentsFolderUsageDescription = "O Brisa precisa ler os metadados dos documentos para a análise solicitada.";
+				INFOPLIST_KEY_NSDesktopFolderUsageDescription = "Permite analisar os itens da Mesa e revisar o que ocupa espaço.";
+				INFOPLIST_KEY_NSPrincipalClass = "NSApplication";
+			};
+		};
+		BAAAAAAAAAAAAAAAAAAAAA4F = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = "YES";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = "org.brisa.BrisaTests";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @loader_path/../Frameworks";
+				SWIFT_OBJC_BRIDGING_HEADER = "Brisa/Services/Native.h";
+			};
+		};
+		BAAAAAAAAAAAAAAAAAAAAA50 = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = "YES";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = "org.brisa.BrisaTests";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @loader_path/../Frameworks";
+				SWIFT_OBJC_BRIDGING_HEADER = "Brisa/Services/Native.h";
+			};
+		};
+		BAAAAAAAAAAAAAAAAAAAAA59 = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = "YES";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = "org.brisa.BrisaUITests";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @loader_path/../Frameworks";
+				TEST_TARGET_NAME = "Brisa";
+			};
+		};
+		BAAAAAAAAAAAAAAAAAAAAA5A = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = "YES";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = "org.brisa.BrisaUITests";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @loader_path/../Frameworks";
+				TEST_TARGET_NAME = "Brisa";
+			};
+		};
+		BAAAAAAAAAAAAAAAAAAAAA2C = {
+			isa = XCConfigurationList;
+			buildConfigurations = (BAAAAAAAAAAAAAAAAAAAAA2A, BAAAAAAAAAAAAAAAAAAAAA2B,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA43 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (BAAAAAAAAAAAAAAAAAAAAA41, BAAAAAAAAAAAAAAAAAAAAA42,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA51 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (BAAAAAAAAAAAAAAAAAAAAA4F, BAAAAAAAAAAAAAAAAAAAAA50,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA5B = {
+			isa = XCConfigurationList;
+			buildConfigurations = (BAAAAAAAAAAAAAAAAAAAAA59, BAAAAAAAAAAAAAAAAAAAAA5A,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA29 = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = BrisaCore;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA2E = {
+			isa = XCSwiftPackageProductDependency;
+			package = BAAAAAAAAAAAAAAAAAAAAA29; productName = BrisaCore;
+		};
+		BAAAAAAAAAAAAAAAAAAAAA45 = {
+			isa = XCSwiftPackageProductDependency;
+			package = BAAAAAAAAAAAAAAAAAAAAA29; productName = BrisaCore;
+		};
+	};
+	rootObject = BAAAAAAAAAAAAAAAAAAAAAA2;
+}

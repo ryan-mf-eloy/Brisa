@@ -1,0 +1,20 @@
+# Roteiro de validação
+
+Usar Xcode 16+ em macOS 14 ou posterior. Começar em conta de teste com arquivos descartáveis. Não conceder Acesso Total ao Disco no primeiro teste. Nunca usar documentos pessoais ou aplicativos instalados para testar remoção.
+
+## Automação
+
+Executar `swift test --package-path BrisaCore` e `xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' test`. O primeiro cobre o núcleo. O segundo requer sessão gráfica e autorização de automação para XCUITest. Conferir também a compilação Release.
+
+## Roteiro manual no Mac
+
+1. Abrir e comparar CPU, RAM, pressão e ocupação com Monitor de Atividade e Finder, em repouso e com um app em uso. Verificar a primeira amostra, a explicação das diferenças e horário. Verificar CPU de processo multicore acima de 100% quando ocorrer. Minimizar por um minuto, restaurar e conferir retomada sem intervalo falso.
+2. Abrir um editor com documento descartável não salvo. Pedir encerramento pelo Brisa, cancelar no editor e verificar que o documento permanece. Confirmar que processos essenciais não oferecem essa ação.
+3. Na conta de teste, negar Downloads na primeira análise. Conferir erro localizado, orientação e continuidade nos demais locais. Repetir com permissão. A análise profunda pode pedir mais acessos. Verificar que proteção e seleção não mudam ao ampliar acesso.
+4. Criar em Downloads uma pasta BrisaTeste contendo arquivo vazio, arquivo de texto normal, arquivo de teste com modificação de 200 dias atrás, pasta vazia, pasta com arquivo oculto, link apontando para outra pasta descartável e dois hard links. Usar somente essa pasta na análise rápida. Conferir contagens, totais, categorias, lista e gráfico. Nenhum link deve ser seguido. Cancelar uma varredura grande, conferir resultado parcial sem alteração no disco e iniciar outra.
+5. Marcar candidatos descartáveis, aplicar filtro que os oculte, revisar todos e cancelar. Confirmar que nada mudou. Em outra rodada, substituir um arquivo antes da confirmação. Conferir que é ignorado. Confirmar a limpeza de um único arquivo descartável, localizar na Lixeira, restaurar e conferir conteúdo. Testar pasta que deixou de estar vazia. Forçar erro de permissão em um dos itens e conferir relatório individual. A Lixeira não deve ser esvaziada.
+6. Usar somente um .app de teste criado para isso em ~/Applications. Conferir bloqueio quando aberto, confirmação separada quando fechado e permanência de dados associados. Restaurar pela Lixeira.
+7. Desativar e reativar a conexão pelos Ajustes do Sistema. Conferir indicadores sem tráfego de teste e sem alteração pelo app. Verificar estados sem dados em fontes restritas.
+8. Testar teclado, VoiceOver, reduzir movimento, 960 × 640 e 1200 × 800. Capturar telas e comparar com a referência principal. Usar Instruments para verificar uso de CPU em repouso, suspensão e evolução da memória durante busca profunda. Registrar versão, modelo do Mac, resultados, falhas e capturas sem caminhos pessoais.
+
+Não publicar nem distribuir uma compilação sem validar as operações reais de sistema e o tratamento de erros.

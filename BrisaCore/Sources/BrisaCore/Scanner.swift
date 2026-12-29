@@ -1,0 +1,220 @@
+import FileProbe
+import Foundation
+
+public typealias ItemCheck = @Sendable (String, Kind) -> Bool
+public protocol FileScanning: Sendable {
+    func scan(
+        _ scope: Scope, allowed: @escaping ItemCheck,
+        progress: @escaping @Sendable (ProgressInfo) -> Void
+    ) async throws -> ProgressInfo
+}
+
+extension FileIndex: FileScanning {
+    public func scan(
+        _ scope: Scope, allowed: @escaping ItemCheck = { _, kind in kind != .application },
+        progress: @escaping @Sendable (ProgressInfo) -> Void = { _ in }
+    ) async throws -> ProgressInfo {
+        guard !attempted, !scope.roots.isEmpty else { throw InventoryError.unavailable }
+        attempted = true
+        let walker = Walker(scope: scope, db: db, allowed: allowed, publish: progress)
+        try db.run("BEGIN")
+        try walker.walk()
+        try db.run("DROP TABLE seen; COMMIT")
+        return walker.info
+    }
+}
+
+// A single worker streams readdir directly into SQLite. File descriptors, not
+// concatenated path strings, anchor the descent through each parent.
+private final class Walker {
+    let scope: Scope
+    let db: Database
+    let allowed: ItemCheck
+    let publish: @Sendable (ProgressInfo) -> Void
+    var info = ProgressInfo()
+    private var last = ContinuousClock.now
+    private var devices = Set<Int64>()
+    private let excluded = ["/Volumes", "/System/Volumes", "/dev", "/Network", "/net", "/home", "/.vol", "/cores"]
+
+    init(
+        scope: Scope, db: Database, allowed: @escaping ItemCheck,
+        publish: @escaping @Sendable (ProgressInfo) -> Void
+    ) {
+        self.scope = scope
+        self.db = db
+        self.allowed = allowed
+        self.publish = publish
+    }
+
+    private func error(_ path: String, code: Int32) {
+        let denied = code == EACCES || code == EPERM
+        info.issue(path, denied ? "Acesso negado pelo macOS" : String(cString: strerror(code)), denied: denied)
+    }
+
+    func walk() throws {
+        for path in ["/", scope.home] {
+            let fd = br_root(path)
+            if fd >= 0 {
+                var meta = BrisaStat()
+                if br_info(fd, nil, &meta) == 0 { devices.insert(meta.device) }
+                close(fd)
+            }
+        }
+        for root in scope.roots {
+            if Task.isCancelled { break }
+            info.path = root
+            publish(info)
+            if excluded.contains(where: { Scope.inside(root, $0) }) || cloud(root) {
+                info.issue(root, "Fora do disco local suportado")
+                continue
+            }
+            let fd = br_root(root)
+            guard fd >= 0 else {
+                error(root, code: errno)
+                continue
+            }
+            defer { close(fd) }
+            var meta = BrisaStat()
+            let status = br_info(fd, nil, &meta)
+            guard status == 0 else {
+                error(root, code: status)
+                continue
+            }
+            guard devices.contains(meta.device), meta.offline == 0 else {
+                info.issue(root, "Volume externo ou item não disponível localmente")
+                continue
+            }
+            guard try db.firstVisit(device: meta.device, inode: meta.inode) else { continue }
+            info.visited += 1
+            let id = Int64(info.visited)
+            let before = info.skipped
+            let bytes = try traverse(fd, root, id, index: true).bytes
+            try add(id, 0, root, meta, .directory, bytes, false, false, .protected, info.skipped != before)
+        }
+        info.cancelled = Task.isCancelled
+        info.finished = Date()
+        publish(info)
+    }
+
+    private func cloud(_ path: String) -> Bool {
+        path.hasSuffix(".icloud") || Scope.inside(path, scope.home + "/Library/CloudStorage")
+            || Scope.inside(path, scope.home + "/Library/Mobile Documents")
+    }
+
+    private func traverse(_ fd: Int32, _ path: String, _ parent: Int64, index: Bool) throws -> (
+        bytes: Int64, empty: Bool
+    ) {
+        guard let stream = br_stream(fd) else {
+            error(path, code: errno)
+            return (0, false)
+        }
+        defer { closedir(stream) }
+        let initialSkipped = info.skipped
+        if scope.roots.contains(path) { info.readableRoots += 1 }
+        var total: Int64 = 0
+        var empty = true
+        var code: Int32 = 0
+        while !Task.isCancelled, let pointer = br_next(stream, &code) {
+            empty = false
+            guard let name = String(validatingCString: pointer) else {
+                info.issue(path, "Nome não representável em UTF-8")
+                continue
+            }
+            let child = path == "/" ? "/" + name : path + "/" + name
+            info.visited += 1
+            if info.visited == 256 || last.duration(to: .now) > .milliseconds(150) {
+                info.path = path
+                publish(info)
+                last = .now
+            }
+            if excluded.contains(child) || cloud(child) {
+                info.issue(child, "Volume especial ou conteúdo de nuvem")
+                continue
+            }
+            var meta = BrisaStat()
+            let status = br_info(fd, pointer, &meta)
+            guard status == 0 else {
+                error(child, code: status)
+                continue
+            }
+            guard meta.regular != 0 || meta.directory != 0 else { continue }
+            guard devices.contains(meta.device), meta.offline == 0 else {
+                info.issue(child, "Outro volume ou arquivo não baixado")
+                continue
+            }
+            if meta.directory != 0 || meta.links > 1 {
+                guard try db.firstVisit(device: meta.device, inode: meta.inode) else { continue }
+            }
+            total += try visit(fd, name, child, parent, meta, index: index)
+        }
+        if code != 0 { error(path, code: code) }
+        if path == scope.caches {
+            info.cacheRead = code == 0
+            info.cachePartial = info.skipped > initialSkipped
+        }
+        return (total, empty && code == 0 && !Task.isCancelled)
+    }
+
+    private func visit(
+        _ fd: Int32, _ name: String, _ path: String, _ parent: Int64,
+        _ meta: BrisaStat, index: Bool
+    ) throws -> Int64 {
+        let id = Int64(info.visited)
+        var bytes = max(0, meta.allocated)
+        var empty = meta.bytes == 0
+        var kind = Kind.file
+        let before = info.skipped
+        if meta.directory != 0 {
+            let ext = (name as NSString).pathExtension.lowercased()
+            kind = ext == "app" ? .application : CleanupPolicy.packages.contains(ext) ? .package : .directory
+            #if os(macOS)
+                if index && kind == .directory && !ext.isEmpty
+                    && (try? URL(fileURLWithPath: path, isDirectory: true).resourceValues(forKeys: [.isPackageKey])
+                        .isPackage) == true
+                {
+                    kind = .package
+                }
+            #endif
+            bytes = 0
+            empty = false
+            let next = br_child(fd, name)
+            if next >= 0 {
+                defer { close(next) }
+                var actual = BrisaStat()
+                if br_info(next, nil, &actual) == 0, actual.device == meta.device, actual.inode == meta.inode {
+                    (bytes, empty) = try traverse(next, path, id, index: index && kind == .directory)
+                } else {
+                    info.issue(path, "Pasta alterada durante a leitura")
+                }
+            } else {
+                error(path, code: errno)
+            }
+        } else {
+            info.bytes += bytes
+        }
+        guard index else { return bytes }
+        let incomplete = info.skipped != before || Task.isCancelled
+        let cache = path.hasPrefix(scope.caches + "/") && kind != .directory
+        var risk = CleanupPolicy.risk(
+            path, meta, kind: kind, empty: empty, cache: cache, scope: scope, writable: !incomplete)
+        if risk != .protected && (br_writable(fd, name) == 0 || !allowed(path, kind)) { risk = .protected }
+        try add(
+            id, parent, path, meta, kind, bytes, empty && (kind == .file || kind == .directory), cache, risk,
+            incomplete)
+        return bytes
+    }
+
+    private func add(
+        _ id: Int64, _ parent: Int64, _ path: String, _ meta: BrisaStat, _ kind: Kind,
+        _ bytes: Int64, _ empty: Bool, _ cache: Bool, _ risk: Risk, _ incomplete: Bool
+    ) throws {
+        let installer =
+            kind == .file && CleanupPolicy.installers.contains((path as NSString).pathExtension.lowercased())
+        try db.insert(
+            Entry(
+                id: id, parent: parent, path: path, kind: kind, bytes: bytes, logical: meta.bytes,
+                risk: risk, cache: cache, empty: empty, installer: installer, incomplete: incomplete,
+                device: meta.device, inode: meta.inode, modified: meta.modified, changed: meta.changed,
+                owner: meta.owner, links: meta.links))
+    }
+}

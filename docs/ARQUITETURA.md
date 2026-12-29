@@ -1,0 +1,21 @@
+# Arquitetura e privacidade
+
+## Decisões
+
+Aplicativo Swift 6 com Xcode 16+, macOS 14+. SwiftUI e Observation mantêm estado de interface na MainActor. AppKit integra Finder, seleção de pastas e ciclo da janela. Swift Charts e Canvas dão suporte a visualizações nativas e ao desenho radial. Foundation, Darwin e Network fornecem dados sem processos auxiliares. Sem serviços de rede próprios ou bibliotecas externas de execução.
+
+O pacote local BrisaCore separa cálculos, classificação, análise, índice e decisões de segurança da interface. SQLite do sistema armazena metadados em banco temporário por sessão para limitar a memória e paginar resultados. Nenhum conteúdo de documentos é indexado. Não persistir históricos ou caminhos em logs. Liberar o índice no descarte da sessão.
+
+## Fronteiras
+
+- SystemMetricsProviding obtém contadores Mach, memória e volume. Diferença de CPU usa ticks ocupados sobre total entre duas leituras válidas. RAM estimada combina páginas anônimas descontando purgáveis, cabeadas e comprimidas, limitada ao total físico. Pressão vem do sistema. Não confundir pressão com percentagem usada.
+- ProcessProviding obtém amostras libproc e identifica apps via NSWorkspace. CPU por núcleo compara tempos acumulados e intervalo monotônico, considerando PID e instante de criação.
+- NetworkMonitoring observa NWPathMonitor passivamente. A apresentação traduz sinais para recomendações locais.
+- FileScanning percorre diretórios com prioridade de utilitário. Uma análise por vez, cancelamento cooperativo e progresso agregado. FileIndex mantém pesos, hierarquia, tempos, identidades e informações de elegibilidade. Leitura paginada. Usar bytes alocados quando disponíveis e explicitar estimativas.
+- CleanupPolicy separa visibilidade e elegibilidade. TrashService revalida a operação e usa a Lixeira. Uma confirmação só vale para a seleção exibida. Descartar resultados obsoletos ao iniciar outra análise.
+
+## Permissões
+
+Uso local fora do App Sandbox para inventário amplo e leitura de processos. Isso exige barreiras internas restritivas e não contorna TCC, SIP ou permissões Unix. Nenhum helper privilegiado, sudo ou acesso de acessibilidade. Ler pastas pessoais apenas ao iniciar o escopo. NSOpenPanel para pastas adicionais. Mostrar bloqueios e orientar Ajustes do Sistema › Privacidade e Segurança › Arquivos e Pastas. Acesso Total ao Disco é opcional e pode exigir reabrir o Brisa. Não ampliar a política de limpeza quando ele estiver ativo.
+
+Não seguir links. Conferir componentes do caminho, volume, identidade, tipo, tamanho, datas, elegibilidade e permissões na execução. Se houver dúvida, ignorar. Toda movimentação por URL tem uma janela residual de concorrência com mudanças externas. Manter a revalidação junto à chamada da Lixeira. Nunca usar remoção definitiva como alternativa. Testar em uma conta descartável antes de usar com dados pessoais.

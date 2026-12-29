@@ -1,0 +1,81 @@
+#include "FileProbe.h"
+#include <sys/stat.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <string.h>
+#include <errno.h>
+#include <stdlib.h>
+
+int br_child(int parent, const char *name) {
+    return openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+}
+
+// Every ancestor must be an actual directory. Never resolve a link silently.
+int br_root(const char *path) {
+    if (!path || path[0] != '/') { errno = EINVAL; return -1; }
+    int fd = br_child(AT_FDCWD, "/");
+    char *copy = strdup(path), *rest = copy;
+    if (!copy) { if (fd >= 0) close(fd); return -1; }
+    while (fd >= 0 && rest) {
+        const char *name = strsep(&rest, "/");
+        if (!name || !*name) continue;
+        int next;
+        if (!strcmp(name, ".") || !strcmp(name, "..")) { errno = EINVAL; next = -1; }
+        else next = br_child(fd, name);
+        int saved = errno;
+        close(fd);
+        errno = saved;
+        fd = next;
+    }
+    free(copy);
+    return fd;
+}
+
+static int64_t nanos(struct timespec ts) { return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec; }
+
+int br_info(int fd, const char *name, BrisaStat *out) {
+    struct stat s;
+    if ((name ? fstatat(fd, name, &s, AT_SYMLINK_NOFOLLOW) : fstat(fd, &s)) != 0) return errno;
+    out->device = s.st_dev;
+    out->inode = s.st_ino;
+    out->links = s.st_nlink;
+    out->owner = s.st_uid;
+    out->directory = S_ISDIR(s.st_mode);
+    out->regular = S_ISREG(s.st_mode);
+    out->bytes = s.st_size;
+    out->allocated = s.st_blocks * 512LL;
+    out->offline = 0;
+#ifdef __APPLE__
+    out->modified = nanos(s.st_mtimespec);
+    out->changed = nanos(s.st_ctimespec);
+#ifdef SF_DATALESS
+    out->offline = !!(s.st_flags & SF_DATALESS);
+#endif
+#else
+    out->modified = nanos(s.st_mtim);
+    out->changed = nanos(s.st_ctim);
+#endif
+    return 0;
+}
+
+DIR *br_stream(int fd) {
+    int copy = dup(fd);
+    if (copy < 0) return NULL;
+    DIR *stream = fdopendir(copy);
+    if (!stream) close(copy);
+    return stream;
+}
+
+const char *br_next(DIR *stream, int *error) {
+    errno = 0;
+    struct dirent *entry;
+    while ((entry = readdir(stream))) {
+        if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, "..")) return entry->d_name;
+    }
+    *error = errno;
+    return NULL;
+}
+
+int br_writable(int parent, const char *name) {
+    return !faccessat(parent, ".", W_OK | X_OK, 0) && !faccessat(parent, name, W_OK, AT_SYMLINK_NOFOLLOW);
+}

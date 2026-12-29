@@ -1,0 +1,15 @@
+#pragma once
+#include <stdint.h>
+#include <dirent.h>
+
+typedef struct {
+    int64_t device, inode, bytes, allocated, modified, changed, links, owner;
+    int directory, regular, offline;
+} BrisaStat;
+
+int br_root(const char *path);
+int br_child(int parent, const char *name);
+int br_info(int fd, const char *name, BrisaStat *out);
+DIR *br_stream(int fd);
+const char *br_next(DIR *stream, int *error);
+int br_writable(int parent, const char *name);
