@@ -20,6 +20,11 @@ final class CleanupFlowTests: XCTestCase {
         app.buttons["nav-internaldrive"].click()
         XCTAssertTrue(app.buttons["start-scan"].waitForExistence(timeout: 5))
         capture(app, "02-armazenamento-inicio")
+        // Only the description of the deep analysis. It is never started here.
+        app.buttons["Análise profunda"].click()
+        sleep(1)
+        capture(app, "02-armazenamento-profunda")
+        app.buttons["Análise rápida"].click()
         app.buttons["nav-trash"].click()
         XCTAssertTrue(app.buttons["Ir para Armazenamento"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["review-selection"].exists)
@@ -30,6 +35,12 @@ final class CleanupFlowTests: XCTestCase {
         app.buttons["nav-cpu"].click()
         sleep(4)
         capture(app, "05-processos")
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'xcodebuild'")).firstMatch
+        if row.exists && row.isHittable {
+            row.click()
+            sleep(1)
+            capture(app, "05-processos-detalhe")
+        }
         shrink(app)
         capture(app, "06-processos-minimo")
         app.buttons["nav-square.grid.2x2"].click()

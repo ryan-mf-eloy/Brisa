@@ -10,11 +10,9 @@ struct StorageView: View {
     @State private var guide = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("Armazenamento").pageTitle()
-                Spacer()
-                if model.status.skipped > 0 {
+        VStack(alignment: .leading, spacing: 18) {
+            PageHeader(title: "Armazenamento") {
+                if model.status.skipped > 0 && !model.busy {
                     Button {
                         issues = true
                     } label: {
@@ -22,7 +20,7 @@ struct StorageView: View {
                             model.status.skipped == 1
                                 ? "1 local ignorado" : Fmt.count(model.status.skipped) + " locais ignorados",
                             systemImage: "exclamationmark.triangle")
-                    }.buttonStyle(ActionStyle())
+                    }.buttonStyle(ActionStyle(quiet: true))
                 }
                 if model.hasResults {
                     Button("Nova análise") {
@@ -54,7 +52,7 @@ struct StorageView: View {
                 setup
             }
         }
-        .padding(.horizontal, 24).padding(.bottom, 20)
+        .padding(.horizontal, 32).padding(.bottom, 24)
         .sheet(isPresented: $issues) { issueDetails }
         .alert("Descartar a seleção atual?", isPresented: $confirmReset) {
             Button("Cancelar", role: .cancel) {}
@@ -67,83 +65,96 @@ struct StorageView: View {
         }
     }
 
+    // MARK: Before the analysis
+
     private var setup: some View {
         @Bindable var model = model
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                if let volume = monitor.disk {
-                    VolumeStats(volume: volume).padding(20).card()
+        return VStack(alignment: .leading, spacing: 0) {
+            if let volume = monitor.disk { VolumeStats(volume: volume).padding(.top, 10).padding(.bottom, 34) }
+            HStack(spacing: 16) {
+                Segmented(
+                    label: "Tipo de análise", options: [(false, "Análise rápida"), (true, "Análise profunda")],
+                    selection: $model.deep)
+                Text(model.deep ? "Todo o disco interno que estiver acessível." : "Somente as pastas marcadas.")
+                    .secondaryText().lineLimit(1)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if model.deep { depth } else { places }
+                }.padding(.top, 14)
+            }.scrollBounceBehavior(.basedOnSize)
+            HStack(spacing: 18) {
+                Button("Iniciar análise") {
+                    router.search = ""
+                    model.scan()
                 }
-                HStack(spacing: 16) {
-                    mode(false, "Análise rápida", "Escolha pastas específicas.", "folder")
-                    mode(true, "Análise profunda", "Mapeie o disco interno acessível.", "chart.pie")
-                }
-                if model.deep {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("Disco de inicialização   /").sectionTitle()
-                        Note(
-                            "Inclui dados locais acessíveis, inclusive itens de sistema em modo de leitura. O macOS pode pedir acesso a pastas pessoais. Você pode negar e continuar."
-                        )
-                        Note(
-                            "Esta análise pode demorar. Volumes externos, links e arquivos remotos ficam de fora. O acesso de leitura não autoriza a remoção."
-                        )
-                    }.padding(22).card()
-                } else {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            Text("Locais da análise").sectionTitle()
-                            Spacer()
-                            Button("Adicionar pasta…") { model.choose() }.buttonStyle(ActionStyle())
+                .buttonStyle(ActionStyle(primary: true)).disabled(!model.deep && model.chosen.isEmpty)
+                .accessibilityIdentifier("start-scan")
+                Text(
+                    "Só leitura: nada é movido nem apagado. O macOS pode pedir acesso a algumas pastas. Se você negar, a análise continua nas demais."
+                ).secondaryText(12).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 520, alignment: .leading)
+            }.padding(.top, 16)
+        }
+    }
+
+    private var depth: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Note("Pode demorar. Você continua usando o Brisa e cancela quando quiser.", symbol: "clock")
+            Note(
+                "Itens do sistema aparecem só para consulta. Poder ler um arquivo não autoriza a remoção.",
+                symbol: "lock")
+            Note("Volumes externos, links e arquivos que só existem na nuvem ficam de fora.", symbol: "externaldrive")
+        }.padding(.vertical, 6)
+    }
+
+    private var places: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(model.defaults + model.extra, id: \.self) { path in
+                HStack(spacing: 10) {
+                    Toggle(
+                        isOn: Binding(
+                            get: { model.chosen.contains(path) },
+                            set: { value in
+                                if value { model.chosen.insert(path) } else { model.chosen.remove(path) }
+                            })
+                    ) {
+                        HStack(spacing: 9) {
+                            Image(systemName: path.hasSuffix("Applications") ? "app.dashed" : "folder")
+                                .foregroundStyle(Ink.muted).frame(width: 20)
+                            Text(display(path)).fontWeight(.medium)
+                            Text(Fmt.path(path, home: model.home)).secondaryText(12).lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 0)
                         }
-                        ForEach(model.defaults + model.extra, id: \.self) { path in
-                            HStack {
-                                Toggle(
-                                    isOn: Binding(
-                                        get: { model.chosen.contains(path) },
-                                        set: { value in
-                                            if value {
-                                                model.chosen.insert(path)
-                                            } else {
-                                                model.chosen.remove(path)
-                                            }
-                                        })
-                                ) {
-                                    Label(
-                                        display(path),
-                                        systemImage: path.hasSuffix("Applications") ? "app.dashed" : "folder")
-                                }.toggleStyle(.checkbox)
-                                Spacer()
-                                Text(path).secondaryText(12).lineLimit(1).truncationMode(.middle).help(path)
-                                if model.extra.contains(path) {
-                                    Button {
-                                        model.removeExtra(path)
-                                    } label: {
-                                        Image(systemName: "xmark.circle.fill").foregroundStyle(Ink.muted)
-                                    }.buttonStyle(.plain).help("Retirar da lista")
-                                        .accessibilityLabel("Retirar \(display(path)) da lista")
-                                }
-                            }.frame(height: 24)
-                        }
-                        Text("Também é possível arrastar pastas do Finder para cá.").secondaryText(12)
-                    }.padding(20).card()
-                        .dropDestination(for: URL.self) { urls, _ in
-                            model.add(urls)
-                            return true
-                        }
-                    Note(
-                        "O macOS poderá pedir acesso aos locais marcados ao iniciar. Uma negativa não impede a leitura dos demais."
-                    )
-                }
-                HStack {
-                    Note("Analisar não move nem apaga arquivos.", symbol: "lock.shield")
-                    Button("Iniciar análise") {
-                        router.search = ""
-                        model.scan()
+                    }.toggleStyle(MarkToggle()).help(path)
+                    if model.extra.contains(path) {
+                        Button {
+                            model.removeExtra(path)
+                        } label: {
+                            Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Ink.muted).frame(width: 24, height: 24).contentShape(Rectangle())
+                        }.buttonStyle(.plain).help("Retirar da lista")
+                            .accessibilityLabel("Retirar \(display(path)) da lista")
                     }
-                    .buttonStyle(ActionStyle(primary: true)).disabled(!model.deep && model.chosen.isEmpty)
-                    .accessibilityIdentifier("start-scan")
-                }
-            }.padding(.bottom, 12)
+                }.padding(.horizontal, 10).frame(height: 40).rowSurface()
+            }
+            Button {
+                model.choose()
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "plus").font(.system(size: 12, weight: .semibold)).frame(width: 17)
+                    Text("Adicionar pasta…").fontWeight(.medium)
+                    Text("ou arraste do Finder").secondaryText(12)
+                    Spacer(minLength: 0)
+                }.foregroundStyle(Ink.muted).padding(.horizontal, 10).frame(height: 40).contentShape(Rectangle())
+                    .rowSurface()
+            }.buttonStyle(.plain).accessibilityLabel("Adicionar pasta…")
+        }
+        .padding(.horizontal, -10)
+        .dropDestination(for: URL.self) { urls, _ in
+            model.add(urls)
+            return true
         }
     }
 
@@ -153,80 +164,58 @@ struct StorageView: View {
         if path == model.home + "/Applications" { return "Aplicativos pessoais" }
         return (path as NSString).lastPathComponent
     }
-    private func mode(_ deep: Bool, _ title: String, _ explanation: String, _ icon: String) -> some View {
-        Button {
-            model.deep = deep
-        } label: {
-            HStack(spacing: 14) {
-                TileIcon(symbol: icon)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(title).font(.system(size: 16, weight: .semibold))
-                    Text(explanation).secondaryText()
-                }
-                Spacer()
-                Image(systemName: model.deep == deep ? "checkmark.circle.fill" : "circle").foregroundStyle(
-                    model.deep == deep ? Ink.pink : Ink.muted)
-            }.padding(20).card().overlay(
-                RoundedRectangle(cornerRadius: 16).strokeBorder(model.deep == deep ? Ink.pink : Color.clear))
-        }.buttonStyle(.plain)
-    }
+
+    // MARK: During the analysis
+
     private var progress: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text(model.deep ? "Análise profunda" : "Análise rápida").sectionTitle()
-                    Spacer()
-                    TimelineView(.periodic(from: model.started, by: 1)) { clock in
-                        Text(
-                            Duration.seconds(max(0, Int(clock.date.timeIntervalSince(model.started)))).formatted(
-                                .time(pattern: .minuteSecond))
-                        )
-                        .monospacedDigit()
-                    }
+        let info = model.status
+        return VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            WindProgress().frame(width: 300, height: 170)
+            Figure(Fmt.count(info.visited), size: 46).monospacedDigit().padding(.top, 26)
+            Text(info.visited == 1 ? "item examinado" : "itens examinados").secondaryText(14)
+            HStack(spacing: 22) {
+                Fact("Contabilizado", Fmt.bytes(info.bytes))
+                TimelineView(.periodic(from: model.started, by: 1)) { clock in
+                    Fact(
+                        "Tempo",
+                        Duration.seconds(max(0, Int(clock.date.timeIntervalSince(model.started)))).formatted(
+                            .time(pattern: .minuteSecond)))
                 }
-                Text(model.scope?.roots.joined(separator: "\n") ?? "").secondaryText()
-                ProgressView().progressViewStyle(.linear)
-                HStack {
-                    Stat(title: "Itens examinados", value: Fmt.count(model.status.visited))
-                    Stat(title: "Contabilizado", value: Fmt.bytes(model.status.bytes))
-                    Stat(title: "Acessos negados", value: Fmt.count(model.status.denied),
-                        tint: model.status.denied > 0 ? Ink.coral : Ink.text)
-                }
-                Text(model.status.path).secondaryText().lineLimit(2).truncationMode(.middle)
-                Note(
-                    "O total será conhecido ao terminar. Você pode navegar pelo Brisa enquanto a análise continua."
-                )
-                Button(model.cancelling ? "Cancelando…" : "Cancelar análise") { model.cancel() }
-                    .buttonStyle(ActionStyle()).disabled(model.cancelling)
-            }.padding(24).card()
-        }
+                if info.denied > 0 { Fact("Acessos negados", Fmt.count(info.denied), tint: Ink.coral) }
+            }.padding(.top, 20)
+            Text(info.path.isEmpty ? " " : Fmt.path(info.path, home: model.home)).secondaryText(12)
+                .lineLimit(1).truncationMode(.middle).frame(maxWidth: 520).padding(.top, 10)
+            Button(model.cancelling ? "Cancelando…" : "Cancelar análise") { model.cancel() }
+                .buttonStyle(ActionStyle()).disabled(model.cancelling).padding(.top, 26)
+            Spacer(minLength: 0)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+
+    // MARK: After the analysis
 
     private var metrics: some View {
         let info = model.status
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Stat(
-                    title: info.cancelled
-                        ? "Cancelada · só leitura" : (info.skipped > 0 ? "Cobertura parcial" : "Contabilizado"),
-                    value: Fmt.bytes(info.bytes), tint: Ink.violet)
-                if let ready = model.overview {
-                    Stat(title: "Para revisar", value: Fmt.bytes(ready.eligibleBytes), tint: Ink.mint)
-                }
-                Stat(title: "Examinados", value: Fmt.items(info.visited))
-                if model.deep, let disk = monitor.disk {
-                    Stat(title: "Diferença para o usado", value: Fmt.bytes(abs(disk.used - info.bytes)))
-                }
-                Stat(title: model.deep ? "Profunda · leitura" : "Rápida · leitura", value: Fmt.time(info.finished))
-            }
-            Text(
-                info.cancelled
-                    ? "Inicie uma nova análise para habilitar a limpeza."
-                    : "Bytes alocados estimados. APFS, snapshots, links, acesso restrito e nuvem podem alterar os totais."
-            )
-            .secondaryText(12)
-        }.padding(16).card()
+        return HStack(spacing: 24) {
+            Fact(
+                info.cancelled ? "Cancelada, só leitura" : info.skipped > 0 ? "Cobertura parcial" : "Contabilizado",
+                Fmt.bytes(info.bytes), tint: info.cancelled || info.skipped > 0 ? Ink.gold : Ink.violet)
+            if let ready = model.overview { Fact("Para revisar", Fmt.bytes(ready.eligibleBytes), tint: Ink.pink) }
+            Fact("Examinados", Fmt.items(info.visited))
+            Fact("Às", Fmt.time(info.finished))
+            InfoTip(explanation)
+            Spacer(minLength: 0)
+        }.frame(height: 24)
+    }
+
+    private var explanation: String {
+        var text =
+            "Os tamanhos são o espaço alocado estimado. APFS, snapshots, links, acesso restrito e nuvem podem alterar os totais."
+        if model.deep, let disk = monitor.disk {
+            text += " A diferença para o espaço usado do disco é de \(Fmt.bytes(abs(disk.used - model.status.bytes)))."
+        }
+        if model.status.cancelled { text += " Inicie uma nova análise para habilitar a limpeza." }
+        return text
     }
 
     private var issueDetails: some View {
@@ -238,8 +227,8 @@ struct StorageView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     ForEach(Array(model.status.issues.enumerated()), id: \.offset) { _, issue in
-                        Text(issue).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                        Divider()
+                        Text(issue).font(.system(size: 12)).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
@@ -257,6 +246,6 @@ struct StorageView: View {
                 }
             }
             Button("Fechar") { issues = false }.buttonStyle(ActionStyle()).keyboardShortcut(.cancelAction)
-        }.frame(width: 560, height: 440).padding(24).background(Ink.background).foregroundStyle(Ink.text)
+        }.frame(width: 560, height: 440).padding(28).background(Ink.background).foregroundStyle(Ink.text)
     }
 }

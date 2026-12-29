@@ -171,12 +171,31 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(HistoryCurve(samples: [], top: 100, filled: true).path(in: rect).isEmpty)
     }
 
+    /// The curl of a wind line has to stop where the value says: a third of the scale is a quarter turn.
+    func testWindLineEndsAtTheValue() throws {
+        let rect = CGRect(x: 0, y: 0, width: 300, height: 110)
+        func end(_ value: Double) throws -> CGPoint {
+            try XCTUnwrap(WindLine(fraction: value, width: 10, lead: 40).path(in: rect).currentPoint)
+        }
+        let expected = [(0.0, 245, 105), (1.0 / 3, 295, 55), (2.0 / 3, 245, 5), (1.0, 195, 55), (7.0, 195, 55)]
+        for (value, x, y) in expected {
+            XCTAssertEqual(try end(value).x, CGFloat(x), accuracy: 0.01)
+            XCTAssertEqual(try end(value).y, CGFloat(y), accuracy: 0.01)
+        }
+        let empty = WindLine(fraction: 0, width: 10, lead: 40).path(in: rect).boundingRect
+        XCTAssertEqual(empty.minX, 45, accuracy: 0.01)
+        XCTAssertEqual(empty.maxX, 245, accuracy: 0.01)
+        XCTAssertTrue(WindLine(fraction: 0, curlOnly: true).path(in: rect).isEmpty)
+    }
+
     func testNumbersAndTimesFollowPortuguese() throws {
         let morning = try XCTUnwrap(
             Calendar.current.date(from: DateComponents(year: 2026, month: 3, day: 9, hour: 7, minute: 5, second: 2)))
         XCTAssertEqual(Fmt.time(morning), "07:05:02")
         XCTAssertEqual(Fmt.count(12_345), "12.345")
         XCTAssertEqual(Fmt.bytes(1_500_000), "1,5 MB")
+        XCTAssertEqual(Fmt.path("/Users/a/Downloads", home: "/Users/a"), "~/Downloads")
+        XCTAssertEqual(Fmt.path("/Users/ab/Downloads", home: "/Users/a"), "/Users/ab/Downloads")
     }
 
     // MARK: Helpers

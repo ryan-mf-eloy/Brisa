@@ -36,34 +36,37 @@ struct ReviewSheet: View {
         let final = review.removing(removed)
         let count = final?.items.count ?? 0
         let high = final?.items.filter { $0.risk == .high }.count ?? 0
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Confirmar envio à Lixeira").pageTitle()
-            HStack(spacing: 18) {
-                Stat(title: "Itens", value: Fmt.count(count))
-                Stat(title: "Tamanho estimado", value: Fmt.bytes(final?.bytes ?? 0), tint: Ink.violet)
-                Stat(title: "Risco alto", value: Fmt.count(high), tint: high > 0 ? Ink.coral : Ink.text)
-            }.padding(16).card()
-            Note(
-                "Os itens ficam na Lixeira até você esvaziá-la, e só então o espaço é liberado. Desmarque aqui o que quiser manter.",
-                tint: Ink.gold)
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Confirmar envio à Lixeira").sectionTitle()
+            HStack(alignment: .lastTextBaseline, spacing: 14) {
+                Figure(Fmt.bytes(final?.bytes ?? 0), size: 44)
+                Text("em " + Fmt.items(count)).secondaryText(15)
+                Spacer()
+                if high > 0 {
+                    Label("\(Fmt.count(high)) de risco alto", systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.coral)
+                }
+            }.lineLimit(1)
+            Text(
+                "Os itens ficam na Lixeira até você esvaziá-la, e só então o espaço é liberado. Desmarque o que quiser manter."
+            ).secondaryText().fixedSize(horizontal: false, vertical: true)
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(sections) { section in
                         if section.origin.isEmpty { single(section.items[0]) } else { group(section) }
-                        Divider()
                     }
-                }
+                }.padding(6)
             }.card()
-            HStack {
-                Button("Cancelar") { dismiss() }.buttonStyle(ActionStyle()).keyboardShortcut(.cancelAction)
+            HStack(spacing: 10) {
                 Spacer()
+                Button("Cancelar") { dismiss() }.buttonStyle(ActionStyle(quiet: true)).keyboardShortcut(.cancelAction)
                 Button(title(count, apps: final?.hasApps == true)) {
                     guard let final else { return }
                     if final.hasApps { askForApps = true } else { confirm(final, false) }
                 }.buttonStyle(ActionStyle(primary: true)).disabled(final == nil)
                     .accessibilityIdentifier("confirm-trash")
             }
-        }.padding(24).frame(width: 700, height: 600).background(Ink.background).foregroundStyle(Ink.text)
+        }.padding(28).frame(width: 700, height: 600).background(Ink.background).foregroundStyle(Ink.text)
             .alert("Remover também os aplicativos?", isPresented: $askForApps) {
                 Button("Voltar", role: .cancel) {}
                 Button("Mover seleção à Lixeira", role: .destructive) { if let final { confirm(final, true) } }
@@ -88,7 +91,7 @@ struct ReviewSheet: View {
             Mark(label: "Incluir " + item.name, value: kept ? .on : .off) { set([item], kept: !kept) }
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 10) {
-                    Label(item.name, systemImage: Fmt.icon(item)).fontWeight(.semibold).lineLimit(1)
+                    Text(item.name).fontWeight(.semibold).lineLimit(1)
                         .truncationMode(.middle)
                     Spacer()
                     RiskBadge(item: item)
@@ -100,7 +103,7 @@ struct ReviewSheet: View {
                         + " · modificado em " + Fmt.date(item.date) + ". " + item.impact
                 ).secondaryText(12).fixedSize(horizontal: false, vertical: true)
             }.padding(.top, 5).opacity(kept ? 1 : 0.5)
-        }.padding(.horizontal, 12).padding(.vertical, 9)
+        }.padding(.horizontal, 10).padding(.vertical, 9).rowSurface()
     }
 
     @ViewBuilder private func group(_ section: Section) -> some View {
@@ -128,7 +131,7 @@ struct ReviewSheet: View {
                         .foregroundStyle(Ink.muted)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityHint(expanded ? "Ocultar arquivos" : "Mostrar arquivos")
-        }.padding(.horizontal, 12).padding(.vertical, 9)
+        }.padding(.horizontal, 10).padding(.vertical, 9).rowSurface()
         if expanded {
             ForEach(section.items) { item in
                 let kept = !removed.contains(item.id)
@@ -154,19 +157,23 @@ struct CleanupReport: View {
         let restored = model.report.count { $0.state == .restored }
         let kept = model.report.count { $0.state == .refused || $0.state == .stopped }
         let restorable = Set(model.report.filter(\.canRestore).map(\.id))
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 18) {
-                Stat(title: "Na Lixeira", value: Fmt.count(sent.count), tint: Ink.mint)
-                Stat(title: "Tamanho estimado", value: Fmt.bytes(sent.reduce(0) { $0 + $1.item.bytes }))
-                Stat(title: "Não movidos", value: Fmt.count(kept), tint: kept > 0 ? Ink.coral : Ink.text)
-                if restored > 0 { Stat(title: "Devolvidos", value: Fmt.count(restored), tint: Ink.violet) }
-                Stat(title: "Livre agora", value: monitor.disk.map { Fmt.bytes($0.free) } ?? "—")
-            }.padding(18).card()
-            Note(
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .lastTextBaseline, spacing: 14) {
+                Figure(Fmt.bytes(sent.reduce(0) { $0 + $1.item.bytes }), size: 50)
+                Text("na Lixeira").secondaryText(15)
+                Spacer()
+                HStack(spacing: 22) {
+                    Fact("Enviados", Fmt.count(sent.count), tint: Ink.mint)
+                    if kept > 0 { Fact("Não movidos", Fmt.count(kept), tint: Ink.coral) }
+                    if restored > 0 { Fact("Devolvidos", Fmt.count(restored), tint: Ink.violet) }
+                    Fact("Livre agora", monitor.disk.map { Fmt.bytes($0.free) } ?? "—")
+                }
+            }.lineLimit(1)
+            Text(
                 sent.isEmpty
                     ? "Nenhum item desta limpeza está na Lixeira."
-                    : "O espaço só é liberado quando você esvazia a Lixeira. Até lá, é possível devolver os itens ao local original."
-            )
+                    : "O espaço só é liberado quando você esvazia a Lixeira. Até lá, dá para devolver os itens ao local original."
+            ).secondaryText()
             if model.report.contains(where: \.denied) {
                 HStack(spacing: 10) {
                     Note(
@@ -181,15 +188,14 @@ struct CleanupReport: View {
                 }
             }
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: 2) {
                     // What needs attention first.
                     ForEach(model.report.filter { $0.failure != nil } + model.report.filter { $0.failure == nil }) {
                         result in
                         row(result)
-                        Divider()
                     }
                 }
-            }.card()
+            }.padding(.horizontal, -10)
             HStack(spacing: 10) {
                 if !restorable.isEmpty {
                     Button(model.restoring ? "Devolvendo…" : "Desfazer envio") {
@@ -199,12 +205,12 @@ struct CleanupReport: View {
                 Button("Abrir Lixeira") {
                     NSWorkspace.shared.open(
                         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash"))
-                }.buttonStyle(ActionStyle())
+                }.buttonStyle(ActionStyle(quiet: true))
                 Spacer()
                 Button("Escolher locais") {
                     model.reset()
                     router.go(.storage)
-                }.buttonStyle(ActionStyle()).disabled(model.restoring)
+                }.buttonStyle(ActionStyle(quiet: true)).disabled(model.restoring)
                 Button("Analisar novamente") {
                     model.scan()
                     router.go(.storage)
@@ -229,7 +235,7 @@ struct CleanupReport: View {
                     Spacer()
                     Text(Fmt.bytes(result.item.bytes)).secondaryText(12).monospacedDigit()
                 }
-                Text(result.item.path).secondaryText(12).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                Text(Fmt.path(result.item.path, home: model.home)).secondaryText(12).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     .help(result.item.path)
                 Text(result.failure ?? text).font(.system(size: 12))
                     .foregroundStyle(result.failure == nil ? Ink.muted : tint == Ink.mint ? Ink.coral : tint)
@@ -239,6 +245,6 @@ struct CleanupReport: View {
                 Button("Devolver") { model.restore([result.id], monitor: monitor) }.buttonStyle(ActionStyle())
                     .disabled(model.restoring).accessibilityLabel("Devolver " + result.item.name)
             }
-        }.padding(.horizontal, 16).padding(.vertical, 10)
+        }.padding(.horizontal, 12).padding(.vertical, 9).rowSurface()
     }
 }
