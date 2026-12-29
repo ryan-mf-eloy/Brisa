@@ -117,7 +117,7 @@ enum Machine {
     private var connection: [String] {
         guard let now = network.snapshot else { return [] }
         let open = network.route.map { $0.state == .available } ?? !now.outgoing.isEmpty
-        var lines = [open ? "Connected by " + (now.primary?.title ?? "an unknown interface") : "No route to a network"]
+        var lines = [open ? "Connected by " + (now.physical?.title ?? "an unknown interface") : "No route to a network"]
         if let radio = now.radio {
             lines.append(
                 "Wi-Fi signal: \(radio.signal) dBm, \(radio.quality.lowercased()), \(Fmt.count(Int(radio.megabits))) Mbps, "
@@ -177,7 +177,7 @@ enum BridgeHost {
                     .joined(separator: "\n\n")
             }
         }
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1"
         return Bridge(
             version: version,
             tools: [

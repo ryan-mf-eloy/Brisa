@@ -258,18 +258,23 @@ struct StopButton: View {
     @State private var hovering = false
     var body: some View {
         let stuck = monitor.stubborn.contains(row.id)
-        if monitor.ending.contains(row.id) {
-            ProgressView().controlSize(.small)
-        } else if row.stop.allowed {
-            Button {
-                ask(stuck)
-            } label: {
-                Image(systemName: stuck ? "exclamationmark.octagon.fill" : "xmark.circle.fill")
-                    .font(.system(size: 15)).foregroundStyle(stuck ? Ink.gold : hovering ? Ink.pink : Ink.raised)
-                    .frame(width: 32, height: 32).contentShape(Rectangle())
-            }.buttonStyle(.plain).onHover { hovering = $0 }
-                .help(StopWords(row: row, force: stuck).title)
-                .accessibilityLabel(StopWords(row: row, force: stuck).verb + " " + row.name)
+        ZStack {
+            // Keeps the columns in line also where there is no button.
+            Color.clear.frame(width: 32, height: 32)
+            if monitor.ending.contains(row.id) {
+                ProgressView().controlSize(.small)
+            } else if row.stop.allowed {
+                Button {
+                    ask(stuck)
+                } label: {
+                    Image(systemName: stuck ? "exclamationmark.octagon.fill" : "xmark.circle.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(stuck ? Ink.gold : hovering ? Ink.pink : Ink.muted.opacity(0.55))
+                        .frame(width: 32, height: 32).contentShape(Rectangle())
+                }.buttonStyle(.plain).onHover { hovering = $0 }
+                    .help(StopWords(row: row, force: stuck).title)
+                    .accessibilityLabel(StopWords(row: row, force: stuck).verb + " " + row.name)
+            }
         }
     }
 }

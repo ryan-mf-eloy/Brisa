@@ -50,7 +50,7 @@ private struct NetworkStatus: View {
     let now: NetworkSnapshot
     private var open: Bool { route.state == .available }
     private var tunnel: Tunnel? { now.tunnels.first }
-    private var link: String { now.primary.map { $0.kind == .tunnel ? route.interface : $0.title } ?? route.interface }
+    private var link: String { now.physical?.title ?? route.interface }
 
     var body: some View {
         GeometryReader { geo in
@@ -61,7 +61,7 @@ private struct NetworkStatus: View {
                     let tips = route.state.guidance(expensive: route.costly, constrained: route.restricted, dns: route.dns)
                     ForEach(tips, id: \.self) { Note($0, symbol: "lightbulb", tint: Ink.gold) }
                     HStack(spacing: 16) {
-                        SpeedCard(traffic: network.traffic, primary: now.primary).entrance(2)
+                        SpeedCard(traffic: network.traffic, primary: now.physical).entrance(2)
                         AddressCard(now: now, tunnel: tunnel).frame(width: min(420, geo.size.width * 0.42)).entrance(3)
                     }.frame(height: tall ? 300 : 268)
                     HStack(spacing: 16) {
@@ -104,7 +104,7 @@ private struct NetworkStatus: View {
                     node("lock.shield.fill", tunnel.name ?? "VPN", open, tint: tunnel.whole ? Ink.violet : Ink.sky)
                     WindLink(open: open)
                 }
-                node(route.symbol, link, open)
+                node(now.physical?.kind.symbol ?? route.symbol, link, open)
                 WindLink(open: open)
                 node("globe", "Network", open)
             }.frame(maxWidth: .infinity).entrance(1)
@@ -232,8 +232,8 @@ private struct AddressCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Addresses").font(Face.text(14, .medium)).foregroundStyle(Ink.muted).padding(.bottom, 8)
-            AddressRow(name: "Local", value: first(now.primary, false))
-            AddressRow(name: "IPv6", value: first(now.primary, true))
+            AddressRow(name: "Local", value: first(now.physical, false))
+            AddressRow(name: "IPv6", value: first(now.physical, true))
             AddressRow(name: "Router", value: now.router)
             AddressRow(name: "DNS", value: now.dns.isEmpty ? nil : now.dns.prefix(2).joined(separator: ", "))
             if let tunnel { AddressRow(name: "VPN", value: first(tunnel.link, false) ?? first(tunnel.link, true)) }

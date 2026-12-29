@@ -248,9 +248,9 @@ struct AssistantView: View {
 
     private var note: String {
         switch guide {
-        case .claude: "The command is for Claude Code. The Claude app takes the second text in Settings, Developer."
-        case .chatgpt: "Needs the Codex command. The ChatGPT app shares the same list of tools."
-        case .gemini: "Needs the Gemini command, which Google keeps for some plans only."
+        case .claude: "For Claude Code. The Claude app takes the second text, in Settings › Developer."
+        case .chatgpt: "Needs Codex. The ChatGPT app shares its tools."
+        case .gemini: "Needs Gemini CLI, which Google keeps for some plans."
         }
     }
 

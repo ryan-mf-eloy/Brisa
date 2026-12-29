@@ -146,9 +146,9 @@ struct MenuPanel: View {
             open(.network)
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: tunnel == nil ? network.route?.symbol ?? "network" : "lock.shield.fill")
+                Image(systemName: tunnel == nil ? network.snapshot?.physical?.kind.symbol ?? "network" : "lock.shield.fill")
                     .font(.system(size: 14)).foregroundStyle(tunnel == nil ? Ink.mint : Ink.violet).frame(width: 22)
-                Text(tunnel.map { $0.name ?? "VPN on" } ?? network.snapshot?.primary?.title ?? "Offline")
+                Text(tunnel.map { $0.name ?? "VPN on" } ?? network.snapshot?.physical?.title ?? network.route?.interface ?? "Reading…")
                     .font(Face.text(13, .bold)).lineLimit(1)
                 Spacer(minLength: 4)
                 rate("arrow.down", speed?.down)
@@ -237,7 +237,7 @@ struct MenuPanel: View {
             if library.busy {
                 Fmt.items(library.status.visited)
             } else if ready != nil {
-                "You check before anything moves"
+                "You check before it goes"
             } else {
                 "The search only reads"
             }

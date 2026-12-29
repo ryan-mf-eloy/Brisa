@@ -108,4 +108,7 @@ jobs:
           DerivedData/Build/Products/Release/Brisa.app/Contents/MacOS/Brisa > release.log 2>&1 &
           APP=$!
           sleep 20
-          if kill -0 "$APP"; then kill "$APP"; echo "Open after 20 seconds"; else cat release.log; exit 1; fi
+          if kill -0 "$APP"; then
+            ps -o etime=,time=,%cpu=,rss= -p "$APP"
+            kill "$APP"; echo "Open after 20 seconds"
+          else cat release.log; exit 1; fi

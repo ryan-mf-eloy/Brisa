@@ -31,6 +31,7 @@ final class CleanupFlowTests: XCTestCase {
         app.buttons["nav-network"].click()
         burst(app, "04-network-arriving", count: 3)
         sleep(9)
+        XCTAssertFalse(app.staticTexts["Collecting samples"].exists, "Two readings are enough for a speed")
         // The public address is the only thing that needs a request. It is never asked by itself.
         XCTAssertTrue(app.buttons["public-address"].exists)
         capture(app, "04-network")
@@ -372,8 +373,9 @@ final class CleanupFlowTests: XCTestCase {
             try fm.setAttributes(
                 [.modificationDate: Date(timeIntervalSinceNow: -days * 86400)], ofItemAtPath: url.path)
         }
+        // The second one belongs to an app that the test machines have, to see its name and icon.
         let caches = [
-            "org.example.browser": [48, 21, 9, 4], "com.example.music": [30, 12], "com.example.editor.app": [6, 3],
+            "org.example.browser": [48, 21, 9, 4], "org.mozilla.firefox": [30, 12], "com.example.editor.app": [6, 3],
             "com.apple.example": [15],
         ]
         for (origin, sizes) in caches {

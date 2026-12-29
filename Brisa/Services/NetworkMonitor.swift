@@ -59,6 +59,23 @@ struct NetworkSnapshot: Sendable {
     /// Addresses the Mac uses now to go out.
     var outgoing = [String]()
     let time = Date()
+    /// The cable or the radio under everything. With a VPN on, macOS may give the tunnel as the main interface.
+    var physical: Connection? {
+        guard primary == nil || primary?.kind == .tunnel else { return primary }
+        return connections.filter { $0.usable && $0.kind < .tunnel }.min { $0.kind < $1.kind } ?? primary
+    }
+}
+
+extension Connection.Kind {
+    var symbol: String {
+        switch self {
+        case .wifi: "wifi"
+        case .wired: "cable.connector"
+        case .cellular: "antenna.radiowaves.left.and.right"
+        case .tunnel: "lock.shield.fill"
+        case .bridge, .other: "network"
+        }
+    }
 }
 
 protocol NetworkProviding: Sendable {
@@ -100,7 +117,9 @@ struct NetworkProbe: NetworkProviding {
 
     private static func samples() -> [ConnectionSample] {
         var list = [ConnectionSample](repeating: ConnectionSample(), count: 64)
-        return Array(list.prefix(Int(br_connections(&list, 64))))
+        // Counted first: in one expression, Swift would read the list before the function fills it.
+        let count = Int(br_connections(&list, 64))
+        return Array(list.prefix(count))
     }
 
     private static func addresses() -> [(String, String)] {
@@ -214,8 +233,8 @@ struct NetworkProbe: NetworkProviding {
         let old = snapshot
         snapshot = new
         // Another way out means another public address.
-        if old?.outgoing != new.outgoing || old?.primary?.id != new.primary?.id { outside = .unknown }
-        guard let link = new.primary, let last = old?.primary, let old,
+        if old?.outgoing != new.outgoing { outside = .unknown }
+        guard let link = new.physical, let last = old?.physical, let old,
             let value = Traffic(from: (last, old.time), to: (link, new.time)), new.time.timeIntervalSince(old.time) < 12
         else {
             traffic = []

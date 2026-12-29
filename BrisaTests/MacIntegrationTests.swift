@@ -143,6 +143,7 @@ final class MacIntegrationTests: XCTestCase {
         let main = try XCTUnwrap(field("interface"), route)
         let primary = try XCTUnwrap(now.primary)
         XCTAssertEqual(primary.id, main)
+        XCTAssertEqual(now.physical?.id, main)
         XCTAssertEqual(now.router, field("gateway"))
         XCTAssertTrue(now.outgoing.contains(where: primary.ipv4.contains))
         let details = try output("/sbin/ifconfig", [main])
@@ -158,6 +159,21 @@ final class MacIntegrationTests: XCTestCase {
         await monitor.update()
         XCTAssertEqual(monitor.traffic.count, 1)
         XCTAssertEqual(monitor.outside, .unknown, "Nothing is asked outside without a click")
+    }
+
+    /// With a VPN on, the tunnel is the main interface and the radio is still under it.
+    func testTheRadioStaysUnderAVPN() {
+        func link(_ id: String, _ kind: Connection.Kind, _ address: String) -> Connection {
+            Connection(id: id, title: id, kind: kind, ipv4: address.isEmpty ? [] : [address], ipv6: [], active: true)
+        }
+        var now = NetworkSnapshot()
+        let tunnel = link("utun4", .tunnel, "10.8.0.2")
+        now.connections = [link("en5", .wired, ""), tunnel, link("en0", .wifi, "192.168.0.9"), link("bridge0", .bridge, "192.168.2.1")]
+        now.primary = tunnel
+        XCTAssertEqual(now.physical?.id, "en0")
+        now.primary = now.connections[2]
+        XCTAssertEqual(now.physical?.id, "en0")
+        XCTAssertNil(NetworkSnapshot().physical)
     }
 
     private func output(_ path: String, _ arguments: [String]) throws -> String {
