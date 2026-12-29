@@ -179,8 +179,12 @@ struct CleanupView: View {
                         .disabled(!model.deep && model.chosen.isEmpty).accessibilityIdentifier("find-cleanup")
                     Button("Choose folders") { router.go(.storage) }.buttonStyle(ActionStyle())
                         .accessibilityIdentifier("go-storage")
-                    Button("Empty Trash…") { askBin = true }.buttonStyle(ActionStyle(quiet: true))
-                        .disabled(model.emptying).accessibilityIdentifier("empty-trash")
+                    // Nothing to offer when the Finder says that it is empty.
+                    if model.bin != 0 {
+                        Button(model.emptying ? "Emptying…" : "Empty Trash…") { askBin = true }
+                            .buttonStyle(ActionStyle(quiet: true)).disabled(model.emptying)
+                            .accessibilityIdentifier("empty-trash")
+                    }
                     InfoTip(
                         "The search only reads. Nothing comes selected, you check the list before anything moves, and what goes waits in the Trash."
                     )
@@ -190,7 +194,7 @@ struct CleanupView: View {
                 }
                 Spacer(minLength: 0)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                .modifier(EmptyBinAlert(shown: $askBin))
+                .modifier(EmptyBinAlert(shown: $askBin)).task { await model.countBin() }
         }
     }
 

@@ -227,6 +227,7 @@ Anthropic and Google do not let other apps use their plans, so in the chat they 
 | `top_processes` | The processes that use the most CPU or memory |
 | `temperature` | Each part, the fans and the heat level |
 | `network` | Connection, Wi-Fi signal and VPN, without addresses |
+| `security` | The protections of macOS and the result of the last malware scan |
 
 ### Keep it in the menu bar
 

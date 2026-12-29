@@ -62,6 +62,7 @@ struct Vault: Sendable {
     /// Path of Codex, and whether it is signed in with a ChatGPT account.
     private(set) var codex: String?
     private(set) var signedIn = false
+    private(set) var signing = false
     private(set) var ready = Set<ChatProvider>()
     private(set) var models = [ChatProvider: [String]]()
     private(set) var chosen = [ChatProvider: String]()
@@ -74,6 +75,7 @@ struct Vault: Sendable {
     private let store: UserDefaults?
     private let isolated: Bool
     private var work: Task<Void, Never>?
+    private var login: Task<Void, Never>?
 
     init(vault: Vault? = nil, store: UserDefaults? = nil, transport: Transport? = nil) {
         var test = false
@@ -139,6 +141,21 @@ struct Vault: Sendable {
         signedIn = answer.status == 0
         if signedIn { ready.insert(.plan) } else { ready.remove(.plan) }
     }
+
+    /// Codex opens the browser and does the whole sign-in by itself. Brisa only waits for it to finish.
+    func signIn() {
+        guard let codex, !signing else { return }
+        signing = true
+        problem = nil
+        login = Task {
+            let answer = await Command.run(codex, ["login"], environment: Self.surroundings(codex))
+            signing = false
+            guard !Task.isCancelled else { return }
+            await look()
+            if signedIn { use(.plan) } else if answer.status != 0 { problem = "The sign-in did not finish. Try again." }
+        }
+    }
+    func stopSigning() { login?.cancel() }
 
     /// Programs installed with npm need to find node, and an app does not get the PATH of the Terminal.
     private static func surroundings(_ program: String) -> [String: String] {
@@ -222,7 +239,7 @@ struct Vault: Sendable {
                 let answer = try await answer(provider, instructions, recent)
                 try Task.checkCancellation()
                 let (words, actions) = ChatAction.read(answer)
-                messages.append(ChatMessage(mine: false, text: words, actions: actions))
+                messages.append(ChatMessage(mine: false, text: Chat.readable(words), actions: actions))
             } catch {
                 // The question goes back to the field, so that nothing has to be typed again.
                 if messages.last?.mine == true { draft = messages.removeLast().text }
@@ -256,7 +273,7 @@ struct Vault: Sendable {
             codex, Chat.codexArguments, input: Chat.transcript(instructions, messages), folder: folder,
             environment: Self.surroundings(codex))
         try Task.checkCancellation()
-        return try Chat.codexAnswer(result.out)
+        return try Chat.codexAnswer(result.out, errors: result.error)
     }
 
     func stop() { work?.cancel() }

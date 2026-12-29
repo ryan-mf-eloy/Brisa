@@ -1,0 +1,68 @@
+import Foundation
+
+/// A file with others inside. Malware usually arrives in one of these, so the scan opens it in a folder of its own.
+public enum Parcel: Sendable, Equatable {
+    case archive, installer, image
+
+    /// Larger ones are left closed.
+    public static let largest: Int64 = 2_000_000_000
+    public static let mostFiles = 200_000
+    public static let mostBytes: Int64 = 8_000_000_000
+
+    public init?(_ path: String) {
+        switch (path as NSString).pathExtension.lowercased() {
+        case "zip", "tar", "tgz", "tbz", "tbz2", "txz", "7z", "rar", "xar", "cpio": self = .archive
+        case "gz", "bz2", "xz":
+            // Without a tar inside there is one file, which the rules of Apple do not look for.
+            guard ((path as NSString).deletingPathExtension as NSString).pathExtension.lowercased() == "tar" else { return nil }
+            self = .archive
+        case "pkg", "mpkg": self = .installer
+        case "dmg", "iso", "cdr": self = .image
+        default: return nil
+        }
+    }
+
+    /// How much is inside, from the list of the tool, before anything is written. A small file can hold a huge one.
+    public static func fits(_ list: String, room: Int64) -> Bool {
+        var files = 0
+        var bytes: Int64 = 0
+        for line in list.split(separator: "\n") {
+            let parts = line.split(separator: " ", maxSplits: 5, omittingEmptySubsequences: true)
+            guard parts.count > 5 else { continue }
+            files += 1
+            bytes += max(0, Int64(parts[4]) ?? 0)
+            if files > mostFiles || bytes > min(mostBytes, room / 2) { return false }
+        }
+        return files > 0
+    }
+}
+
+/// The protections that come with macOS, read from its own tools.
+public enum Shield: String, CaseIterable, Sendable, Identifiable {
+    case gatekeeper = "Gatekeeper"
+    case integrity = "System Integrity Protection"
+    case vault = "FileVault"
+    case firewall = "Firewall"
+    public var id: Self { self }
+
+    public var command: [String] {
+        switch self {
+        case .gatekeeper: ["/usr/sbin/spctl", "--status"]
+        case .integrity: ["/usr/bin/csrutil", "status"]
+        case .vault: ["/usr/bin/fdesetup", "status"]
+        case .firewall: ["/usr/libexec/ApplicationFirewall/socketfilterfw", "--getglobalstate"]
+        }
+    }
+    /// `nil` when the tool says something else, as in a custom configuration.
+    public func state(_ answer: String) -> Bool? {
+        let text = answer.lowercased()
+        switch self {
+        case .gatekeeper: return text.contains("assessments enabled") ? true : text.contains("assessments disabled") ? false : nil
+        case .integrity: return text.contains("status: enabled") ? true : text.contains("status: disabled") ? false : nil
+        case .vault: return text.contains("filevault is on") ? true : text.contains("filevault is off") ? false : nil
+        case .firewall:
+            if text.contains("state = 0") || text.contains("is disabled") { return false }
+            return text.contains("state = 1") || text.contains("state = 2") || text.contains("is enabled") ? true : nil
+        }
+    }
+}

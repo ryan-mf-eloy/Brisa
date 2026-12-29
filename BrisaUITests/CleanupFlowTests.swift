@@ -310,6 +310,11 @@ final class CleanupFlowTests: XCTestCase {
         // In two parts, so that this source is not taken for the file.
         let sample = ["X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-", "STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"].joined()
         try Data(sample.utf8).write(to: app.appendingPathComponent("Strange"))
+        let agents = home.appendingPathComponent("Library/LaunchAgents")
+        try fm.createDirectory(at: agents, withIntermediateDirectories: true)
+        let agent = ["Label": "org.example.updater", "ProgramArguments": ["/usr/bin/true"]] as [String: Any]
+        try PropertyListSerialization.data(fromPropertyList: agent, format: .xml, options: 0)
+            .write(to: agents.appendingPathComponent("org.example.updater.plist"))
         let brisa = launch(home)
         brisa.buttons["nav-shield"].click()
         XCTAssertTrue(brisa.buttons["scan-malware-quick"].waitForExistence(timeout: 5))
@@ -386,6 +391,13 @@ final class CleanupFlowTests: XCTestCase {
         sleep(1)
         capture(app, "75-chat-readings")
         app.typeKey(.escape, modifierFlags: [])
+        // Written by hand and sent with Return.
+        let answers = app.buttons.matching(NSPredicate(format: "label == 'Copy the answer'"))
+        XCTAssertEqual(answers.count, 1)
+        window.descendants(matching: .any)["chat-field"].firstMatch.click()
+        app.typeText("And the disk?\r")
+        sleep(4)
+        XCTAssertEqual(answers.count, 2)
         app.buttons["settings"].click()
         XCTAssertTrue(app.buttons["review-permissions"].waitForExistence(timeout: 5))
         app.buttons["review-permissions"].click()
@@ -393,6 +405,22 @@ final class CleanupFlowTests: XCTestCase {
         sleep(1)
         capture(app, "76-permissions")
         app.buttons["permissions-done"].click()
+        // The newer screens in the smallest window.
+        shrink(app)
+        capture(app, "80-chat-small")
+        app.buttons["Connect"].firstMatch.click()
+        sleep(1)
+        capture(app, "81-connect-small")
+        app.buttons["nav-network"].click()
+        sleep(1)
+        capture(app, "82-speed-small")
+        app.buttons["Block"].click()
+        sleep(1)
+        capture(app, "83-block-small")
+        app.buttons["nav-shield"].click()
+        XCTAssertTrue(app.buttons["scan-malware-quick"].waitForExistence(timeout: 10))
+        sleep(3)
+        capture(app, "84-security-small")
         app.terminate()
     }
 

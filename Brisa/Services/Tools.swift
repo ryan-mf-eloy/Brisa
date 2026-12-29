@@ -145,6 +145,15 @@ enum Finder {
         return path.hasPrefix("/") ? URL(fileURLWithPath: path) : nil
     }
 
+    /// How many items wait in the Trash. Only when the Finder already accepts Brisa, so it never opens a question.
+    static func count() async -> Int? {
+        await Task.detached(priority: .utility) {
+            guard Permissions.finder(ask: false) == .on else { return nil }
+            let answer = ask(["tell application \"Finder\" to return count items of trash"])
+            return Int(answer.out.trimmingCharacters(in: .whitespacesAndNewlines))
+        }.value
+    }
+
     static func empty() async -> Problem? {
         await Task.detached(priority: .userInitiated) {
             let answer = ask(emptying)
@@ -228,7 +237,7 @@ enum Administrator {
         return true
     }
 
-    private nonisolated static func finder(ask: Bool) -> State {
+    nonisolated static func finder(ask: Bool) -> State {
         let target = NSAppleEventDescriptor(bundleIdentifier: "com.apple.finder")
         guard let address = target.aeDesc else { return .ask }
         let status = AEDeterminePermissionToAutomateTarget(address, typeWildCard, typeWildCard, ask)

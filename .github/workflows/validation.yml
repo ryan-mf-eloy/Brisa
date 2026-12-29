@@ -33,7 +33,7 @@ jobs:
             | sed -E 's/^[a-zA-Z]+: //; s/"//g' | grep -vE '^(brisa|hw|com|org)\.' | sort -u > "$RUNNER_TEMP/symbols.txt"
           printf '%s\n' circle square doc shippingbox externaldrive macwindow gearshape sparkles globe laptopcomputer \
             wifi network exclamationmark checkmark archivebox folder display memorychip bolt fanblades \
-            shield number timer speedometer cpu trash internaldrive xmark >> "$RUNNER_TEMP/symbols.txt"
+            shield number flame timer speedometer cpu trash internaldrive xmark >> "$RUNNER_TEMP/symbols.txt"
           cat > "$RUNNER_TEMP/symbols.swift" <<'END'
           import AppKit
           var missing = [String]()
@@ -134,7 +134,7 @@ jobs:
           import json
           lines = [json.loads(line) for line in open('mcp.jsonl')]
           assert [line['id'] for line in lines] == [1, 2, 3], lines
-          assert len(lines[1]['result']['tools']) == 4
+          assert len(lines[1]['result']['tools']) == 5
           assert 'Highest memory' in lines[2]['result']['content'][0]['text']
           print('The assistant bridge answers')"
       - name: App in Release opens and stays open

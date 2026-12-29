@@ -85,6 +85,113 @@ final class ServiceTests: XCTestCase {
         XCTAssertFalse(guardian.busy)
     }
 
+    /// The three ways malware arrives, made with the tools of macOS. What is found belongs to the file the person knows.
+    func testArchivesInstallersAndImagesAreOpened() async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        let fm = f.fm
+        try f.dir("content/Tool")
+        let sample = ["X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-", "STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"].joined()
+        try f.file("content/Tool/payload", text: sample)
+        try f.file("content/readme.txt", text: "hello")
+        let content = f.folder + "/content"
+        func make(_ program: String, _ arguments: [String]) async {
+            let answer = await Command.run(program, arguments)
+            XCTAssertEqual(answer.status, 0, program + answer.error)
+        }
+        try fm.createDirectory(atPath: f.folder + "/in", withIntermediateDirectories: false)
+        await make("/usr/bin/ditto", ["-c", "-k", content, f.folder + "/in/a.zip"])
+        await make("/usr/bin/pkgbuild", ["--root", content, "--identifier", "org.brisa.test", "--install-location", "/tmp/x", f.folder + "/in/b.pkg"])
+        await make("/usr/bin/hdiutil", ["create", "-srcfolder", content, "-volname", "BrisaTest", "-format", "UDZO", f.folder + "/in/c.dmg"])
+        try Data("not an archive".utf8).write(to: URL(fileURLWithPath: f.folder + "/in/d.zip"))
+        let guardian = Guardian(home: f.home)
+        guardian.check([f.folder + "/in"])
+        try await wait { !guardian.busy }
+        XCTAssertNil(guardian.problem)
+        let found = guardian.findings.filter { $0.level == .malware }
+        XCTAssertEqual(found.map { ($0.path as NSString).lastPathComponent }, ["a.zip", "b.pkg", "c.dmg"])
+        XCTAssertTrue(found.allSatisfy { $0.reason.contains("payload") }, "\(found.map(\.reason))")
+        XCTAssertEqual(guardian.opened, 3)
+        XCTAssertGreaterThanOrEqual(guardian.count.unread, 1, "A file that does not open is told, not hidden")
+        let left = try fm.contentsOfDirectory(atPath: fm.temporaryDirectory.path).filter { $0.hasPrefix("Brisa-scan-") }
+        XCTAssertEqual(left, [], "Nothing stays behind")
+        let mounted = await Command.run("/sbin/mount", [])
+        XCTAssertFalse(mounted.out.contains("Brisa-scan-"))
+    }
+
+    /// Real apps of other companies, whole: the scan may not accuse them.
+    func testRealAppsAreClean() async throws {
+        let apps = ["/Applications/Firefox.app", "/Applications/Google Chrome.app"].filter { FileManager.default.fileExists(atPath: $0) }
+        guard !apps.isEmpty else { throw XCTSkip("No app of another company here") }
+        let guardian = Guardian(home: "/nowhere")
+        guardian.check(apps)
+        try await wait { !guardian.busy }
+        print("Checked \(apps.count) apps, \(guardian.count.seen) files, \(guardian.count.bytes / 1_000_000) MB in \(Date().timeIntervalSince(guardian.started)) s")
+        XCTAssertEqual(guardian.findings, [])
+        XCTAssertGreaterThan(guardian.count.read, 20)
+    }
+
+    func testProtectionsAreReadFromTheSystem() async {
+        let guardian = Guardian(home: "/nowhere")
+        await guardian.readShields()
+        print("Protections: \(guardian.shields)")
+        XCTAssertGreaterThanOrEqual(guardian.shields.count, 3)
+    }
+
+    // MARK: Cleaning with open apps and with the Finder
+
+    /// A cache of an app that is open: Brisa asks the app to quit, as with ⌘Q, and only then moves the files.
+    func testOpenAppIsAskedToQuitFirst() async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        let id = "com.apple.calculator"
+        func calculator() -> NSRunningApplication? {
+            NSRunningApplication.runningApplications(withBundleIdentifier: id).first { !$0.isTerminated }
+        }
+        NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Calculator.app"))
+        defer { _ = calculator()?.terminate() }
+        try await wait { calculator()?.isFinishedLaunching == true }
+        let cache = f.home + "/Library/Caches/" + id
+        try f.fm.createDirectory(atPath: cache, withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 20_000).write(to: URL(fileURLWithPath: cache + "/data"))
+        let model = LibraryModel(home: f.home)
+        let monitor = Monitor()
+        model.scan()
+        try await wait { !model.busy }
+        var query = Query()
+        query.tier = .check
+        query.category = .cache
+        await model.markAll(query)
+        XCTAssertEqual(model.selected.values.map(\.care), [.open])
+        XCTAssertEqual(AppPolicy.holders(of: Array(model.selected.values)).compactMap(\.bundleIdentifier), [id])
+        model.clean(try XCTUnwrap(model.review()), appsConfirmed: false, monitor: monitor)
+        try await wait { !model.cleaning && !model.report.isEmpty }
+        XCTAssertNil(calculator())
+        XCTAssertEqual(model.report.map(\.failure), [nil])
+        XCTAssertFalse(f.fm.fileExists(atPath: cache + "/data"))
+        model.restore(Set(model.report.map(\.id)), monitor: monitor)
+        try await wait { !model.restoring }
+        XCTAssertTrue(f.fm.fileExists(atPath: cache + "/data"))
+    }
+
+    /// The way used for apps of the administrator. The file comes back, and nothing in the Trash is erased.
+    func testFinderMovesOneItem() async throws {
+        let allowed = await Task.detached { Permissions.finder(ask: false) }.value
+        guard allowed == .on else { throw XCTSkip("This machine did not allow the Finder") }
+        let f = try Fixture()
+        defer { f.clean() }
+        let name = "Brisa's “odd” \(UUID().uuidString).txt"
+        try f.file(name, text: "x")
+        let path = f.folder + "/" + name
+        let moved = try await Task.detached { try Finder.trash(URL(fileURLWithPath: path)) }.value
+        XCTAssertFalse(f.fm.fileExists(atPath: path))
+        let place = try XCTUnwrap(moved)
+        XCTAssertTrue(place.path.contains("/.Trash/"), place.path)
+        let count = await Finder.count()
+        XCTAssertGreaterThan(try XCTUnwrap(count), 0)
+        try f.fm.moveItem(at: place, to: URL(fileURLWithPath: path))
+    }
+
     // MARK: Connections
 
     func testOneClickWritesAndTakesOut() async throws {
@@ -114,6 +221,17 @@ final class ServiceTests: XCTestCase {
     }
 
     // MARK: Chat
+
+    func testKeychainKeepsAndForgets() {
+        let name = "test-" + UUID().uuidString
+        defer { _ = Vault.keychain.write(name, nil) }
+        XCTAssertNil(Vault.keychain.read(name))
+        XCTAssertTrue(Vault.keychain.write(name, "one"))
+        XCTAssertTrue(Vault.keychain.write(name, "two"))
+        XCTAssertEqual(Vault.keychain.read(name), "two")
+        XCTAssertTrue(Vault.keychain.write(name, nil))
+        XCTAssertNil(Vault.keychain.read(name))
+    }
 
     func testChatKeepsTheKeyApartAndSendsTheReadings() async throws {
         let vault = Vault.memory()

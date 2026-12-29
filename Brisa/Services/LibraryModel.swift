@@ -151,6 +151,8 @@ final class LibraryModel {
     private(set) var emptied = false
     private(set) var emptying = false
     var emptyProblem: String?
+    /// Items in the Trash, when the Finder may tell.
+    private(set) var bin: Int?
     var scanID = UUID()
     private var task: Task<Void, Never>?
     private var cleanup: Task<[Outcome], Never>?
@@ -430,6 +432,7 @@ final class LibraryModel {
             reset()
             report = result
             await monitor.refreshVolume()
+            await countBin()
         }
     }
 
@@ -461,8 +464,10 @@ final class LibraryModel {
             emptyProblem = problem?.text
             emptied = problem == nil
             await monitor.refreshVolume()
+            await countBin()
         }
     }
+    func countBin() async { if !isolated { bin = await Finder.count() } }
 
     /// What is left of the shortest time the progress stays on screen.
     private static func shortest(_ spent: Duration) -> Duration? {

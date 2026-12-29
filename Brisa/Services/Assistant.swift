@@ -24,6 +24,9 @@ enum Machine {
     let heat: HeatMonitor
     let network: NetworkMonitor
     var library: LibraryModel?
+    var guardian: Guardian?
+    var speed: SpeedTest?
+    var blocker: Blocker?
 
     func lines(_ subject: ReadingKind) -> [String] {
         switch subject {
@@ -43,6 +46,7 @@ enum Machine {
             return lines
         case .cleanup: return cleanup
         case .network: return connection
+        case .security: return guardian?.summary ?? []
         }
     }
 
@@ -140,6 +144,13 @@ enum Machine {
             if route.costly { lines.append("macOS treats this network as metered") }
             if route.restricted { lines.append("Low Data Mode is on") }
         }
+        if let last = speed?.last {
+            let delay = last.latency.map { ", response \(Int($0.rounded())) ms" } ?? ""
+            lines.append("Last speed test, \(Fmt.date(last.date)): \(Fmt.megabits(last.down)) down, \(Fmt.megabits(last.up)) up\(delay)")
+        }
+        if let blocked = blocker?.current, !blocked.isEmpty {
+            lines.append("Blocked by Brisa: \(blocked.sites.count) sites and \(blocked.addresses.count) addresses")
+        }
         return lines
     }
 }
@@ -162,7 +173,9 @@ enum BridgeHost {
         let monitor = Monitor()
         let heat = HeatMonitor()
         let network = NetworkMonitor()
-        let reader = Reader(monitor: monitor, heat: heat, network: network)
+        let guardian = Guardian()
+        let reader = Reader(
+            monitor: monitor, heat: heat, network: network, guardian: guardian, speed: SpeedTest(), blocker: Blocker())
         // CPU and traffic are differences between two readings.
         @Sendable func fresh(processes: Bool = false) async {
             for pass in 0..<2 {
@@ -214,6 +227,13 @@ enum BridgeHost {
                     try? await Task.sleep(for: .milliseconds(1200))
                     await network.update()
                     return await text([.network])
+                },
+                .init(
+                    "security", title: "Security",
+                    about: "Which protections of macOS are on, and what the last malware scan of Brisa found."
+                ) { _ in
+                    await guardian.readShields()
+                    return await text([.security])
                 },
             ])
     }

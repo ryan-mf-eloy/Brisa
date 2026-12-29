@@ -61,7 +61,8 @@ final class ReachTests: XCTestCase {
         let text = try String(contentsOfFile: hosts, encoding: .utf8)
         XCTAssertTrue(text.hasPrefix(original + "\n"))
         XCTAssertTrue(text.contains("\n0.0.0.0 www.example.com\n:: www.example.com\n"))
-        XCTAssertFalse(text.contains("www.news.site.org"))
+        XCTAssertTrue(text.contains("\n0.0.0.0 m.example.com\n"))
+        XCTAssertTrue(text.contains("\n# site example.com\n"))
         XCTAssertEqual(text.components(separatedBy: BlockPlan.begin).count, 2)
         let daemon = try XCTUnwrap(f.fm.contents(atPath: f.home + "/daemon.plist"))
         let property = try PropertyListSerialization.propertyList(from: daemon, format: nil) as? [String: Any]
@@ -164,6 +165,19 @@ final class ReachTests: XCTestCase {
         XCTAssertThrowsError(try answer(.gemini, #"[{"error":{"message":"bad key"}}]"#, 401)) {
             XCTAssertTrue(($0 as? Chat.Failure)?.text.contains("did not accept the key") == true)
         }
+        // The words each company really uses for a wrong key and for an empty account.
+        for (provider, status, text) in [
+            (ChatProvider.gemini, 400, #"{"error":{"code":400,"message":"Please pass a valid API key","status":"INVALID_ARGUMENT"}}"#),
+            (.openai, 401, #"{"error":{"message":"Incorrect API key provided: k.","code":"invalid_api_key"}}"#),
+            (.claude, 401, #"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#),
+        ] {
+            XCTAssertThrowsError(try answer(provider, text, status)) {
+                XCTAssertTrue(($0 as? Chat.Failure)?.text.contains("did not accept the key") == true, provider.rawValue)
+            }
+        }
+        XCTAssertThrowsError(try answer(.claude, #"{"error":{"message":"Your credit balance is too low"}}"#, 400)) {
+            XCTAssertTrue(($0 as? Chat.Failure)?.text.contains("no credit left") == true)
+        }
         XCTAssertThrowsError(try answer(.openai, #"{"error":{"message":"No credit"}}"#, 429)) {
             XCTAssertTrue(($0 as? Chat.Failure)?.text.hasSuffix("No credit") == true)
         }
@@ -172,7 +186,7 @@ final class ReachTests: XCTestCase {
     func testModelsComeFromTheAccount() throws {
         let claude = #"{"data":[{"id":"claude-sonnet-9"},{"id":"claude-opus-9"},{"id":"claude-opus-8"}]}"#
         XCTAssertEqual(try Chat.models(.claude, status: 200, data: Data(claude.utf8)).first, "claude-opus-9")
-        let openai = #"{"data":[{"id":"gpt-8","created":1},{"id":"gpt-9","created":2},{"id":"gpt-image-9","created":3},{"id":"whisper","created":4}]}"#
+        let openai = #"{"data":[{"id":"gpt-8","created":1},{"id":"gpt-9","created":2},{"id":"gpt-9-2026-11-02","created":3},{"id":"gpt-image-9","created":3},{"id":"whisper","created":4}]}"#
         let list = try Chat.models(.openai, status: 200, data: Data(openai.utf8))
         XCTAssertEqual(list.all, ["gpt-9", "gpt-8"])
         let gemini = #"{"data":[{"id":"models/gemini-8-flash"},{"id":"models/gemini-9-flash"},{"id":"models/gemini-9-flash-lite"},{"id":"models/text-embedding"}]}"#
@@ -206,8 +220,34 @@ final class ReachTests: XCTestCase {
             XCTAssertEqual(($0 as? Chat.Failure)?.text, "Codex stopped. limit")
         }
         XCTAssertThrowsError(try Chat.codexAnswer(""))
+        // As the tool writes it, version 0.180, without an account.
+        XCTAssertThrowsError(try Chat.codexAnswer("", errors: "WARNING: x\nError: Not logged in. Run `codex login` or set CODEX_API_KEY.\n")) {
+            XCTAssertTrue(($0 as? Chat.Failure)?.text.contains("Sign in") == true)
+        }
+        XCTAssertThrowsError(try Chat.codexAnswer("", errors: "Error: unexpected argument '--x' found")) {
+            XCTAssertEqual(($0 as? Chat.Failure)?.text, "Codex stopped. unexpected argument '--x' found")
+        }
         XCTAssertTrue(Chat.codexArguments.contains("read-only"))
         XCTAssertTrue(Chat.transcript("Rules", [ChatMessage(mine: true, text: "Hi")]).hasSuffix("Person: Hi"))
+    }
+
+    func testAnswersBecomeReadable() {
+        let answer = "## Summary\n\n- **CPU**: fine\n  * inner\n1. First\n```bash\n- kept\n```\n---\n#1 process"
+        XCTAssertEqual(
+            Chat.readable(answer), "**Summary**\n\n•  **CPU**: fine\n   •  inner\n1. First\n- kept\n\n#1 process")
+    }
+
+    func testKnownSitesBringTheirOtherDoors() throws {
+        var list = BlockList()
+        for site in ["youtube.com", "news.example.co.uk", "x.com", "twitter.com"] { try list.add(site) }
+        let hosts = list.hosts
+        XCTAssertTrue(Set(["youtu.be", "m.youtube.com", "www.news.example.co.uk", "mobile.twitter.com"]).isSubset(of: hosts))
+        XCTAssertEqual(Set(hosts).count, hosts.count, "Each name only once")
+        // Everything written by Brisa has to pass the same check as what the person writes.
+        for host in hosts {
+            var one = BlockList()
+            XCTAssertNoThrow(try one.add(host), host)
+        }
     }
 
     // MARK: Speed

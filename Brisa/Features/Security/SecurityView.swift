@@ -43,7 +43,14 @@ struct SecurityView: View {
             }
         }
         .padding(.horizontal, 32).padding(.bottom, 24)
-        .task { await guardian.prepare() }
+        .task {
+            await guardian.prepare()
+            await guardian.readShields()
+        }
+        // The person may come back from System Settings.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await guardian.readShields() }
+        }
         .dropDestination(for: URL.self) { urls, _ in
             guard !guardian.busy else { return false }
             guardian.check(urls.map(\.path))
@@ -59,7 +66,9 @@ struct SecurityView: View {
             Button("Cancel", role: .cancel) {}
             Button("Move to Trash", role: .destructive) { guardian.remove(finding) }
         } message: { finding in
-            Text(Fmt.path(Guardian.target(finding), home: library.home) + "\n\nIt stays in the Trash until you empty it.")
+            Text(
+                Fmt.path(Guardian.target(finding), home: library.home) + "\n\nIt stays in the Trash until you empty it."
+                    + (finding.path.contains("/Library/Launch") ? " Restart the Mac to end what it already opened." : ""))
         }
     }
 
@@ -69,7 +78,7 @@ struct SecurityView: View {
             text += library.version.map { ", version \($0)" } ?? ""
             if library.rules.skipped > 0 { text += ". \(library.rules.skipped) of them could not be used" }
         }
-        text += ". It also looks at who signed each app and at what opens by itself. "
+        text += ". It opens archives, installers and disk images that you choose or keep in Downloads and on the Desktop, looks at who signed each app and at what opens by itself. "
         text += guardian.clam == nil ? "With ClamAV installed, chosen items are checked by it too. " : "ClamAV also checks the items you choose. "
         return text + "Nothing leaves the Mac. A clean result means that nothing known was found, not that the Mac is proven safe."
     }
@@ -81,7 +90,7 @@ struct SecurityView: View {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 14) {
                     card("bolt", "Quick scan", "Apps, downloads and startup", "quick") { guardian.quick() }.entrance()
-                    card("internaldrive", "Full scan", "All your files and apps", "full") { guardian.full() }.entrance(1)
+                    card("internaldrive", "Full scan", "All your files and apps", "full") { guardian.full(everything: permissions.disk == .on) }.entrance(1)
                     card("doc.viewfinder", "Choose…", "An app, a folder or a file", "choose") { guardian.choose() }.entrance(2)
                 }
                 HStack(spacing: 18) {
@@ -99,7 +108,8 @@ struct SecurityView: View {
                             .help("Without full access, macOS hides some folders from the scan")
                     }
                 }.padding(.horizontal, 4).frame(height: 24).entrance(3)
-                opening.entrance(4)
+                protections.entrance(4)
+                opening.entrance(5)
             }
         }.scrollIndicators(.never)
     }
@@ -107,6 +117,40 @@ struct SecurityView: View {
     private func card(_ symbol: String, _ title: String, _ text: String, _ id: String, _ run: @escaping () -> Void) -> some View {
         ChoiceCard(symbol: symbol, title: title, text: text, active: false, choose: run)
             .accessibilityIdentifier("scan-malware-" + id)
+    }
+
+    /// The doors that macOS itself keeps. Brisa only reads them.
+    private var protections: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Text("Protections of macOS").sectionTitle()
+                InfoTip(
+                    "Gatekeeper checks new apps. System Integrity Protection keeps macOS from being changed. FileVault locks the disk with your password. The Firewall refuses connections that come from outside.")
+                Spacer()
+                Button("Privacy & Security") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension") { NSWorkspace.shared.open(url) }
+                }.buttonStyle(LinkStyle())
+            }.padding(.horizontal, 10)
+            HStack(spacing: 10) { ForEach(Shield.allCases) { shield in cell(shield) } }
+        }.padding(14).card()
+    }
+
+    private func cell(_ shield: Shield) -> some View {
+        let on = guardian.shields[shield]
+        let color: Color = on == nil ? Ink.muted : on == true ? Ink.mint : Ink.gold
+        let word = on == nil ? "Unknown" : on == true ? "On" : "Off"
+        return HStack(spacing: 10) {
+            Image(systemName: shield.symbol).font(.system(size: 14, weight: .semibold)).foregroundStyle(color)
+                .frame(width: 34, height: 34).background(Ink.track, in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(shield == .integrity ? "System Integrity" : shield.rawValue).font(Face.text(13, .bold)).lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Text(word).font(Face.text(12)).foregroundStyle(color)
+            }
+            Spacer(minLength: 0)
+        }.padding(.horizontal, 10).frame(maxWidth: .infinity).frame(height: 52)
+            .accessibilityElement(children: .ignore).accessibilityLabel(shield.rawValue).accessibilityValue(word)
+            .accessibilityIdentifier("shield-\(shield)")
     }
 
     /// Where unwanted programs like to live. Seeing the list already helps.
@@ -215,10 +259,17 @@ struct SecurityView: View {
                 HStack(spacing: 22) {
                     Fact("Files", Fmt.count(count.seen))
                     Fact("Read", Fmt.bytes(count.bytes))
+                    if guardian.opened > 0 { Fact("Opened", Fmt.count(guardian.opened)) }
                     if count.unread > 0 { Fact("Not read", Fmt.count(count.unread), tint: Ink.gold) }
                     if guardian.usedClam { Fact("With", "ClamAV", tint: Ink.sky) }
                 }
             }.lineLimit(1).padding(.top, 6)
+            if guardian.partial {
+                HStack(spacing: 10) {
+                    Note("Mail, Messages, Photos and data of other apps were left out. macOS only shows them with full access.", symbol: "hand.raised", tint: Ink.gold)
+                    Button("Give more access") { router.permissions = true }.buttonStyle(LinkStyle())
+                }
+            }
             if guardian.findings.isEmpty {
                 EmptyPane(
                     symbol: guardian.stopped ? "stop.circle" : "checkmark.shield",
@@ -273,5 +324,16 @@ struct SecurityView: View {
                 .accessibilityLabel("Move \(finding.name) to Trash")
         }.padding(.horizontal, 12).frame(height: 56).rowSurface().help(finding.path)
             .accessibilityElement(children: .contain)
+    }
+}
+
+extension Shield {
+    var symbol: String {
+        switch self {
+        case .gatekeeper: "checkmark.shield"
+        case .integrity: "lock.shield"
+        case .vault: "externaldrive.badge.checkmark"
+        case .firewall: "flame"
+        }
     }
 }

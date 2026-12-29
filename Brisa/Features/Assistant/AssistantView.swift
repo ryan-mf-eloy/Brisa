@@ -80,6 +80,9 @@ struct ShareView: View {
     @Environment(HeatMonitor.self) private var heat
     @Environment(NetworkMonitor.self) private var network
     @Environment(LibraryModel.self) private var library
+    @Environment(Guardian.self) private var guardian
+    @Environment(SpeedTest.self) private var speed
+    @Environment(Blocker.self) private var blocker
     @Environment(Router.self) private var router
     @Environment(\.still) private var still
     @State private var question = ""
@@ -88,7 +91,9 @@ struct ShareView: View {
     @State private var copied: String?
 
     private var text: String {
-        let reader = Reader(monitor: monitor, heat: heat, network: network, library: library)
+        let reader = Reader(
+            monitor: monitor, heat: heat, network: network, library: library, guardian: guardian, speed: speed,
+            blocker: blocker)
         return Briefing.compose(
             question: question,
             facts: ReadingKind.allCases.filter(subjects.contains).map { (subject: $0, lines: reader.lines($0)) },

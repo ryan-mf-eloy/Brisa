@@ -40,7 +40,7 @@ struct BlockView: View {
                 Button("Add", action: add).buttonStyle(ActionStyle()).disabled(blocker.draft.isEmpty)
                     .accessibilityIdentifier("block-add")
                 InfoTip(
-                    "Works for every app and browser on this Mac. A site covers its name and “www”, not other names of the same company. iCloud Private Relay, a VPN or a proxy may go around it."
+                    "Works for every app and browser on this Mac. A site covers its usual names, like “www” and “m”, and the ones known for popular sites. It may cover others only if you add them. iCloud Private Relay, a VPN or a proxy may go around it. If a site is still open after you apply, quit the browser and open it again."
                 )
             }.entrance()
             if let problem = blocker.problem {
@@ -77,19 +77,24 @@ struct BlockView: View {
             }.padding(.horizontal, 10)
             ScrollView {
                 LazyVStack(spacing: 2) {
-                    ForEach(all, id: \.self) { row($0, now: current.contains($0), next: wanted.contains($0)) }
+                    ForEach(all, id: \.self) { row($0, site: title == "Sites", now: current.contains($0), next: wanted.contains($0)) }
                 }
             }
         }.padding(12).padding(.top, 4).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).card()
     }
 
-    private func row(_ entry: String, now: Bool, next: Bool) -> some View {
+    private func row(_ entry: String, site: Bool, now: Bool, next: Bool) -> some View {
         let state = next ? (now ? "Blocked" : "Will be blocked") : "Will open again"
         let color = next ? (now ? Ink.coral : Ink.gold) : Ink.mint
         return HStack(spacing: 10) {
             Circle().fill(color).frame(width: 8, height: 8)
             Text(entry).font(Face.text(14, .bold)).strikethrough(!next, color: Ink.muted).lineLimit(1).truncationMode(.middle)
                 .help(entry)
+            if site {
+                let others = BlockList.others(entry)
+                Text("+\(others.count)").secondaryText(12).monospacedDigit().help("Also " + others.joined(separator: ", "))
+                    .accessibilityLabel("and \(others.count) related names")
+            }
             Spacer(minLength: 6)
             Text(state).secondaryText(12)
             Button {

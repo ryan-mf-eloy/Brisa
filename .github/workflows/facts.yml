@@ -1,0 +1,36 @@
+name: Facts
+
+# Temporary: real assistants open the real app. Removed before the pull request.
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  assistants:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -o pipefail
+          xcodebuild -project Brisa.xcodeproj -scheme Brisa -configuration Release -destination 'platform=macOS' \
+            -derivedDataPath DerivedData ONLY_ACTIVE_ARCH=YES build | grep --line-buffered -E 'error:|\*\* '
+          mkdir -p ~/Applications && cp -R DerivedData/Build/Products/Release/Brisa.app ~/Applications/
+      - run: npm install --silent --global @anthropic-ai/claude-code @google/gemini-cli @openai/codex
+      - run: |
+          B=~/Applications/Brisa.app/Contents/MacOS/Brisa
+          mkdir -p ~/work && cd ~/work
+          claude mcp add --transport stdio --scope user brisa -- "$B" mcp
+          python3 - <<'P'
+          import json,os
+          h=os.path.expanduser('~'); w=h+'/work'
+          d=json.load(open(h+'/.claude.json')); d.setdefault('projects',{}).setdefault(w,{})['hasTrustDialogAccepted']=True
+          json.dump(d,open(h+'/.claude.json','w')); print(d['mcpServers'])
+          os.makedirs(h+'/.gemini',exist_ok=True); json.dump({w:'TRUST_FOLDER'},open(h+'/.gemini/trustedFolders.json','w'))
+          P
+          claude mcp list
+          gemini mcp add -s user brisa "$B" mcp; cat ~/.gemini/settings.json
+          gemini mcp list
+          codex mcp add brisa -- "$B" mcp; cat ~/.codex/config.toml; codex mcp list
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"security","arguments":{}}}' '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"mac_overview","arguments":{}}}' | "$B" mcp

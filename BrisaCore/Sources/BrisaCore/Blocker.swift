@@ -57,8 +57,33 @@ public struct BlockList: Sendable, Equatable {
         return String(host)
     }
 
-    /// Names in the file of hosts. It has no wildcards, so the usual "www" goes along.
-    var hosts: [String] { sites.flatMap { $0.split(separator: ".").count == 2 ? [$0, "www." + $0] : [$0] } }
+    /// Names in the file of hosts. It has no wildcards, so the other doors of the same site go along: the usual ones,
+    /// and the ones known for the sites people block the most.
+    var hosts: [String] {
+        var seen = Set<String>()
+        return sites.flatMap { [$0] + Self.others($0) }.filter { seen.insert($0).inserted }
+    }
+
+    public static func others(_ site: String) -> [String] {
+        let usual = ["www.", "m.", "mobile.", "web.", "app.", "login."]
+        let known: [String: [String]] = [
+            "youtube.com": ["youtu.be", "music.youtube.com", "youtubei.googleapis.com", "youtube-nocookie.com", "www.youtube-nocookie.com"],
+            "facebook.com": ["fb.com", "www.fb.com", "messenger.com", "www.messenger.com", "static.xx.fbcdn.net", "graph.facebook.com"],
+            "instagram.com": ["i.instagram.com", "graph.instagram.com", "static.cdninstagram.com"],
+            "tiktok.com": ["vm.tiktok.com", "webcast.tiktok.com", "v16-webapp.tiktok.com"],
+            "x.com": ["twitter.com", "www.twitter.com", "mobile.twitter.com", "api.x.com", "abs.twimg.com"],
+            "twitter.com": ["x.com", "www.x.com", "api.x.com", "abs.twimg.com"],
+            "reddit.com": ["old.reddit.com", "new.reddit.com", "oauth.reddit.com", "redd.it", "www.redditstatic.com"],
+            "netflix.com": ["api-global.netflix.com", "assets.nflxext.com"],
+            "whatsapp.com": ["whatsapp.net", "static.whatsapp.net", "wa.me"],
+            "discord.com": ["discordapp.com", "gateway.discord.gg", "discord.gg", "cdn.discordapp.com"],
+            "twitch.tv": ["static.twitchcdn.net", "gql.twitch.tv", "player.twitch.tv"],
+            "linkedin.com": ["static.licdn.com"], "pinterest.com": ["pin.it", "i.pinimg.com"],
+            "telegram.org": ["t.me", "web.telegram.org"],
+        ]
+        guard site.split(separator: ".").count == 2 || known[site] != nil else { return ["www." + site] }
+        return usual.map { $0 + site } + (known[site] ?? [])
+    }
 }
 
 /// One address or a range, as in 203.0.113.0/24.
@@ -125,6 +150,7 @@ public struct BlockPlan: Sendable {
     public static let anchor = "com.apple/org.brisa.blocker"
     static let begin = "# Brisa blocked sites, begin"
     static let end = "# Brisa blocked sites, end"
+    static let mark = "# site "
     let hosts, rules, daemon: String
     public let live: Bool
 
@@ -149,9 +175,8 @@ public struct BlockPlan: Sendable {
         for line in text.split(separator: "\n") {
             if line == Self.begin { inside = true }
             if line == Self.end { inside = false }
-            guard inside, line.hasPrefix("0.0.0.0 ") else { continue }
-            let name = String(line.dropFirst(8))
-            if !(name.hasPrefix("www.") && sites.contains(String(name.dropFirst(4)))) { sites.append(name) }
+            // Only the names the person wrote. The ones that go along are below each of them.
+            if inside, line.hasPrefix(Self.mark) { sites.append(String(line.dropFirst(Self.mark.count))) }
         }
         let firewall = (try? String(contentsOfFile: rules, encoding: .utf8)) ?? ""
         let start = "block drop quick from any to "
@@ -173,7 +198,8 @@ public struct BlockPlan: Sendable {
             "awk -v b=\"$B\" -v e=\"$E\" '$0==b{s=1} !s{print} $0==e{s=0}' \"$H\" > \"$T\"",
         ]
         if !list.sites.isEmpty {
-            let entries = [Self.begin] + list.hosts.flatMap { ["0.0.0.0 " + $0, ":: " + $0] } + [Self.end]
+            let entries = [Self.begin] + list.sites.map { Self.mark + $0 }
+                + list.hosts.flatMap { ["0.0.0.0 " + $0, ":: " + $0] } + [Self.end]
             lines.append("[ -z \"$(tail -c 1 \"$T\")\" ] || echo >> \"$T\"")
             lines.append("cat >> \"$T\" <<'BRISA'\n" + entries.joined(separator: "\n") + "\nBRISA")
         }

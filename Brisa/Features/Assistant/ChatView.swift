@@ -10,23 +10,23 @@ struct ChatView: View {
     @Environment(LibraryModel.self) private var library
     @Environment(Blocker.self) private var blocker
     @Environment(SpeedTest.self) private var speed
+    @Environment(Guardian.self) private var guardian
     @Environment(Router.self) private var router
     @Environment(\.still) private var still
     @State private var choosing = false
     @State private var showsReadings = false
     @State private var subjects = Set(ReadingKind.allCases)
     @State private var ending: ProcessRow?
+    @State private var copied: UUID?
     @FocusState private var typing: Bool
 
     private var readings: String {
-        let reader = Reader(monitor: monitor, heat: heat, network: network, library: library)
-        var text = Briefing.readings(
+        let reader = Reader(
+            monitor: monitor, heat: heat, network: network, library: library, guardian: guardian, speed: speed,
+            blocker: blocker)
+        return Briefing.readings(
             ReadingKind.allCases.filter(subjects.contains).map { (subject: $0, lines: reader.lines($0)) },
             home: NSHomeDirectory(), user: NSUserName())
-        if subjects.contains(.network), let last = speed.last {
-            text += "\n- Last speed test: \(Fmt.megabits(last.down)) down, \(Fmt.megabits(last.up)) up"
-        }
-        return text
     }
 
     var body: some View {
@@ -43,7 +43,10 @@ struct ChatView: View {
                 }
             }
         }
-        .task { await talk.look() }
+        .task {
+            await talk.look()
+            if guardian.shields.isEmpty { await guardian.readShields() }
+        }
         .task(id: talk.provider) { await talk.loadModels() }
         .alert(
             "Quit \(ending?.name ?? "")?", isPresented: Binding(get: { ending != nil }, set: { if !$0 { ending = nil } }),
@@ -129,9 +132,25 @@ struct ChatView: View {
                             }
                         }
                     }
+                    Button {
+                        copy(message)
+                    } label: {
+                        Label(copied == message.id ? "Copied" : "Copy", systemImage: copied == message.id ? "checkmark" : "doc.on.doc")
+                            .font(Face.text(12)).foregroundStyle(copied == message.id ? Ink.mint : Ink.muted).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel("Copy the answer")
                 }.padding(.top, 5)
                 Spacer(minLength: 40)
             }
+        }
+    }
+
+    private func copy(_ message: ChatMessage) {
+        NSPasteboard.general.clearContents()
+        guard NSPasteboard.general.setString(message.text.replacingOccurrences(of: "**", with: ""), forType: .string) else { return }
+        copied = message.id
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if copied == message.id { copied = nil }
         }
     }
 
@@ -346,7 +365,8 @@ private struct ChatSetup: View {
         if talk.provider == item { return "In use" }
         if talk.ready.contains(item) { return "Ready" }
         guard item == .plan else { return "With an API key, billed by use" }
-        return talk.codex == nil ? "Needs Codex, from OpenAI, on this Mac" : "Codex is here. Sign in to it with ChatGPT"
+        if talk.signing { return "Finish the sign-in in the browser" }
+        return talk.codex == nil ? "Needs Codex, from OpenAI, on this Mac" : "Codex is here. Sign in once with ChatGPT"
     }
 
     @ViewBuilder private func actions(_ item: ChatProvider) -> some View {
@@ -361,14 +381,15 @@ private struct ChatSetup: View {
             }.buttonStyle(ActionStyle(primary: true)).accessibilityLabel("Use " + item.rawValue)
         } else if item == .plan {
             if talk.codex == nil {
+                Button("Look again") { Task { await talk.look() } }.buttonStyle(ActionStyle(quiet: true))
                 Button("Get Codex") { NSWorkspace.shared.open(URL(string: "https://openai.com/codex/")!) }.buttonStyle(ActionStyle())
+            } else if talk.signing {
+                ProgressView().controlSize(.small)
+                Button("Cancel") { talk.stopSigning() }.buttonStyle(ActionStyle(quiet: true))
             } else {
-                Button("Copy “codex login”") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString("codex login", forType: .string)
-                }.buttonStyle(ActionStyle(quiet: true)).help("Run it in Terminal")
+                Button("Sign in") { talk.signIn() }.buttonStyle(ActionStyle(primary: true))
+                    .accessibilityLabel("Sign in to Codex with ChatGPT")
             }
-            Button("Look again") { Task { await talk.look() } }.buttonStyle(ActionStyle(quiet: true))
         } else {
             Button(open == item ? "Close" : "Add key") {
                 key = ""

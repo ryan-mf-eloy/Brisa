@@ -331,7 +331,9 @@ struct EmptyBinAlert: ViewModifier {
             Button("Cancel", role: .cancel) {}
             Button("Erase everything", role: .destructive) { model.emptyBin(monitor: monitor) }
         } message: {
-            Text("Everything in the Trash is erased for good, including what was there before. You cannot undo this.")
+            Text(
+                (model.bin.map { "\(Fmt.items($0)) will be erased" } ?? "Everything in the Trash will be erased")
+                    + " for good, including what was there before. You cannot undo this.")
         }
     }
 }

@@ -9,6 +9,7 @@ public enum ReadingKind: String, CaseIterable, Sendable, Identifiable {
     case storage = "Disk"
     case cleanup = "Cleanup"
     case network = "Network"
+    case security = "Security"
     public var id: Self { self }
 }
 

@@ -160,7 +160,9 @@ public enum Chat {
         let list = (object["data"] as? [[String: Any]] ?? []).compactMap { item -> (id: String, date: Double)? in
             guard var id = item["id"] as? String else { return nil }
             if id.hasPrefix("models/") { id = String(id.dropFirst(7)) }
-            guard id.hasPrefix(start), !other.contains(where: id.contains), id.count < 100 else { return nil }
+            // The same model also comes with a date at the end.
+            let dated = id.range(of: #"-\d{4}-?\d{2}-?\d{2}$"#, options: .regularExpression) != nil
+            guard id.hasPrefix(start), !other.contains(where: id.contains), !dated, id.count < 100 else { return nil }
             return (id, (item["created"] as? NSNumber)?.doubleValue ?? 0)
         }
         // Claude already answers with the newest first and Gemini with the newest last. The other one gives dates.
@@ -237,6 +239,14 @@ public enum Chat {
 
     private static func failure(_ provider: ChatProvider, _ status: Int, _ object: [String: Any]) -> Failure {
         let detail = (object["error"] as? [String: Any])?["message"] as? String ?? ""
+        // Each company has its own number for the same two problems, so the words decide first.
+        let words = detail.lowercased()
+        if status == 400 && words.contains("api key") {
+            return Failure("\(provider.rawValue) did not accept the key. Check it in the settings of the chat.")
+        }
+        if words.contains("credit balance") || words.contains("insufficient_quota") || words.contains("exceeded your current quota") {
+            return Failure("The account of \(provider.rawValue) has no credit left. Add some on its site and try again.")
+        }
         switch status {
         case 401, 403: return Failure("\(provider.rawValue) did not accept the key. Check it in the settings of the chat.")
         case 402: return Failure("The account of \(provider.rawValue) has no credit.")
@@ -245,6 +255,32 @@ public enum Chat {
         case 500...: return Failure("\(provider.rawValue) is having problems. Try again in a moment.")
         default: return Failure("\(provider.rawValue) refused the question. " + String(detail.prefix(200)))
         }
+    }
+
+    /// Answers come with marks of Markdown. The ones for whole lines become plain text, and bold and italics stay.
+    public static func readable(_ answer: String) -> String {
+        var lines = [String]()
+        var code = false
+        for line in answer.components(separatedBy: "\n") {
+            let bare = line.drop { $0 == " " || $0 == "\t" }
+            if bare.hasPrefix("```") {
+                code.toggle()
+                continue
+            }
+            let depth = String(repeating: "   ", count: min(3, (line.count - bare.count) / 2))
+            if code {
+                lines.append(line)
+            } else if bare.hasPrefix("#"), let text = bare.split(separator: " ", maxSplits: 1).last, bare.contains("# ") {
+                lines.append("**" + text.replacingOccurrences(of: "**", with: "") + "**")
+            } else if ["- ", "* ", "+ "].contains(where: bare.hasPrefix) {
+                lines.append(depth + "•  " + bare.dropFirst(2))
+            } else if ["---", "***", "___"].contains(String(bare)) {
+                lines.append("")
+            } else {
+                lines.append(line)
+            }
+        }
+        return lines.joined(separator: "\n")
     }
 
     // MARK: Codex
@@ -263,8 +299,8 @@ public enum Chat {
             + messages.map { ($0.mine ? "Person: " : "You: ") + $0.text }.joined(separator: "\n\n")
     }
 
-    /// The last message of the assistant in the lines Codex writes.
-    public static func codexAnswer(_ lines: String) throws -> String {
+    /// The last message of the assistant in the lines Codex writes. Some problems come only in the other output.
+    public static func codexAnswer(_ lines: String, errors: String = "") throws -> String {
         var text: String?
         var problem: String?
         for line in lines.split(separator: "\n") {
@@ -279,7 +315,11 @@ public enum Chat {
             }
         }
         if let text, !text.isEmpty { return text }
-        throw Failure(problem.map { "Codex stopped. " + String($0.prefix(240)) } ?? "Codex did not answer. Open it once in Terminal and sign in.")
+        if errors.contains("Not logged in") || problem?.contains("401") == true {
+            throw Failure("Codex is signed out. Open the settings of the chat and press Sign in.")
+        }
+        problem = problem ?? errors.split(separator: "\n").last { $0.hasPrefix("Error: ") }.map { String($0.dropFirst(7)) }
+        throw Failure(problem.map { "Codex stopped. " + String($0.prefix(240)) } ?? "Codex did not answer. Try again.")
     }
 }
 
