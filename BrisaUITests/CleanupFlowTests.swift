@@ -12,6 +12,9 @@ final class CleanupFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["metrics-heading"].waitForExistence(timeout: 10))
         sleep(8)
         capture(app, "01-visao-geral")
+        app.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -900)
+        sleep(1)
+        capture(app, "01-visao-geral-rolagem")
         app.buttons["nav-internaldrive"].click()
         XCTAssertTrue(app.buttons["start-scan"].waitForExistence(timeout: 5))
         capture(app, "02-armazenamento-inicio")
@@ -44,16 +47,19 @@ final class CleanupFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["Revisar arquivos"].waitForExistence(timeout: 30))
         sleep(1)
         capture(app, "10-explorador")
-        app.buttons["Revisar arquivos"].click()
+        app.buttons["nav-square.grid.2x2"].click()
+        sleep(1)
+        capture(app, "11-visao-geral-com-analise")
+        app.buttons["next-step"].click()
         XCTAssertTrue(app.buttons["review-selection"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["review-selection"].isEnabled)
         sleep(1)
         capture(app, "12-limpeza-todos")
 
         app.buttons["category-cache"].click()
-        let mark = app.buttons["Selecionar cache de org.exemplo.navegador"]
+        let mark = app.checkBoxes["Selecionar cache de org.exemplo.navegador"]
         XCTAssertTrue(mark.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Selecionar cache de com.apple.exemplo"].isEnabled)
+        XCTAssertFalse(app.checkBoxes["Selecionar cache de com.apple.exemplo"].isEnabled)
         mark.click()
         sleep(1)
         capture(app, "13-limpeza-cache-por-app")
@@ -68,7 +74,7 @@ final class CleanupFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["review-selection"].isEnabled)
         app.buttons["review-selection"].click()
         XCTAssertTrue(app.buttons["confirm-trash"].waitForExistence(timeout: 5))
-        app.buttons["Incluir Editor 2.pkg"].click()
+        app.checkBoxes["Incluir Editor 2.pkg"].click()
         capture(app, "16-confirmacao")
         app.buttons["confirm-trash"].click()
         XCTAssertTrue(app.buttons["undo-trash"].waitForExistence(timeout: 30))
@@ -82,6 +88,32 @@ final class CleanupFlowTests: XCTestCase {
         capture(app, "18-desfeito")
         XCTAssertTrue(exists("Downloads/Editor 1.dmg"))
         XCTAssertTrue(exists("Library/Caches/org.exemplo.navegador/dado-0"))
+        app.terminate()
+    }
+
+    /// Uses many empty files of our own so that the analysis lasts long enough to be seen and cancelled.
+    func testAnalysisCanBeFollowedAndCancelled() throws {
+        let home = try temporaryHome()
+        for group in 0..<60 {
+            let folder = home.path + "/Downloads/Lote \(group)"
+            try fm.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            for i in 0..<1000 { fm.createFile(atPath: "\(folder)/\(i)", contents: nil) }
+        }
+        let app = launch(home)
+        app.buttons["nav-internaldrive"].click()
+        XCTAssertTrue(app.buttons["start-scan"].waitForExistence(timeout: 5))
+        app.buttons["start-scan"].click()
+        let cancel = app.buttons["Cancelar análise"]
+        guard cancel.waitForExistence(timeout: 2) else { throw XCTSkip("A análise terminou antes da captura") }
+        capture(app, "22-analise-em-andamento")
+        guard cancel.exists else { throw XCTSkip("A análise terminou antes do cancelamento") }
+        cancel.click()
+        XCTAssertTrue(app.buttons["Nova análise"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Revisar arquivos"].isEnabled)
+        capture(app, "23-analise-cancelada")
+        app.buttons["nav-trash"].click()
+        XCTAssertTrue(app.staticTexts["Análise cancelada"].waitForExistence(timeout: 5))
+        capture(app, "24-limpeza-cancelada")
         app.terminate()
     }
 

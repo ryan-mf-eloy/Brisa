@@ -22,6 +22,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sw_vers && xcodebuild -version && swift --version
+      - name: Símbolos da interface
+        run: |
+          # Um nome inexistente não gera erro de compilação: o ícone some da tela.
+          grep -rhoE '(systemName|systemImage|symbol|icon): "[^"]+"|"[a-z0-9]+(\.[a-z0-9]+)+"' Brisa --include='*.swift' \
+            | sed -E 's/^[a-zA-Z]+: //; s/"//g' | grep -v '^brisa\.' | sort -u > "$RUNNER_TEMP/simbolos.txt"
+          printf '%s\n' circle square doc shippingbox externaldrive macwindow gearshape >> "$RUNNER_TEMP/simbolos.txt"
+          cat > "$RUNNER_TEMP/simbolos.swift" <<'FIM'
+          import AppKit
+          var missing = [String]()
+          while let name = readLine() {
+              if NSImage(systemSymbolName: name, accessibilityDescription: nil) == nil { missing.append(name) }
+          }
+          print(missing.isEmpty ? "Todos existem" : "error: símbolos inexistentes: \(missing)")
+          exit(missing.isEmpty ? 0 : 1)
+          FIM
+          swift "$RUNNER_TEMP/simbolos.swift" < "$RUNNER_TEMP/simbolos.txt"
       - name: App e integração com o macOS
         run: |
           set -o pipefail

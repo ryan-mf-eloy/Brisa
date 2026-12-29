@@ -117,7 +117,7 @@ struct CleanupView: View {
     @ViewBuilder private var blocked: some View {
         if model.busy {
             EmptyPane(
-                symbol: "externaldrive.badge.magnifyingglass", title: "Análise em andamento",
+                symbol: "internaldrive", title: "Análise em andamento",
                 text: "\(Fmt.items(model.status.visited)) examinados até agora. A revisão abre quando a análise terminar.",
                 tint: Ink.mint
             ) {
@@ -138,7 +138,7 @@ struct CleanupView: View {
             }
         } else {
             EmptyPane(
-                symbol: "externaldrive.badge.magnifyingglass", title: "Comece analisando o disco",
+                symbol: "internaldrive", title: "Comece analisando o disco",
                 text: "A análise encontra caches, instaladores, itens vazios, grandes e antigos. Nenhum arquivo é movido até você revisar e confirmar."
             ) {
                 Button("Ir para Armazenamento") { router.go(.storage) }.buttonStyle(ActionStyle(primary: true))
@@ -619,7 +619,7 @@ private struct CandidateRow: View {
                     VStack(alignment: .trailing, spacing: 4) {
                         Text((item.incomplete ? "≥ " : "") + Fmt.bytes(item.bytes)).monospacedDigit()
                         Text(Fmt.date(item.date)).secondaryText(11)
-                    }.fixedSize()
+                    }.fixedSize().frame(minWidth: 104, alignment: .trailing)
                 }.frame(height: 56).contentShape(Rectangle())
             }.buttonStyle(.plain).help(item.path)
         }.padding(.leading, 8).padding(.trailing, 12).background(focused ? Ink.raised.opacity(0.65) : Color.clear)

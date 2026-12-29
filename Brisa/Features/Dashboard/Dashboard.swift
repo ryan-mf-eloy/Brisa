@@ -244,7 +244,7 @@ struct Dashboard: View {
                     }
                 }
             } else {
-                BlankPlot(icon: "externaldrive.badge.magnifyingglass", text: "Analise os caches do usuário")
+                BlankPlot(icon: "internaldrive", text: "Analise os caches do usuário")
             }
         }
     }

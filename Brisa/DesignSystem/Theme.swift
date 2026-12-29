@@ -37,7 +37,9 @@ enum Fmt {
         value.formatted(.number.precision(.fractionLength(0)).locale(locale)) + "%"
     }
     static func time(_ date: Date?) -> String {
-        date?.formatted(Date.FormatStyle(date: .omitted, time: .standard, locale: locale)) ?? "Aguardando leitura"
+        date?.formatted(
+            Date.FormatStyle(locale: locale).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).second(.twoDigits))
+            ?? "Aguardando leitura"
     }
     static func date(_ date: Date?) -> String {
         date?.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale)) ?? "Sem data"

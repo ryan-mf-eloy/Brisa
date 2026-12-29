@@ -146,6 +146,14 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertNotNil(monitor.disk)
     }
 
+    func testNumbersAndTimesFollowPortuguese() throws {
+        let morning = try XCTUnwrap(
+            Calendar.current.date(from: DateComponents(year: 2026, month: 3, day: 9, hour: 7, minute: 5, second: 2)))
+        XCTAssertEqual(Fmt.time(morning), "07:05:02")
+        XCTAssertEqual(Fmt.count(12_345), "12.345")
+        XCTAssertEqual(Fmt.bytes(1_500_000), "1,5 MB")
+    }
+
     // MARK: Helpers
 
     private func cache(_ f: Fixture, _ origin: String, files: Int) throws {

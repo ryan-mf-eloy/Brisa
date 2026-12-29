@@ -30,7 +30,7 @@ struct ProcessView: View {
                 Picker("Ordenar", selection: $router.processByCPU) {
                     Text("RAM").tag(false)
                     Text("CPU").tag(true)
-                }.pickerStyle(.segmented).frame(width: 130)
+                }.pickerStyle(.segmented).fixedSize()
             }
             HStack {
                 Stat(title: "CPU geral", value: monitor.reading?.cpu.map(Fmt.percent) ?? "—", tint: Ink.coral)
