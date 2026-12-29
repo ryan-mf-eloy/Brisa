@@ -37,7 +37,7 @@ SF Pro do sistema. Títulos, números grandes e resumos usam a forma arredondada
 | Marca, ação principal e seleção | #FA6195 |
 | CPU · memória · disco | #FD8E78 · #A596FF · #49CFB2 |
 | Atenção · risco alto e erro | #E3BF77 · #FD8E78 |
-| Só no gráfico radial | #79B8F7 |
+| Gráficos (GPU) e gráfico radial | #69ABFA |
 
 - A cor acompanha o assunto: CPU é coral, memória é violeta e disco é menta em todas as telas.
 - O valor fica na cor do texto. Um ponto colorido ao lado identifica a série.
@@ -70,6 +70,7 @@ SF Pro do sistema. Títulos, números grandes e resumos usam a forma arredondada
 - **Cache.** Barra com a parte que pode ser revisada em rosa e a protegida em cinza.
 - **Armazenamento.** Arcos concêntricos com ângulo proporcional ao peso e, ao lado, a mesma informação em lista. O [DaisyDisk](https://daisydiskapp.com/img/home/intro-ss2.png) orienta só os arcos e a navegação. Apontar um arco destaca a linha, e apontar a linha destaca o arco.
 - **Processos.** O traço de cada linha compara o processo com o maior da lista, na medida escolhida para ordenar.
+- **Temperatura.** O medidor vai de 0 a 110 °C e mostra até três partes. O histórico usa uma só escala para todas, com os limites escritos ao lado, e recomeça depois de uma pausa. A cor nunca julga um número: dourado e coral só aparecem com a condição térmica do macOS.
 - **Limpeza.** A [MacPaw](https://macpaw.com/support/cleanmymac/knowledgebase/large-and-old) orienta categorias, filtros, seleção, detalhes e resumo fixo.
 
 Sem séries de exemplo quando um dado faltar: a linha do medidor perde a cor e o texto diz o motivo. Usar hora e escopo em vez de avaliações sem base.

@@ -176,15 +176,18 @@ private struct HeatSummary: View {
         return "Velocidade do processador limitada a \(limit)% agora."
     }
 
+    private func fanCaption(_ limits: String?) -> String {
+        if reading.fans.isEmpty { return "Nenhuma ventoinha informada" }
+        let rank = reading.fans.count > 1 ? "a mais rápida de \(reading.fans.count)" : nil
+        return [rank, limits].compactMap { $0 }.joined(separator: " · ")
+    }
+
     private var fans: some View {
         let fastest = reading.fans.max { $0.rpm < $1.rpm }
         let limits = fastest?.limits.map { "de \(Fmt.count(Int($0.lowerBound))) a \(Fmt.rpm($0.upperBound))" }
         return Tile(
             title: "Ventoinhas", value: fastest.map { Fmt.rpm($0.rpm) } ?? "—",
-            caption: fastest == nil
-                ? "Nenhuma ventoinha informada"
-                : [reading.fans.count > 1 ? "a mais rápida de \(reading.fans.count)" : nil, limits].compactMap(\.self)
-                    .joined(separator: " · "),
+            caption: fanCaption(limits),
             info: "O Brisa só lê a velocidade. Quem controla as ventoinhas é o macOS. Alguns MacBooks não têm ventoinha.",
             action: { router.everySensor = true }
         ) {
@@ -222,10 +225,7 @@ private struct HeatHistory: View {
                 ForEach(parts, id: \.self) { part in
                     HStack(spacing: 6) {
                         Circle().fill(part.color).frame(width: 8, height: 8)
-                        Text(
-                            moment.flatMap { $0.values[part] }.map { Fmt.temperature($0, fahrenheit: fahrenheit) }
-                                ?? (part == .storage ? "Disco" : part.name)
-                        ).secondaryText(12).monospacedDigit()
+                        Text(legend(part, moment)).secondaryText(12).monospacedDigit()
                     }
                 }
             }.lineLimit(1).frame(height: 20)
@@ -234,6 +234,10 @@ private struct HeatHistory: View {
         .padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).card()
     }
 
+    private func legend(_ part: SensorPart, _ moment: HeatLog.Point?) -> String {
+        if let value = moment?.values[part] { return Fmt.temperature(value, fahrenheit: fahrenheit) }
+        return part == .storage ? "Disco" : part.name
+    }
     private var waiting: some View {
         Text("Coletando amostras").secondaryText(12).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -257,8 +261,10 @@ private struct HeatHistory: View {
     private func plot(_ moment: HeatLog.Point?) -> some View {
         let values = points.flatMap { point in parts.compactMap { point.values[$0] } }
         // Round limits around the values, so that a steady temperature does not look like a jump.
-        let low = (((values.min() ?? 20) - 4) / 5).rounded(.down) * 5
-        let high = max(low + 20, (((values.max() ?? 60) + 4) / 5).rounded(.up) * 5)
+        let coldest: Double = values.min() ?? 20
+        let hottest: Double = values.max() ?? 60
+        let low: Double = ((coldest - 4) / 5).rounded(.down) * 5
+        let high: Double = max(low + 20, ((hottest + 4) / 5).rounded(.up) * 5)
         return HStack(spacing: 10) {
             GeometryReader { geo in
                 ZStack(alignment: .topLeading) {
@@ -272,8 +278,8 @@ private struct HeatHistory: View {
                             .stroke(part.color, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                     }
                     if let moment, end > start {
-                        let x =
-                            geo.size.width * (CGFloat(moment.id.timeIntervalSinceReferenceDate) - start) / (end - start)
+                        let time = CGFloat(moment.id.timeIntervalSinceReferenceDate)
+                        let x: CGFloat = geo.size.width * (time - start) / (end - start)
                         Rectangle().fill(Ink.muted.opacity(0.5)).frame(width: 1).offset(x: x)
                         ForEach(parts, id: \.self) { part in
                             if let value = moment.values[part] {

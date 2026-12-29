@@ -37,19 +37,27 @@ struct Dashboard: View {
     }
 
     /// Only when there is something to say: a value, or a condition that is not normal.
+    private var warmth: String? {
+        guard let reading = heat.reading else { return nil }
+        var parts = [String]()
+        if let main = heat.main, let value = reading.hottest(main) {
+            parts.append(Fmt.temperature(value, fahrenheit: fahrenheit))
+        }
+        if reading.state != .nominal { parts.append("temperatura " + reading.state.name.lowercased()) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     @ViewBuilder private var temperature: some View {
-        if let reading = heat.reading, heat.main != nil || reading.state != .nominal {
-            let value = heat.main.flatMap(reading.hottest).map { Fmt.temperature($0, fahrenheit: fahrenheit) }
-            let state = reading.state == .nominal ? nil : "temperatura " + reading.state.name.lowercased()
+        if let warmth {
             Button {
                 router.go(.temperature)
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "thermometer.medium").foregroundStyle(reading.state.color)
-                    Text([value, state].compactMap(\.self).joined(separator: " · ")).monospacedDigit()
+                    Image(systemName: "thermometer.medium").foregroundStyle(heat.reading?.state.color ?? Ink.muted)
+                    Text(warmth).monospacedDigit()
                 }
             }.buttonStyle(ActionStyle(quiet: true)).padding(.trailing, -10)
-                .accessibilityLabel("Temperatura" + (value.map { ", " + $0 } ?? "") + (state.map { ", " + $0 } ?? ""))
+                .accessibilityLabel("Temperatura, " + warmth)
         }
     }
 
