@@ -67,6 +67,142 @@ final class MacIntegrationTests: XCTestCase {
         XCTAssertNil(HeatMonitor(probe: FixedHeat(labels: [])).main)
     }
 
+    // MARK: Processes
+
+    /// Only programs opened by the test are stopped.
+    func testStoppingOurOwnPrograms() async throws {
+        let monitor = Monitor()
+        let calm = try open("/bin/sleep", ["120"])
+        defer { calm.terminate() }
+        let row = try await find(calm, monitor)
+        XCTAssertEqual(row.stop, .stop)
+        XCTAssertEqual(row.path, "/bin/sleep")
+        await monitor.end(row)
+        calm.waitUntilExit()
+        XCTAssertEqual(calm.terminationReason, .uncaughtSignal)
+        XCTAssertEqual(monitor.message?.good, true)
+        // The same row again: the program is gone, and its number may belong to another one by now.
+        await monitor.end(row, force: true)
+        XCTAssertEqual(monitor.message?.text, "sleep is not running anymore.")
+    }
+
+    func testForcingOnlyAfterARequestWithoutAnswer() async throws {
+        let monitor = Monitor()
+        let deaf = try open("/bin/sh", ["-c", "trap '' TERM; while :; do sleep 1; done"])
+        defer { kill(deaf.processIdentifier, SIGKILL) }
+        try await Task.sleep(for: .milliseconds(500))
+        let row = try await find(deaf, monitor)
+        await monitor.end(row)
+        XCTAssertTrue(deaf.isRunning)
+        XCTAssertTrue(monitor.stubborn.contains(row.id))
+        XCTAssertEqual(monitor.message?.good, false)
+        await monitor.end(row, force: true)
+        deaf.waitUntilExit()
+        XCTAssertFalse(monitor.stubborn.contains(row.id))
+    }
+
+    func testTheSystemAndBrisaAreProtected() async throws {
+        let monitor = Monitor()
+        await monitor.refreshProcesses()
+        let mine = try XCTUnwrap(monitor.rows.first { $0.id.pid == ProcessInfo.processInfo.processIdentifier })
+        XCTAssertFalse(mine.stop.allowed)
+        for row in monitor.rows where row.uid != getuid() || row.path.hasPrefix("/usr/libexec/") {
+            XCTAssertFalse(row.stop.allowed, row.name)
+        }
+        XCTAssertFalse(monitor.rows.contains { $0.path.contains("/CoreServices/") && $0.stop.allowed })
+        // A refusal does not reach the process.
+        await monitor.end(mine)
+        XCTAssertEqual(monitor.message?.good, false)
+        XCTAssertNotEqual(br_process_stop(1, 0, 0), 0)
+        XCTAssertNotEqual(br_process_stop(mine.id.pid, mine.id.start, 0), 0)
+    }
+
+    private func open(_ path: String, _ arguments: [String]) throws -> Process {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = arguments
+        try process.run()
+        return process
+    }
+    private func find(_ process: Process, _ monitor: Monitor) async throws -> ProcessRow {
+        await monitor.refreshProcesses()
+        return try XCTUnwrap(monitor.rows.first { $0.id.pid == process.processIdentifier })
+    }
+
+    // MARK: Network
+
+    /// The same answers by other means: the commands that come with macOS.
+    func testNetworkAgreesWithTheSystem() async throws {
+        let now = NetworkProbe().read()
+        XCTAssertTrue(now.connections.contains { $0.ipv4.contains("127.0.0.1") })
+        let route = try output("/sbin/route", ["-n", "get", "default"])
+        func field(_ name: String) -> String? {
+            route.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+                .first { $0.hasPrefix(name + ":") }.map { $0.dropFirst(name.count + 1).trimmingCharacters(in: .whitespaces) }
+        }
+        let main = try XCTUnwrap(field("interface"), route)
+        let primary = try XCTUnwrap(now.primary)
+        XCTAssertEqual(primary.id, main)
+        XCTAssertEqual(now.physical?.id, main)
+        XCTAssertEqual(now.router, field("gateway"))
+        XCTAssertTrue(now.outgoing.contains(where: primary.ipv4.contains))
+        let details = try output("/sbin/ifconfig", [main])
+        for address in primary.ipv4 { XCTAssertTrue(details.contains("inet \(address) "), details) }
+        if let hardware = primary.hardware { XCTAssertTrue(details.contains(hardware)) }
+        XCTAssertGreaterThan(primary.received, 0)
+        XCTAssertFalse(now.dns.isEmpty)
+        print("Network:", primary.title, primary.id, "tunnels:", now.tunnels.count, "Wi-Fi:", now.radio as Any)
+
+        let monitor = NetworkMonitor()
+        await monitor.update()
+        try await Task.sleep(for: .milliseconds(1300))
+        await monitor.update()
+        XCTAssertEqual(monitor.traffic.count, 1)
+        XCTAssertEqual(monitor.outside, .unknown, "Nothing is asked outside without a click")
+    }
+
+    /// With a VPN on, the tunnel is the main interface and the radio is still under it.
+    func testTheRadioStaysUnderAVPN() {
+        func link(_ id: String, _ kind: Connection.Kind, _ address: String) -> Connection {
+            Connection(id: id, title: id, kind: kind, ipv4: address.isEmpty ? [] : [address], ipv6: [], active: true)
+        }
+        var now = NetworkSnapshot()
+        let tunnel = link("utun4", .tunnel, "10.8.0.2")
+        now.connections = [link("en5", .wired, ""), tunnel, link("en0", .wifi, "192.168.0.9"), link("bridge0", .bridge, "192.168.2.1")]
+        now.primary = tunnel
+        XCTAssertEqual(now.physical?.id, "en0")
+        now.primary = now.connections[2]
+        XCTAssertEqual(now.physical?.id, "en0")
+        XCTAssertNil(NetworkSnapshot().physical)
+    }
+
+    private func output(_ path: String, _ arguments: [String]) throws -> String {
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = arguments
+        process.standardOutput = pipe
+        try process.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    // MARK: Assistants
+
+    func testAssistantReadsWithoutAddressesOrNames() async throws {
+        let bridge = BridgeHost.make()
+        for tool in ["mac_overview", "top_processes", "temperature", "network"] {
+            let answer = await bridge.answer(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"\(tool)\"}}")
+            let text = try XCTUnwrap(answer)
+            XCTAssertTrue(text.contains("\"isError\":false"), text)
+            XCTAssertFalse(text.contains(NSHomeDirectory()), tool)
+            for address in NetworkProbe().read().outgoing { XCTAssertFalse(text.contains(address), tool) }
+            print(tool, text.prefix(400))
+        }
+    }
+
     func testTrashAndRestoreOnlyOurFixture() async throws {
         let fm = FileManager.default
         let root = try realTemporaryDirectory().appendingPathComponent("Brisa-" + UUID().uuidString, isDirectory: true)

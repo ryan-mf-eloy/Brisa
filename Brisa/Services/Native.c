@@ -5,7 +5,19 @@
 #include <sys/sysctl.h>
 #include <libproc.h>
 #include <dlfcn.h>
+#include <errno.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <net/if_dl.h>
+#include <net/route.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <IOKit/IOKitLib.h>
 #include <IOKit/hidsystem/IOHIDEventSystemClient.h>
 #include <IOKit/hidsystem/IOHIDServiceClient.h>
@@ -59,6 +71,110 @@ int br_process(int32_t pid, ProcessSample *out, char *name, int capacity) {
         strlcpy(name, info.pbsd.pbi_name[0] ? info.pbsd.pbi_name : info.pbsd.pbi_comm, capacity);
     }
     return 1;
+}
+
+int br_process_path(int32_t pid, char *out, int capacity) {
+    char path[PROC_PIDPATHINFO_MAXSIZE];
+    int length = proc_pidpath(pid, path, sizeof(path));
+    if (length <= 0 || length >= capacity) return 0;
+    strlcpy(out, path, capacity);
+    return 1;
+}
+
+int br_process_stop(int32_t pid, int64_t start, int force) {
+    ProcessSample now;
+    if (pid <= 1 || pid == getpid()) return EPERM;
+    if (!br_process(pid, &now, NULL, 0) || now.start != start) return ESRCH;
+    if (now.uid != getuid()) return EPERM;
+    return kill(pid, force ? SIGKILL : SIGTERM) == 0 ? 0 : errno;
+}
+
+int br_connections(ConnectionSample *out, int capacity) {
+    int request[] = {CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0};
+    size_t size = 0;
+    if (sysctl(request, 6, NULL, &size, NULL, 0) != 0 || size == 0) return 0;
+    size += size / 4;
+    char *buffer = malloc(size);
+    if (!buffer) return 0;
+    if (sysctl(request, 6, buffer, &size, NULL, 0) != 0) {
+        free(buffer);
+        return 0;
+    }
+    int found = 0;
+    for (char *at = buffer; at + sizeof(struct if_msghdr) <= buffer + size && found < capacity;) {
+        struct if_msghdr *header = (struct if_msghdr *)at;
+        if (header->ifm_msglen == 0) break;
+        if (header->ifm_type == RTM_IFINFO2) {
+            struct if_msghdr2 *info = (struct if_msghdr2 *)at;
+            ConnectionSample *sample = &out[found];
+            memset(sample, 0, sizeof(*sample));
+            char name[IF_NAMESIZE];
+            if (if_indextoname(info->ifm_index, name)) {
+                strlcpy(sample->name, name, sizeof(sample->name));
+                sample->received = info->ifm_data.ifi_ibytes;
+                sample->sent = info->ifm_data.ifi_obytes;
+                sample->active = (info->ifm_flags & IFF_UP) && (info->ifm_flags & IFF_RUNNING);
+                struct sockaddr_dl *link = (struct sockaddr_dl *)(info + 1);
+                if (link->sdl_family == AF_LINK && link->sdl_alen == 6) {
+                    const unsigned char *b = (const unsigned char *)LLADDR(link);
+                    snprintf(sample->hardware, sizeof(sample->hardware), "%02x:%02x:%02x:%02x:%02x:%02x",
+                             b[0], b[1], b[2], b[3], b[4], b[5]);
+                }
+                found++;
+            }
+        }
+        at += header->ifm_msglen;
+    }
+    free(buffer);
+    return found;
+}
+
+static int written(const struct sockaddr *address, char *out, int capacity) {
+    const void *value = address->sa_family == AF_INET ? (const void *)&((const struct sockaddr_in *)address)->sin_addr
+                                                      : (const void *)&((const struct sockaddr_in6 *)address)->sin6_addr;
+    return inet_ntop(address->sa_family, value, out, capacity) != NULL;
+}
+
+int br_addresses(AddressSample *out, int capacity) {
+    struct ifaddrs *list = NULL;
+    if (getifaddrs(&list) != 0) return 0;
+    int found = 0;
+    for (struct ifaddrs *item = list; item && found < capacity; item = item->ifa_next) {
+        if (!item->ifa_addr) continue;
+        int family = item->ifa_addr->sa_family;
+        if (family != AF_INET && family != AF_INET6) continue;
+        strlcpy(out[found].name, item->ifa_name, sizeof(out[found].name));
+        if (written(item->ifa_addr, out[found].text, sizeof(out[found].text))) found++;
+    }
+    freeifaddrs(list);
+    return found;
+}
+
+int br_outgoing(int ipv6, char *out, int capacity) {
+    // Connecting a datagram socket only chooses the route. The destinations are reserved for documentation.
+    struct sockaddr_storage target = {0}, local = {0};
+    socklen_t size = ipv6 ? sizeof(struct sockaddr_in6) : sizeof(struct sockaddr_in);
+    if (ipv6) {
+        struct sockaddr_in6 *to = (struct sockaddr_in6 *)&target;
+        to->sin6_family = AF_INET6;
+        to->sin6_len = sizeof(*to);
+        to->sin6_port = htons(9);
+        inet_pton(AF_INET6, "2001:db8::1", &to->sin6_addr);
+    } else {
+        struct sockaddr_in *to = (struct sockaddr_in *)&target;
+        to->sin_family = AF_INET;
+        to->sin_len = sizeof(*to);
+        to->sin_port = htons(9);
+        inet_pton(AF_INET, "192.0.2.1", &to->sin_addr);
+    }
+    int handle = socket(ipv6 ? AF_INET6 : AF_INET, SOCK_DGRAM, 0);
+    if (handle < 0) return 0;
+    socklen_t length = sizeof(local);
+    int fine = connect(handle, (struct sockaddr *)&target, size) == 0 &&
+               getsockname(handle, (struct sockaddr *)&local, &length) == 0 &&
+               written((struct sockaddr *)&local, out, capacity);
+    close(handle);
+    return fine;
 }
 
 // The controller answers one structure per call. The layout comes from Apple's own open source (IOKitUser).

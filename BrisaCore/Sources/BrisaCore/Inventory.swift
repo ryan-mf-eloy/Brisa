@@ -38,6 +38,30 @@ public enum Risk: Int, Sendable, CaseIterable {
     }
 }
 
+/// The advice shown to the person: what can go, what deserves a look and what may hurt. `Risk` is the rule that is
+/// checked before each item moves, and it never becomes looser because of the advice.
+public enum Tier: Int, Sendable, CaseIterable, Identifiable {
+    case recommended, check, high, protected
+    public var id: Self { self }
+    public var label: String {
+        switch self {
+        case .recommended: "Recommended"
+        case .check: "Check first"
+        case .high: "High risk"
+        case .protected: "Protected"
+        }
+    }
+    /// What belongs to each group, in the order of the screen.
+    public var categories: [Category] {
+        switch self {
+        case .recommended: [.cache]
+        case .check: [.installer, .empty]
+        case .high: [.apps, .large, .old]
+        case .protected: [.all]
+        }
+    }
+}
+
 public struct Criteria: Sendable, Equatable {
     public var days = 180
     public var megabytes = 500
@@ -68,6 +92,11 @@ public struct Entry: Identifiable, Sendable, Equatable {
         return kind == .file && !ext.isEmpty ? ext.uppercased() : kind.label
     }
     public var canSelect: Bool { risk != .protected && !incomplete }
+    public var tier: Tier {
+        if !canSelect { return .protected }
+        if cache { return .recommended }
+        return installer || empty ? .check : .high
+    }
     public func reasons(_ criteria: Criteria) -> [Category] {
         var result: [Category] = []
         if cache { result.append(.cache) }
@@ -108,6 +137,7 @@ public struct Entry: Identifiable, Sendable, Equatable {
         }
         if cache { return "The app may download this again." }
         if empty { return "Empty, but it may still have a purpose." }
+        if installer { return "You may need to download it again." }
         return "May be personal. Check before removing."
     }
 }
@@ -122,6 +152,7 @@ public struct Query: Sendable, Equatable {
     public var criteria = Criteria()
     public var category = Category.all
     public var risk: Risk?
+    public var tier: Tier?
     public var eligibleOnly = false
     public var text = ""
     public var order = Order.size
@@ -133,6 +164,7 @@ public struct Query: Sendable, Equatable {
     public mutating func clearFilters() {
         category = .all
         risk = nil
+        tier = nil
         eligibleOnly = false
         text = ""
         location = ""

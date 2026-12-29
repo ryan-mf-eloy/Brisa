@@ -172,6 +172,10 @@ public actor FileIndex {
     }
 
     private static let selectable = "(risk<>0 AND incomplete=0)"
+    /// The same decision as `Entry.tier`, for whole lists.
+    private static let tier =
+        "(CASE WHEN NOT \(selectable) THEN \(Tier.protected.rawValue) WHEN cache=1 THEN \(Tier.recommended.rawValue) "
+        + "WHEN installer=1 OR empty=1 THEN \(Tier.check.rawValue) ELSE \(Tier.high.rawValue) END)"
 
     private func rules(_ criteria: Criteria) -> [(Category, String, [Database.Value])] {
         [
@@ -189,6 +193,10 @@ public actor FileIndex {
         if let risk = query.risk {
             condition += " AND risk=?"
             args.append(.int(Int64(risk.rawValue)))
+        }
+        if let tier = query.tier {
+            condition += " AND " + Self.tier + "=?"
+            args.append(.int(Int64(tier.rawValue)))
         }
         let text = fold(query.text.trimmingCharacters(in: .whitespacesAndNewlines))
         if !text.isEmpty {
@@ -255,6 +263,37 @@ public actor FileIndex {
                 tally.bytes = sqlite3_column_int64(row, first + 2)
                 tally.eligibleBytes = sqlite3_column_int64(row, first + 3)
                 result[column.0] = tally
+            }
+        }
+        return result
+    }
+
+    /// Size of each category inside each group of advice, in a single pass over the index.
+    public func tiers(_ query: Query) throws -> [Tier: [Category: Tally]] {
+        let list = rules(query.criteria)
+        let columns = [(Category.all, list.map(\.1).joined(separator: " OR "), list.flatMap(\.2))] + list
+        var fields = [Self.tier]
+        var args = [Database.Value]()
+        for (_, rule, values) in columns {
+            for amount in ["1", "bytes"] {
+                fields.append("coalesce(sum(CASE WHEN (\(rule)) THEN \(amount) END),0)")
+                args += values
+            }
+        }
+        var query = query
+        query.tier = nil
+        let base = filters(query)
+        var result = [Tier: [Category: Tally]]()
+        try db.execute(
+            "SELECT " + fields.joined(separator: ",") + " FROM files WHERE " + base.0 + " GROUP BY 1", args + base.1
+        ) { row in
+            guard let tier = Tier(rawValue: Int(sqlite3_column_int64(row, 0))) else { return }
+            for (index, column) in columns.enumerated() {
+                var tally = Tally()
+                tally.count = Int(sqlite3_column_int64(row, Int32(index * 2 + 1)))
+                tally.bytes = sqlite3_column_int64(row, Int32(index * 2 + 2))
+                if tier != .protected { (tally.eligible, tally.eligibleBytes) = (tally.count, tally.bytes) }
+                result[tier, default: [:]][column.0] = tally
             }
         }
         return result

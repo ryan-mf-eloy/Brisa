@@ -4,7 +4,7 @@ The main reference is still the image given at the start of the project: dark th
 
 ## Principles
 
-1. **One focus per screen.** The free space in the overview, the folder chart in Storage, the list in Cleanup, the counter during a scan.
+1. **One focus per screen.** The free space in the overview, the folder chart in Storage, the advice and its list in Cleanup, the counter during a scan.
 2. **The logo is the gauge.** The lines of wind that curl into a circle show real data or work in progress. Without a reading they rest, with no color.
 3. **Show before telling.** A symbol, a figure or a meter first, then a few words. A sentence only when a decision depends on it.
 4. **Say it once.** The title of a screen is the name in the sidebar and does not repeat in paths, tabs or cards.
@@ -36,7 +36,7 @@ Outfit is round like the logo, and only appears where the eye should land first.
 | Brand, main action and selection | #FA6195 |
 | CPU · memory · disk | #FD8E78 · #A596FF · #49CFB2 |
 | Graphics (GPU) and folder chart | #69ABFA |
-| Caution · high risk and error | #E3BF77 · #FD8E78 |
+| Recommended · check first · high risk and error · protected | #49CFB2 · #E3BF77 · #FD8E78 · #B4B6C0 |
 
 - Color follows the subject: CPU is coral, memory is violet and disk is mint on every screen.
 - The value keeps the color of the text. A dot beside it names the series.
@@ -65,13 +65,21 @@ Outfit is round like the logo, and only appears where the eye should land first.
 | `ChoiceCard` | A choice that explains itself: symbol, name and a few words |
 | `Chip` | A fact in two or three words, with a symbol |
 | `Meter` | A level in blocks, for risk and heat, always with its name |
+| `DotScale` | A value on a scale of dots, for sensors and fans. The filled dots are now, and the faint ones go up to the highest value of the session |
 | `Steps` | What happens now and next, as in the confirmation |
 | `Fact`, `Stat` and `Figure` | A value in a line, with a label or alone |
 | `Segmented`, `PillMenu` and `SearchField` | Views, menus and search. Search appears only where there is a list |
 | `Mark` and `MarkToggle` | Selection of an item, a group or a setting, with a mixed state |
-| `RiskBadge` | Protected in gray, Caution in gold, High risk in coral, always with symbol and word |
+| `TierCard` and `TierBadge` | The advice about what was found: Recommended in mint, Check first in gold, High risk in coral and Protected in gray, always with symbol and word |
+| `AppIcon` and `ItemIcon` | The icon the Finder shows for an app, a folder or a kind of file. Symbols stay for actions and for what has no icon |
+| `LinkStyle` | An action written as a word, inside lists and panels |
+| `AskButton` | The way from a screen to a question about it |
 | `InfoTip` | An explanation on request, also read by VoiceOver |
 | `Note` | A problem or advice that needs attention now |
+
+## Menu bar
+
+The panel is 330 pt wide and repeats the colors, figures and words of the window. It answers three questions in order: how the Mac is, what weighs on it and what can go. A question takes the place of the list, because an alert would close the panel. The symbol of the bar is `wind`, in the color of the system.
 
 ## Motion
 
@@ -106,14 +114,15 @@ Ten sounds made by [`Tools/make_sounds.py`](../Tools/make_sounds.py), in two fam
 | `stop` | A scan is cancelled: two notes going down |
 | `notice` | A failure or a high heat level: two low notes |
 
-The switch is at the bottom of the sidebar and in the Go menu. Brisa also respects the macOS setting for interface sound effects.
+The switch is in Settings and in the Go menu. Brisa also respects the macOS setting for interface sound effects.
 
 ## Data on screen
 
 - **Processor.** Coral line over a light area, up to five minutes. The panel shows the average and the peak, because the current value is in the gauge.
 - **Storage.** Rings with angles in proportion to size and the same information in a list. [DaisyDisk](https://daisydiskapp.com/img/home/intro-ss2.png) guides only the rings and the navigation. Pointing at a ring lights the row, and the other way around.
 - **Lists.** The line under each row is its share: of the folder, of the largest process or of everything found.
-- **Temperature.** The gauge goes from 0 to 110 °C. The history uses one scale for all parts, with its limits beside it, and starts again after a pause. A number is never judged by color. Only the heat level of macOS is.
-- **Cleanup.** [MacPaw](https://macpaw.com/support/cleanmymac/knowledgebase/large-and-old) guides categories, filters, selection, details and the fixed summary.
+- **Temperature.** The gauge goes from 0 to 110 °C. The history uses one scale for all parts, with its limits beside it, and starts again after a pause. A number is never judged by color. Only the heat level of macOS is. In the list, each sensor has 22 dots of 5 °C, and a legend says how to read them. Parts with three sensors or more have a panel with the part as a whole, and the others share one.
+- **Network.** Download in mint and upload in violet, in one scale, for two minutes. The way out gains a violet shield when a VPN carries it, and a blue one when it carries only a part.
+- **Cleanup.** The four groups share one bar, so that their size can be compared. Each kind shows its five largest items before the full list. [MacPaw](https://macpaw.com/support/cleanmymac/knowledgebase/large-and-old) guides categories, filters, selection, details and the fixed summary.
 
 No sample series when a value is missing: the line loses its color and the text says it. Time and scope are shown instead of ratings without a basis.

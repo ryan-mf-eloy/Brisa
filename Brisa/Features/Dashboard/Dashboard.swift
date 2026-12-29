@@ -6,7 +6,7 @@ struct Dashboard: View {
     @Environment(LibraryModel.self) private var library
     @Environment(Router.self) private var router
     @Environment(HeatMonitor.self) private var heat
-    @AppStorage("fahrenheit") private var fahrenheit = false
+    @AppStorage(Preference.fahrenheit) private var fahrenheit = false
     @State private var pulse = 0
     @Environment(\.still) private var still
 
@@ -32,7 +32,7 @@ struct Dashboard: View {
     private var header: some View {
         HStack(spacing: 10) {
             Text("This Mac").strongText(14).accessibilityIdentifier("metrics-heading")
-            Text(Self.machine).secondaryText().lineLimit(1)
+            Text(Machine.system + "  ·  " + Machine.chip).secondaryText().lineLimit(1)
             Spacer(minLength: 12)
             temperature
         }
@@ -42,7 +42,7 @@ struct Dashboard: View {
     private var warmth: String? {
         guard let reading = heat.reading else { return nil }
         var parts = [String]()
-        if let main = heat.main, let value = reading.hottest(main) {
+        if let main = heat.main, let value = reading.typical(main) {
             parts.append(Fmt.temperature(value, fahrenheit: fahrenheit))
         }
         if reading.state != .nominal { parts.append(reading.state.name.lowercased() + " heat") }
@@ -123,22 +123,6 @@ struct Dashboard: View {
         router.go(.processes)
     }
 
-    private static let machine: String = {
-        let system = ProcessInfo.processInfo.operatingSystemVersion
-        var parts = ["macOS \(system.majorVersion).\(system.minorVersion)"]
-        var size = 0
-        if sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0) == 0, size > 1 {
-            var name = [UInt8](repeating: 0, count: size)
-            if sysctlbyname("machdep.cpu.brand_string", &name, &size, nil, 0) == 0 {
-                // Intel names carry marks and a clock that do not fit: "Intel(R) Core(TM) i7-8700B CPU @ 3.20GHz".
-                let full = String(decoding: name.prefix { $0 != 0 }, as: UTF8.self)
-                    .replacingOccurrences(of: "(R)", with: "").replacingOccurrences(of: "(TM)", with: "")
-                parts.append(full.components(separatedBy: " CPU @").first ?? full)
-            }
-        }
-        return parts.joined(separator: "  ·  ")
-    }()
-
     private struct Step {
         let title, detail, button: String
         let screen: Destination
@@ -154,7 +138,7 @@ struct Dashboard: View {
         }
         if library.busy {
             return Step(
-                title: "Scanning", detail: Fmt.items(library.status.visited), button: "Follow", screen: .storage)
+                title: "Scanning", detail: Fmt.items(library.status.visited), button: "Follow", screen: .cleanup)
         }
         if !library.report.isEmpty {
             return Step(
@@ -169,16 +153,21 @@ struct Dashboard: View {
             if library.isStale() {
                 return Step(
                     title: "The scan is out of date", detail: "From " + Fmt.time(library.status.finished),
-                    button: "Scan again", screen: .storage, rescan: true)
+                    button: "Scan again", screen: .cleanup, rescan: true)
+            }
+            if let ready = library.tiers[.recommended]?[.all], ready.count > 0 {
+                return Step(
+                    title: Fmt.bytes(ready.bytes) + " recommended", detail: "Caches that apps create again",
+                    button: "Review", screen: .cleanup)
             }
             if let ready = library.overview, ready.eligible > 0 {
                 return Step(
-                    title: Fmt.bytes(ready.eligibleBytes) + " to review", detail: Fmt.items(ready.eligible),
+                    title: Fmt.bytes(ready.eligibleBytes) + " to check", detail: Fmt.items(ready.eligible),
                     button: "Review", screen: .cleanup)
             }
             return Step(title: "All clear", detail: "Nothing to review", button: "See storage", screen: .storage)
         }
-        return Step(title: "See what takes up space", detail: "Read only", button: "Scan", screen: .storage)
+        return Step(title: "Find what can go", detail: "Read only", button: "Find", screen: .cleanup)
     }
 
     private var next: some View {
@@ -258,7 +247,7 @@ struct Dashboard: View {
             action: {
                 if values != nil {
                     library.query.clearFilters()
-                    library.query.category = .cache
+                    library.query.tier = .recommended
                     router.go(.cleanup)
                 } else {
                     router.go(.storage)

@@ -9,6 +9,7 @@ enum Destination: String, CaseIterable, Identifiable {
     case storage = "Storage"
     case cleanup = "Cleanup"
     case network = "Network"
+    case assistant = "Ask AI"
     var id: Self { self }
     var symbol: String {
         switch self {
@@ -18,6 +19,7 @@ enum Destination: String, CaseIterable, Identifiable {
         case .storage: "internaldrive"
         case .cleanup: "trash"
         case .network: "network"
+        case .assistant: "sparkles"
         }
     }
 }
@@ -27,6 +29,9 @@ enum Destination: String, CaseIterable, Identifiable {
     var search = ""
     var processByCPU = false
     var everySensor = false
+    /// What the assistant opens with, when another screen sends the person there.
+    var topic = Topic.slow
+    var question: String?
     var previous: [Destination] = []
     /// Set by ⌘F until the search field of the screen takes the focus.
     var finding = false
@@ -37,6 +42,11 @@ enum Destination: String, CaseIterable, Identifiable {
             search = ""
         }
     }
+    func ask(_ topic: Topic, question: String? = nil) {
+        self.topic = topic
+        self.question = question
+        go(.assistant)
+    }
     func back() {
         if let item = previous.popLast() {
             current = item
@@ -45,22 +55,27 @@ enum Destination: String, CaseIterable, Identifiable {
     }
 }
 
-@main struct BrisaApp: App {
-    @State private var router = Router()
-    @State private var monitor = Monitor()
-    @State private var library = LibraryModel()
-    @State private var heat = HeatMonitor()
+/// An assistant opens the same program with the word "mcp" to read the Mac. In that case there is no interface.
+@main enum Launch {
+    @MainActor static func main() {
+        if CommandLine.arguments.dropFirst().first == "mcp" { BridgeHost.run() } else { BrisaApp.main() }
+    }
+}
+
+struct BrisaApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    private let router = Engine.shared.router
+    private let monitor = Engine.shared.monitor
+    private let library = Engine.shared.library
+    private let heat = Engine.shared.heat
     @AppStorage(Soundboard.setting) private var sounds = true
+    @AppStorage(Preference.menuBar) private var menuBar = true
 
     init() { _ = Face.register() }
 
     var body: some Scene {
         Window("Brisa", id: "main") {
-            Shell()
-                .environment(router).environment(monitor).environment(library).environment(heat)
-                .environment(\.locale, Fmt.locale).font(Face.text()).modifier(MotionSetting())
-                .preferredColorScheme(.dark)
-                .frame(minWidth: 960, minHeight: 640)
+            Shell().modifier(Surroundings()).frame(minWidth: 960, minHeight: 640)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1200, height: 800)
@@ -93,6 +108,26 @@ enum Destination: String, CaseIterable, Identifiable {
                 Toggle("Interface Sounds", isOn: $sounds)
             }
         }
+        MenuBarExtra(isInserted: $menuBar) {
+            MenuPanel().modifier(Surroundings())
+        } label: {
+            MenuLabel()
+        }.menuBarExtraStyle(.window)
+        Settings {
+            Preferences().padding(26).frame(width: 340).background(Ink.background).foregroundStyle(Ink.text)
+                .tint(Ink.pink).modifier(Surroundings())
+        }
+    }
+}
+
+/// What every window of the app shares.
+private struct Surroundings: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .environment(Engine.shared.router).environment(Engine.shared.monitor)
+            .environment(Engine.shared.library).environment(Engine.shared.heat).environment(Engine.shared.network)
+            .environment(\.locale, Fmt.locale).font(Face.text()).modifier(MotionSetting())
+            .preferredColorScheme(.dark)
     }
 }
 
@@ -102,7 +137,10 @@ private struct Shell: View {
     @Environment(LibraryModel.self) private var library
     @Environment(HeatMonitor.self) private var heat
     @Environment(\.still) private var still
-    @AppStorage(Soundboard.setting) private var sounds = true
+    @State private var settings = false
+
+    /// Screens that need to know what is running.
+    private var listsProcesses: Bool { [.processes, .assistant].contains(router.current) }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -115,26 +153,31 @@ private struct Shell: View {
                 case .storage: StorageView()
                 case .cleanup: CleanupView()
                 case .network: NetworkView()
+                case .assistant: AssistantView()
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .entrance().id(router.current)
         }
         .background(Ink.background).foregroundStyle(Ink.text).tint(Ink.pink)
         .modifier(Feedback())
-        .task(id: monitor.visible) { await monitor.run() }
-        .task(id: monitor.visible) { await heat.run(while: monitor.visible) }
-        .task(id: monitor.visible && router.current == .processes) {
-            await monitor.pollProcesses(active: monitor.visible && router.current == .processes)
+        .task(id: monitor.visible && listsProcesses) {
+            await monitor.pollProcesses(active: monitor.visible && listsProcesses)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) {
             event in
             guard let window = event.object as? NSWindow, window.contentView != nil, window.title == "Brisa" else {
                 return
             }
-            monitor.visible = window.occlusionState.contains(.visible) && !window.isMiniaturized
+            Engine.shared.window = window.occlusionState.contains(.visible) && !window.isMiniaturized
         }
-        .onDisappear { monitor.visible = false }
-        .onAppear { monitor.visible = true }
+        .onDisappear {
+            Engine.shared.window = false
+            AppDelegate.dock(false)
+        }
+        .onAppear {
+            Engine.shared.window = true
+            AppDelegate.dock(true)
+        }
     }
 
     private var sidebar: some View {
@@ -154,20 +197,22 @@ private struct Shell: View {
             Spacer()
             activity.padding(.bottom, 4)
             Button {
-                sounds.toggle()
+                settings.toggle()
             } label: {
-                Image(systemName: sounds ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                    .font(.system(size: 12)).foregroundStyle(Ink.muted.opacity(0.8))
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 13)).foregroundStyle(Ink.muted.opacity(0.8))
                     .frame(width: 44, height: 28).contentShape(Rectangle())
-            }.buttonStyle(.plain).help(sounds ? "Turn sounds off" : "Turn sounds on")
-                .accessibilityLabel("Interface sounds").accessibilityValue(sounds ? "on" : "off")
+            }.buttonStyle(.plain).help("Settings").accessibilityLabel("Settings").accessibilityIdentifier("settings")
+                .popover(isPresented: $settings, arrowEdge: .trailing) {
+                    Preferences().padding(20).frame(width: 300).foregroundStyle(Ink.text).background(Ink.panel)
+                }
                 .padding(.bottom, 14)
         }.animation(still ? nil : Motion.touch, value: router.current)
     }
 
     /// Long work stays visible, and one click away, on every screen.
     @ViewBuilder private var activity: some View {
-        if library.busy && router.current != .storage {
+        if library.busy && ![.storage, .cleanup].contains(router.current) {
             working("Scanning", Fmt.count(library.status.visited), .storage, "Show the scan in progress")
         } else if library.cleaning && router.current != .cleanup {
             working("Cleaning", "\(library.moveDone) of \(library.moveTotal)", .cleanup, "Show the cleanup in progress")
@@ -226,12 +271,12 @@ private struct NavItem: View {
     let screen: Destination
     let active: Bool
     let choose: () -> Void
-    static let step: CGFloat = 64
+    static let step: CGFloat = 60
     @State private var hovering = false
     @Environment(\.still) private var still
     var body: some View {
         Button(action: choose) {
-            VStack(spacing: 5) {
+            VStack(spacing: 4) {
                 Image(systemName: screen.symbol).font(.system(size: 16, weight: .medium))
                     .foregroundStyle(active ? Ink.pink : hovering ? Ink.text : Ink.muted)
                     .scaleEffect(still ? 1 : active ? 1.1 : hovering ? 1.06 : 1)

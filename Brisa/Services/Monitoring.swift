@@ -66,7 +66,17 @@ struct ProcessRow: Identifiable, Sendable {
     var appID: String?
     var cpu: Double?
     var consecutive = 0
-    var mayQuit = false
+    /// Where the program is. Empty when macOS does not say.
+    var path = ""
+    var stop = StopKind.protected("")
+    /// The app this program works for, as with the helpers of a browser.
+    var owner: String? { ProcessPolicy.owner(path) }
+}
+
+/// What happened after the person asked for something, in one sentence.
+struct Notice: Equatable, Sendable {
+    let text: String
+    var good = true
 }
 
 protocol ProcessProviding: Sendable {
@@ -82,17 +92,21 @@ struct ProcessProbe: ProcessProviding {
         let actual = br_pids(&ids, capacity)
         guard actual > 0 else { return ([], 0) }
         var rows = [ProcessRow]()
+        var path = [CChar](repeating: 0, count: 4096)
         for pid in ids.prefix(Int(actual)) where pid > 0 {
             var sample = ProcessSample()
             var name = [CChar](repeating: 0, count: 256)
             guard br_process(pid, &sample, &name, 256) != 0 else { continue }
-            rows.append(
-                ProcessRow(
-                    id: .init(pid: pid, start: sample.start), uid: sample.uid, bytes: sample.resident,
-                    seconds: sample.seconds,
-                    name: String(decoding: name.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)))
+            var row = ProcessRow(
+                id: .init(pid: pid, start: sample.start), uid: sample.uid, bytes: sample.resident,
+                seconds: sample.seconds, name: Self.text(name))
+            if br_process_path(pid, &path, Int32(path.count)) != 0 { row.path = Self.text(path) }
+            rows.append(row)
         }
         return (rows, max(0, Int(actual) - rows.count))
+    }
+    private static func text(_ characters: [CChar]) -> String {
+        String(decoding: characters.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 }
 
@@ -107,6 +121,8 @@ final class Monitor {
     private var collectingProcesses = false
     private var hasBaseline = false
     private var generation = 0
+    private var pollers = 0
+    /// Something on screen shows the readings. The engine of the app says so.
     var visible = true
     var reading: Reading?
     var history: [Reading] = []
@@ -116,20 +132,17 @@ final class Monitor {
     var rows: [ProcessRow] = []
     var unavailable = 0
     var processesAt: Date?
-    var message: String?
+    var message: Notice?
+    /// Programs asked to end that did not answer yet, and the ones that did not end in time.
+    private(set) var ending = Set<ProcessRow.Key>()
+    private(set) var stubborn = Set<ProcessRow.Key>()
 
     init(system: any SystemMetricsProviding = SystemProbe(), processes: any ProcessProviding = ProcessProbe()) {
         self.system = system
         self.processes = processes
     }
 
-    func run() async {
-        guard visible else {
-            source?.cancel()
-            source = nil
-            eventPressure = nil
-            return
-        }
+    func run(every seconds: Double = 3) async {
         let events = DispatchSource.makeMemoryPressureSource(
             eventMask: [.normal, .warning, .critical], queue: .main)
         events.setEventHandler { [weak self] in
@@ -144,10 +157,15 @@ final class Monitor {
         events.resume()
         hasBaseline = false
         var tick = 0
-        while visible && !Task.isCancelled {
+        while !Task.isCancelled {
             await update(volume: tick % 10 == 0)
             tick += 1
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(for: .seconds(seconds))
+        }
+        events.cancel()
+        if source === events {
+            source = nil
+            eventPressure = nil
         }
     }
 
@@ -185,11 +203,19 @@ final class Monitor {
         store(await Task.detached(priority: .utility) { probe.volume() }.value)
     }
 
+    /// The window and the panel of the menu bar may ask at the same time. They share the same readings.
     func pollProcesses(active: Bool) async {
-        generation += 1
-        previousTime = nil
         guard active else { return }
-        var first = true
+        if pollers == 0 {
+            generation += 1
+            previousTime = nil
+        }
+        pollers += 1
+        defer { pollers -= 1 }
+        if pollers > 1 && processesAt.map({ Date().timeIntervalSince($0) < 5 }) == true {
+            try? await Task.sleep(for: .seconds(4))
+        }
+        var first = pollers == 1
         while !Task.isCancelled {
             await refreshProcesses()
             // CPU needs two readings. The second comes sooner so that the column does not stay empty.
@@ -198,13 +224,13 @@ final class Monitor {
         }
     }
 
-    private func eligible(_ app: NSRunningApplication, _ row: ProcessRow) -> Bool {
-        guard row.uid == getuid(), app.activationPolicy == .regular, !app.isTerminated,
-            app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-            let identifier = app.bundleIdentifier, !identifier.hasPrefix("com.apple."),
-            let path = app.bundleURL?.path, !path.hasPrefix("/System/"), !path.hasPrefix("/Library/")
-        else { return false }
-        return true
+    /// Apps with a place in the Dock, and menu bar apps that did not come with macOS, answer a normal request to quit.
+    private func decide(_ row: ProcessRow, _ app: NSRunningApplication?) -> StopKind {
+        let regular = app?.activationPolicy == .regular
+        let extra = app?.activationPolicy == .accessory && !row.path.hasPrefix("/System/")
+        return ProcessPolicy.decide(
+            name: row.name, path: row.path, uid: row.uid, me: getuid(), app: regular || extra,
+            mine: row.id.pid == ProcessInfo.processInfo.processIdentifier)
     }
 
     func refreshProcesses() async {
@@ -234,10 +260,12 @@ final class Monitor {
                 row.name = app.localizedName ?? row.name
                 row.appID = app.bundleIdentifier
                 if app.activationPolicy == .regular { row.group = "Apps" }
-                row.mayQuit = eligible(app, row)
             }
+            row.stop = decide(row, apps[row.id.pid])
             return row
         }
+        let alive = Set(rows.map(\.id))
+        stubborn.formIntersection(alive)
         previousTime = now
         processesAt = Date()
         unavailable = denied
@@ -251,24 +279,63 @@ final class Monitor {
         return app
     }
 
-    func quit(_ row: ProcessRow) async {
-        guard let app = application(row), eligible(app, row), row.mayQuit else {
-            message = "The process changed or cannot be quit."
+    private func alive(_ row: ProcessRow) -> Bool {
+        var sample = ProcessSample()
+        return br_process(row.id.pid, &sample, nil, 0) != 0 && sample.start == row.id.start
+    }
+
+    /// Asks first. Only after a request without an answer does the interface offer to force it.
+    func end(_ row: ProcessRow, force: Bool = false) async {
+        guard !ending.contains(row.id) else { return }
+        guard alive(row) else {
+            say("\(row.name) is not running anymore.")
             return
         }
-        guard app.terminate() else {
-            message = "The app refused to quit."
+        let app = application(row)
+        // Decided again now: the list may be some seconds old.
+        let kind = decide(row, app)
+        switch kind {
+        case .protected(let reason):
+            say("\(row.name) stays. " + reason, good: false)
             return
+        case .quit:
+            guard let app, force ? app.forceTerminate() : app.terminate() else {
+                say("macOS did not pass the request to \(row.name).", good: false)
+                return
+            }
+        case .stop:
+            let code = br_process_stop(row.id.pid, row.id.start, force ? 1 : 0)
+            guard code == 0 || code == ESRCH else {
+                say("macOS did not allow it for \(row.name).", good: false)
+                return
+            }
         }
-        message = "Asked to quit. Check for unsaved documents."
-        try? await Task.sleep(for: .seconds(2))
-        message =
-            app.isTerminated
-            ? "\(row.name) quit."
-            : "Still open. It may be waiting for you or refused to quit."
+        ending.insert(row.id)
+        let others = Set(rows.filter { $0.path == row.path }.map(\.id))
+        for _ in 0..<16 where alive(row) { try? await Task.sleep(for: .milliseconds(250)) }
+        ending.remove(row.id)
+        let gone = !alive(row)
+        if gone { stubborn.remove(row.id) } else { stubborn.insert(row.id) }
         await refreshProcesses()
-        let shown = message
-        try? await Task.sleep(for: .seconds(8))
-        if message == shown { message = nil }
+        if !gone {
+            say(
+                kind == .quit ? "\(row.name) is still open. It may be asking you something." : "\(row.name) did not stop.",
+                good: false)
+        } else if !row.path.isEmpty, kind == .stop,
+            rows.contains(where: { $0.path == row.path && !others.contains($0.id) })
+        {
+            say("\(row.name) stopped and came back. Another program keeps it running.", good: false)
+        } else {
+            say("\(row.name) " + (force || kind == .stop ? "stopped." : "quit."))
+        }
+    }
+
+    private func say(_ text: String, good: Bool = true) {
+        let new = Notice(text: text, good: good)
+        message = new
+        Task {
+            try? await Task.sleep(for: .seconds(8))
+            if message == new { message = nil }
+        }
     }
 }

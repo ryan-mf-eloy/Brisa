@@ -24,13 +24,16 @@ final class CleanupFlowTests: XCTestCase {
         capture(app, "02-storage-deep")
         app.buttons["scan-quick"].click()
         app.buttons["nav-trash"].click()
-        XCTAssertTrue(app.buttons["go-storage"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["find-cleanup"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["review-selection"].exists)
         sleep(1)
-        capture(app, "03-cleanup-empty")
+        capture(app, "03-cleanup-start")
         app.buttons["nav-network"].click()
         burst(app, "04-network-arriving", count: 3)
-        sleep(2)
+        sleep(9)
+        XCTAssertFalse(app.staticTexts["Collecting samples"].exists, "Two readings are enough for a speed")
+        // The public address is the only thing that needs a request. It is never asked by itself.
+        XCTAssertTrue(app.buttons["public-address"].exists)
         capture(app, "04-network")
         app.buttons["nav-thermometer.medium"].click()
         XCTAssertTrue(app.staticTexts["Temperature"].waitForExistence(timeout: 5))
@@ -53,11 +56,54 @@ final class CleanupFlowTests: XCTestCase {
             sleep(1)
             capture(app, "05-processes-detail")
         }
+        app.buttons["nav-sparkles"].click()
+        XCTAssertTrue(app.buttons["send-claude"].waitForExistence(timeout: 5))
+        sleep(4)
+        capture(app, "40-assistant")
+        app.buttons["topic-network"].click()
+        sleep(3)
+        capture(app, "41-assistant-network")
+        app.buttons["settings"].click()
+        sleep(1)
+        capture(app, "42-settings")
+        app.typeKey(.escape, modifierFlags: [])
         shrink(app)
+        capture(app, "43-assistant-small")
+        app.buttons["nav-network"].click()
+        sleep(5)
+        capture(app, "06-network-small")
+        app.buttons["nav-cpu"].click()
+        sleep(3)
         capture(app, "06-processes-small")
         app.buttons["nav-square.grid.2x2"].click()
         sleep(1)
         capture(app, "07-overview-small")
+        app.terminate()
+    }
+
+    /// The app goes on in the menu bar without its window, and brings it back from there.
+    func testMenuBarPanelWithoutTheWindow() throws {
+        let home = try temporaryHome()
+        try seed(home)
+        let app = launch(home)
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["nav-trash"].waitForNonExistence(timeout: 5))
+        XCTAssertNotEqual(app.state, .notRunning)
+        let item = app.menuBars.statusItems.firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        item.click()
+        let title = app.descendants(matching: .any)["menu-panel"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        sleep(5)
+        screen("50-menu-panel")
+        app.buttons["Find"].firstMatch.click()
+        sleep(3)
+        screen("51-menu-panel-found")
+        panel(title, app.buttons["open-brisa"], "52-menu-panel")
+        app.buttons["open-brisa"].click()
+        XCTAssertTrue(app.buttons["nav-trash"].waitForExistence(timeout: 5))
+        app.buttons["nav-trash"].click()
+        XCTAssertTrue(app.buttons["select-recommended"].waitForExistence(timeout: 10))
         app.terminate()
     }
 
@@ -76,10 +122,17 @@ final class CleanupFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["copy-readings"].waitForExistence(timeout: 5))
         sleep(1)
         capture(app, "31-temperature-sensors")
+        // Recent chips have many sensors in one part. The rest waits for a click.
+        let window = app.windows.firstMatch
+        XCTAssertFalse(window.descendants(matching: .any)["sensor-Tp0j"].firstMatch.exists)
+        app.buttons["Show all 12"].click()
+        XCTAssertTrue(window.descendants(matching: .any)["sensor-Tp0j"].firstMatch.waitForExistence(timeout: 5))
+        sleep(1)
+        capture(app, "31-temperature-sensors-all")
+        app.buttons["Show less"].click()
         app.typeKey("f", modifierFlags: .command)
         app.typeText("battery")
         // By identifier: a search by value reads every element of the app, menus included, and may time out.
-        let window = app.windows.firstMatch
         XCTAssertTrue(window.descendants(matching: .any)["sensor-TB0T"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertFalse(window.descendants(matching: .any)["sensor-Tp01"].firstMatch.exists)
         capture(app, "32-temperature-search")
@@ -108,10 +161,13 @@ final class CleanupFlowTests: XCTestCase {
         try seed(home)
         func exists(_ path: String) -> Bool { fm.fileExists(atPath: home.path + "/" + path) }
         let app = launch(home)
+        // The whole search happens in Cleanup, without going through Storage.
         app.buttons["next-step"].click()
-        XCTAssertTrue(app.buttons["start-scan"].waitForExistence(timeout: 5))
-        app.buttons["start-scan"].click()
-        XCTAssertTrue(app.buttons["review-files"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["find-cleanup"].waitForExistence(timeout: 5))
+        app.buttons["find-cleanup"].click()
+        XCTAssertTrue(app.buttons["select-recommended"].waitForExistence(timeout: 30))
+        app.buttons["nav-internaldrive"].click()
+        XCTAssertTrue(app.buttons["review-files"].waitForExistence(timeout: 5))
         sleep(1)
         capture(app, "10-explorer")
         let folder = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Caches'")).firstMatch
@@ -128,30 +184,37 @@ final class CleanupFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["review-selection"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["review-selection"].isEnabled)
         sleep(1)
-        capture(app, "12-cleanup-all")
-        XCTAssertTrue(app.buttons["category-all"].label.contains("17 items"))
+        capture(app, "12-cleanup-recommended")
+        for (tier, count) in [("recommended", 8), ("check", 3), ("high", 2), ("protected", 4)] {
+            XCTAssertTrue(app.buttons["tier-" + tier].label.contains(", \(count) items"), tier)
+        }
+        for tier in ["check", "high", "protected"] {
+            app.buttons["tier-" + tier].click()
+            sleep(1)
+            capture(app, "12-cleanup-" + tier)
+        }
+        XCTAssertFalse(app.buttons["select-all"].exists, "Protected items have nothing to select")
         app.buttons["filters"].click()
-        XCTAssertTrue(app.checkBoxes["Hide protected"].waitForExistence(timeout: 5))
-        app.checkBoxes["Hide protected"].click()
         sleep(1)
         capture(app, "12-cleanup-filters")
-        XCTAssertTrue(app.buttons["category-all"].label.contains("13 items"))
         app.typeKey(.escape, modifierFlags: [])
-        app.buttons["clear-filters"].click()
-        sleep(1)
-        XCTAssertTrue(app.buttons["category-all"].label.contains("17 items"))
 
-        app.buttons["category-cache"].click()
+        app.buttons["tier-recommended"].click()
         let mark = app.checkBoxes["Select cache of org.example.browser"]
         XCTAssertTrue(mark.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.checkBoxes["Select cache of com.apple.example"].isEnabled)
+        XCTAssertFalse(app.checkBoxes["Select cache of com.apple.example"].exists)
+        let summary = app.staticTexts["selection-summary"]
+        func selected(_ count: Int) -> Bool { ((summary.value as? String) ?? summary.label).hasPrefix("\(count) ") }
+        app.buttons["select-recommended"].click()
+        sleep(1)
+        XCTAssertTrue(selected(8), "One click marks the caches and nothing else")
+        capture(app, "13-cleanup-selected")
+        app.buttons["clear-selection"].click()
         mark.click()
         sleep(1)
         capture(app, "13-cleanup-cache")
 
         // Keyboard: down to the next app, space marks and unmarks it, return opens its files.
-        let summary = app.staticTexts["selection-summary"]
-        func selected(_ count: Int) -> Bool { ((summary.value as? String) ?? summary.label).hasPrefix("\(count) ") }
         XCTAssertTrue(selected(4))
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'org.example.browser'")).firstMatch.click()
         app.typeKey(.downArrow, modifierFlags: [])
@@ -160,14 +223,15 @@ final class CleanupFlowTests: XCTestCase {
         app.typeKey(.space, modifierFlags: [])
         XCTAssertTrue(selected(4))
         app.typeKey(.return, modifierFlags: [])
-        XCTAssertTrue(app.buttons["Back to all apps"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["back"].waitForExistence(timeout: 5))
         sleep(1)
         capture(app, "13-cleanup-app-files")
 
-        app.buttons["category-installer"].click()
+        app.buttons["tier-check"].click()
+        XCTAssertTrue(app.buttons["select-installer"].waitForExistence(timeout: 5))
+        app.buttons["select-installer"].click()
         sleep(1)
-        app.buttons["select-all"].click()
-        sleep(1)
+        XCTAssertTrue(selected(6))
         capture(app, "14-cleanup-installers")
         shrink(app)
         capture(app, "15-cleanup-small")
@@ -281,6 +345,28 @@ final class CleanupFlowTests: XCTestCase {
         add(shot)
     }
 
+    /// The whole screen, for what is outside the window.
+    private func screen(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    /// Only the panel, found by its first and last lines.
+    private func panel(_ first: XCUIElement, _ last: XCUIElement, _ name: String) {
+        let whole = XCUIScreen.main.screenshot().image
+        guard let picture = whole.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+        let scale = CGFloat(picture.width) / whole.size.width
+        let top = first.frame.midY - 30
+        let area = CGRect(x: first.frame.minX - 48, y: top, width: 330, height: last.frame.maxY + 16 - top)
+        guard let cut = picture.cropping(to: area.applying(CGAffineTransform(scaleX: scale, y: scale))) else { return }
+        let shot = XCTAttachment(image: NSImage(cgImage: cut, size: area.size))
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     /// A few pictures in a row, to see the movement.
     private func burst(_ app: XCUIApplication, _ name: String, count: Int = 5) {
         for index in 0..<count { capture(app, "\(name)-\(index)") }
@@ -294,8 +380,9 @@ final class CleanupFlowTests: XCTestCase {
             try fm.setAttributes(
                 [.modificationDate: Date(timeIntervalSinceNow: -days * 86400)], ofItemAtPath: url.path)
         }
+        // The second one belongs to an app that the test machines have, to see its name and icon.
         let caches = [
-            "org.example.browser": [48, 21, 9, 4], "com.example.music": [30, 12], "com.example.editor.app": [6, 3],
+            "org.example.browser": [48, 21, 9, 4], "org.mozilla.firefox": [30, 12], "com.example.editor.app": [6, 3],
             "com.apple.example": [15],
         ]
         for (origin, sizes) in caches {

@@ -14,6 +14,19 @@ extension SensorPart {
         case .power, .wireless, .enclosure: Ink.muted
         }
     }
+    var symbol: String {
+        switch self {
+        case .cpu: "cpu"
+        case .gpu: "display"
+        case .chip: "cpu.fill"
+        case .memory: "memorychip"
+        case .storage: "internaldrive"
+        case .battery: "battery.100"
+        case .power: "bolt"
+        case .wireless: "wifi"
+        case .enclosure: "laptopcomputer"
+        }
+    }
 }
 
 extension HeatState {
@@ -29,7 +42,7 @@ extension HeatState {
 struct TemperatureView: View {
     @Environment(HeatMonitor.self) private var heat
     @Environment(Router.self) private var router
-    @AppStorage("fahrenheit") private var fahrenheit = false
+    @AppStorage(Preference.fahrenheit) private var fahrenheit = false
 
     /// The end of every scale on this screen, in °C.
     static let limit = 110.0
@@ -41,6 +54,7 @@ struct TemperatureView: View {
                 if heat.reading?.sample == true {
                     Chip("Test data", symbol: "testtube.2", tint: Ink.gold).accessibilityIdentifier("test-data")
                 }
+                if !router.everySensor { AskButton(topic: .heat) }
                 if heat.main != nil {
                     if router.everySensor { SearchField(placeholder: "Search sensors") }
                     Segmented(label: "Unit", options: [(false, "°C"), (true, "°F")], selection: $fahrenheit)
@@ -124,7 +138,7 @@ private struct HeatSummary: View {
 
     private func hero(_ size: CGSize) -> some View {
         let tracks = shown.map { part in
-            let value = reading.hottest(part)
+            let value = reading.typical(part)
             return WindTrack(
                 id: part == .storage ? "Disk" : part.name, value: value.map { $0 / TemperatureView.limit },
                 text: text(value), color: part.color, action: { router.everySensor = true })
@@ -145,11 +159,11 @@ private struct HeatSummary: View {
                 }.buttonStyle(.plain).help("Refresh").accessibilityLabel("Refresh readings")
             }
             VStack(alignment: .leading, spacing: 0) {
-                RollingFigure(text(reading.hottest(main)), size: large ? 66 : 54)
+                RollingFigure(text(reading.typical(main)), size: large ? 66 : 54)
                 HStack(spacing: 2) {
                     Text(detail).secondaryText(15).lineLimit(1)
                     InfoTip(
-                        "The figure is the hottest sensor. Peaks are common in heavy work, and macOS controls speed and fans by itself. The best sign that heat is a problem is the heat level below. The lines go from 0 to \(Fmt.temperature(TemperatureView.limit, fahrenheit: fahrenheit))."
+                        "The figure is the average of the sensors in the part. The hottest point is one spot of the chip: it jumps in heavy work and may pass 100 °C. macOS controls speed and fans by itself, so the best sign of a problem is the heat level below. The lines go from 0 to \(Fmt.temperature(TemperatureView.limit, fahrenheit: fahrenheit))."
                     )
                 }.padding(.leading, 2)
                 level.padding(.top, large ? 24 : 14)
@@ -185,8 +199,8 @@ private struct HeatSummary: View {
 
     private var detail: String {
         let count = reading.sensors.count { $0.label.part == main }
-        guard count > 1, let average = reading.average(main) else { return main.name }
-        return "\(main.name) · average \(text(average))"
+        guard count > 1, main.averaged, let hottest = reading.hottest(main) else { return main.name }
+        return "\(main.name) average · hottest point \(text(hottest))"
     }
 
     private func fanCaption(_ limits: String?) -> String {
@@ -206,16 +220,7 @@ private struct HeatSummary: View {
         ) {
             VStack(spacing: 8) {
                 ForEach(reading.fans.prefix(3)) { fan in
-                    GeometryReader { geo in
-                        let top = fan.limits?.upperBound ?? max(1, fan.rpm)
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Ink.raised)
-                            if fan.rpm >= 1 {
-                                Capsule().fill(Ink.text.opacity(0.85))
-                                    .frame(width: max(10, geo.size.width * CGFloat(min(1, fan.rpm / top))))
-                            }
-                        }
-                    }.frame(height: 10).accessibilityHidden(true)
+                    DotScale(value: fan.rpm / (fan.limits?.upperBound ?? max(1, fan.rpm)), color: Ink.text.opacity(0.85))
                 }
             }
         }
@@ -337,6 +342,8 @@ private struct SensorList: View {
     let log: HeatLog
     let fahrenheit: Bool
     @State private var copied = false
+    @State private var open = Set<SensorPart>()
+    @Environment(\.still) private var still
 
     private var sensors: [Sensor] {
         guard !router.search.isEmpty else { return reading.sensors }
@@ -347,74 +354,131 @@ private struct SensorList: View {
         }
     }
 
+    /// Dots on every scale of temperature: 22 of them, up to 110 °C, make each one worth 5 °C.
+    private static let dot = TemperatureView.limit / 22
+    /// Recent chips have dozens of sensors in one part. Beyond this number only the first ones show.
+    private static let many = 9
+    private static let few = 6
+    private struct PartGroup: Identifiable {
+        let id: SensorPart
+        let items: [Sensor]
+    }
+
+    private func text(_ celsius: Double) -> String { Fmt.temperature(celsius, fahrenheit: fahrenheit) }
+
     var body: some View {
         let sensors = sensors
-        let fans = router.search.isEmpty ? reading.fans : []
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 0) {
-                Text("Sensor")
-                Spacer()
-                ForEach(["Now", "Low", "High"], id: \.self) { Text($0).frame(width: 84, alignment: .trailing) }
-            }.secondaryText(12).padding(.horizontal, 12).padding(.top, 14)
+        let groups = SensorPart.allCases.map { part in
+            PartGroup(id: part, items: sensors.filter { $0.label.part == part })
+        }
+        let rest = groups.filter { $0.items.count < 3 }.flatMap(\.items)
+        VStack(alignment: .leading, spacing: 14) {
+            legend.padding(.top, 12)
             if sensors.isEmpty {
                 EmptyPane(
                     symbol: "magnifyingglass", title: "Nothing found", text: "Search by name, code or part of the Mac.")
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 3) {
-                        ForEach(SensorPart.allCases, id: \.self) { part in
-                            let group = sensors.filter { $0.label.part == part }
-                            if !group.isEmpty {
-                                heading(part.name, part.color)
-                                ForEach(group) { sensor in
-                                    row(
-                                        sensor.label.name, sensor.label.key, sensor.celsius, log.extremes[sensor.id],
-                                        share: sensor.celsius / TemperatureView.limit, color: part.color
-                                    ) { Fmt.temperature($0, fahrenheit: fahrenheit) }
-                                }
-                            }
-                        }
-                        if !fans.isEmpty {
-                            heading("Fans", Ink.text)
-                            ForEach(fans) { fan in
-                                row(
-                                    fan.name, "", fan.rpm, log.extremes["fan:\(fan.id)"],
-                                    share: fan.limits.map { fan.rpm / $0.upperBound }, color: Ink.text.opacity(0.85),
-                                    format: Fmt.rpm)
-                            }
-                        }
+                    LazyVStack(spacing: 14) {
+                        ForEach(groups.filter { $0.items.count >= 3 }) { group in partCard(group.id, group.items) }
+                        if !rest.isEmpty { restCard(rest) }
+                        if router.search.isEmpty && !reading.fans.isEmpty { fanCard }
                     }
                 }
             }
-            footer.padding(.top, 8)
+            footer
         }
     }
 
-    private func heading(_ title: String, _ color: Color) -> some View {
-        HStack(spacing: 8) {
+    /// How to read the dots, always in sight.
+    private var legend: some View {
+        HStack(spacing: 20) {
+            key(Ink.text, "Now")
+            key(Ink.text.opacity(0.36), "Highest since " + Fmt.time(log.since))
+            key(Ink.raised, "Each dot is " + (fahrenheit ? Fmt.count(Int(Self.dot * 9 / 5)) + " °F" : Fmt.count(Int(Self.dot)) + " °C"))
+            Spacer(minLength: 0)
+        }.lineLimit(1).accessibilityElement(children: .combine)
+    }
+    private func key(_ color: Color, _ text: String) -> some View {
+        HStack(spacing: 7) {
             Circle().fill(color).frame(width: 8, height: 8)
-            Text(title).font(Face.display(16))
-        }.padding(.leading, 12).padding(.top, 14).padding(.bottom, 2).accessibilityAddTraits(.isHeader)
+            Text(text).secondaryText(12).monospacedDigit()
+        }
     }
 
-    private func row(
-        _ name: String, _ key: String, _ now: Double, _ range: ClosedRange<Double>?, share: Double?, color: Color,
-        format: @escaping (Double) -> String
-    ) -> some View {
-        let spoken = range.map { ", low \(format($0.lowerBound)), high \(format($0.upperBound))" } ?? ""
-        return HStack(spacing: 0) {
-            Text(name).font(Face.text(14, .medium)).lineLimit(1)
-            Text(key).secondaryText(11).lineLimit(1).padding(.leading, 8)
-            Spacer(minLength: 8)
-            Text(format(now)).font(Face.text(14, .bold)).frame(width: 84, alignment: .trailing)
-            Text(range.map { format($0.lowerBound) } ?? "—").foregroundStyle(Ink.muted)
-                .frame(width: 84, alignment: .trailing)
-            Text(range.map { format($0.upperBound) } ?? "—").foregroundStyle(Ink.muted)
-                .frame(width: 84, alignment: .trailing)
-        }.monospacedDigit().padding(.horizontal, 12).frame(height: 32).rowSurface(share: share, color: color)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(key.isEmpty ? name : name + ", code " + key).accessibilityValue(format(now) + spoken)
-            .accessibilityIdentifier("sensor-" + (key.isEmpty ? name : key))
+    // MARK: Groups
+
+    /// The part as a whole first, then each sensor.
+    private func partCard(_ part: SensorPart, _ items: [Sensor]) -> some View {
+        let long = items.count > Self.many && router.search.isEmpty
+        let shown = long && !open.contains(part) ? Array(items.prefix(Self.few)) : items
+        let top = items.max { $0.celsius < $1.celsius }
+        return VStack(alignment: .leading, spacing: 20) {
+            HStack(spacing: 14) {
+                TileIcon(symbol: part.symbol, size: 42).foregroundStyle(part.color)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(part.name).sectionTitle()
+                    if let top {
+                        Text("Hottest: \(top.label.name), \(text(top.celsius))").secondaryText(12).monospacedDigit()
+                    }
+                }
+                Spacer(minLength: 8)
+                if let typical = reading.typical(part) {
+                    VStack(alignment: .trailing, spacing: 0) {
+                        Figure(text(typical), size: 30)
+                        Text(part.averaged ? "average" : "hottest").secondaryText(11)
+                    }.accessibilityElement(children: .combine)
+                }
+            }.lineLimit(1).accessibilityAddTraits(.isHeader)
+            grid { ForEach(shown) { cell($0) } }
+            if long {
+                Button(open.contains(part) ? "Show less" : "Show all \(items.count)") {
+                    withAnimation(still ? nil : Motion.flow) {
+                        if open.contains(part) { open.remove(part) } else { open.insert(part) }
+                    }
+                }.buttonStyle(LinkStyle())
+            }
+        }.padding(20).frame(maxWidth: .infinity, alignment: .leading).card()
+    }
+
+    /// Parts with one or two sensors share a panel. The color and the name say what each one is.
+    private func restCard(_ items: [Sensor]) -> some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text("Rest of the Mac").sectionTitle().accessibilityAddTraits(.isHeader)
+            grid { ForEach(items) { cell($0, symbol: $0.label.part.symbol) } }
+        }.padding(20).frame(maxWidth: .infinity, alignment: .leading).card()
+    }
+
+    private var fanCard: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text("Fans").sectionTitle().accessibilityAddTraits(.isHeader)
+            grid {
+                ForEach(reading.fans) { fan in
+                    let range = log.extremes["fan:\(fan.id)"]
+                    SensorCell(
+                        name: fan.name, code: "", symbol: "fanblades", now: Fmt.rpm(fan.rpm),
+                        low: range.map { Fmt.rpm($0.lowerBound) }, high: range.map { Fmt.rpm($0.upperBound) },
+                        value: fan.limits.map { fan.rpm / $0.upperBound },
+                        peak: fan.limits.flatMap { limits in range.map { $0.upperBound / limits.upperBound } },
+                        color: Ink.text.opacity(0.85))
+                }
+            }
+        }.padding(20).frame(maxWidth: .infinity, alignment: .leading).card()
+    }
+
+    private func grid<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 250), spacing: 32, alignment: .leading)], alignment: .leading,
+            spacing: 20, content: content)
+    }
+
+    private func cell(_ sensor: Sensor, symbol: String? = nil) -> some View {
+        let range = log.extremes[sensor.id]
+        return SensorCell(
+            name: sensor.label.name, code: sensor.label.key, symbol: symbol, now: text(sensor.celsius),
+            low: range.map { text($0.lowerBound) }, high: range.map { text($0.upperBound) },
+            value: sensor.celsius / TemperatureView.limit, peak: range.map { $0.upperBound / TemperatureView.limit },
+            color: sensor.label.part.color)
     }
 
     private var footer: some View {
@@ -457,5 +521,44 @@ private struct SensorList: View {
             try? await Task.sleep(for: .seconds(2))
             copied = false
         }
+    }
+}
+
+/// One sensor: its name, the value now, where it is on the scale and how far it went.
+private struct SensorCell: View {
+    let name, code: String
+    let symbol: String?
+    let now: String
+    let low, high: String?
+    let value, peak: Double?
+    let color: Color
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                if let symbol {
+                    Image(systemName: symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(color)
+                        .frame(width: 18)
+                }
+                Text(name).font(Face.text(13, .medium)).layoutPriority(1)
+                Text(code).secondaryText(10)
+                Spacer(minLength: 6)
+                Text(now).font(Face.display(18)).monospacedDigit().fixedSize()
+            }.lineLimit(1)
+            if let value { DotScale(value: value, peak: peak, color: color) }
+            HStack(spacing: 12) {
+                limit("arrow.down", low)
+                limit("arrow.up", high)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(code.isEmpty ? name : name + ", code " + code)
+        .accessibilityValue(now + (low.map { ", low " + $0 } ?? "") + (high.map { ", high " + $0 } ?? ""))
+        .accessibilityIdentifier("sensor-" + (code.isEmpty ? name : code))
+    }
+    private func limit(_ symbol: String, _ value: String?) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol).font(.system(size: 8, weight: .bold)).foregroundStyle(Ink.muted.opacity(0.8))
+            Text(value ?? "—").secondaryText(11).monospacedDigit()
+        }.lineLimit(1)
     }
 }

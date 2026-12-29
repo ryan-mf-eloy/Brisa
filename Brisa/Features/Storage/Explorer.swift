@@ -123,7 +123,7 @@ struct Explorer: View {
                 open(item)
             } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: Fmt.icon(item)).foregroundStyle(color(item)).frame(width: 20)
+                    ItemIcon(item: item, size: 22)
                     Text(item.name).font(Face.text(13, .medium)).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 8)
                     Text((item.incomplete ? "≥ " : "") + Fmt.bytes(item.bytes)).font(Face.text(13, .bold)).monospacedDigit()
@@ -179,6 +179,7 @@ struct Explorer: View {
     private func review(_ item: Entry) {
         model.query.clearFilters()
         model.query.location = item.path
+        model.query.tier = item.tier
         router.go(.cleanup)
     }
 }

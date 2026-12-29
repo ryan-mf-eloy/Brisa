@@ -16,6 +16,8 @@ final class NavigationTests: XCTestCase {
         app.buttons["nav-thermometer.medium"].click()
         XCTAssertTrue(app.staticTexts["Temperature"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["test-data"].firstMatch.exists)
+        app.buttons["nav-sparkles"].click()
+        XCTAssertTrue(app.staticTexts["Ask AI"].waitForExistence(timeout: 5))
         app.buttons["nav-cpu"].click()
         XCTAssertTrue(app.staticTexts["Processes"].waitForExistence(timeout: 5))
         app.terminate()

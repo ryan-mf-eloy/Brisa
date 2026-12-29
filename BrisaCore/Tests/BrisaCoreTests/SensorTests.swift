@@ -97,7 +97,7 @@ final class SensorTests: XCTestCase {
         let fan = [Fan(id: 0, rpm: 1500, limits: nil)]
         log.add(sensors(50, 60), fans: fan, at: start)
         log.add(sensors(70, 55), fans: [], at: start + 3)
-        XCTAssertEqual(log.points.map { $0.values[.cpu] }, [60, 70])
+        XCTAssertEqual(log.points.map { $0.values[.cpu] }, [55, 62.5])
         XCTAssertEqual(log.extremes["smc:Tp01"], 50...70)
         XCTAssertEqual(log.extremes["fan:0"], 1500...1500)
         // A pause may not become a straight line between two distant readings.
@@ -110,5 +110,21 @@ final class SensorTests: XCTestCase {
         log.resetExtremes(sensors(45, 46), fans: [], at: start + 2_000)
         XCTAssertEqual(log.extremes, ["smc:Tp01": 45...45, "smc:Tp05": 46...46])
         XCTAssertEqual(log.since, start + 2_000)
+    }
+
+    /// One hot point may not speak for the whole processor, and what is around the cores may not hide them.
+    func testOneNumberForEachPart() {
+        func sensors(_ keys: [String: Double], silicon: Bool) -> [Sensor] {
+            let labels = SensorCatalog.labels(controller: keys.keys.sorted(), events: [], appleSilicon: silicon)
+            return SensorCatalog.sensors(labels, values: Dictionary(uniqueKeysWithValues: keys.map { ("smc:" + $0, $1) }))
+        }
+        let chip = sensors(["Tp01": 102, "Tp05": 78, "Tp09": 72, "TB0T": 30, "TB1T": 33], silicon: true)
+        XCTAssertEqual(chip.typical(.cpu), 84)
+        XCTAssertEqual(chip.hottest(.cpu), 102)
+        XCTAssertEqual(chip.typical(.battery), 33)
+        XCTAssertNil(chip.typical(.gpu))
+        let intel = sensors(["TC1C": 90, "TC2C": 80, "TC0P": 40, "TC0F": 95], silicon: false)
+        XCTAssertEqual(intel.typical(.cpu), 85)
+        XCTAssertEqual(intel.hottest(.cpu), 95)
     }
 }
