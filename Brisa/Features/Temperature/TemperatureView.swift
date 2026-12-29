@@ -401,6 +401,7 @@ private struct SensorList: View {
         }.monospacedDigit().padding(.horizontal, 12).frame(height: 32).rowSurface(share: share, color: color)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(key.isEmpty ? name : name + ", código " + key).accessibilityValue(format(now) + spoken)
+            .accessibilityIdentifier("sensor-" + (key.isEmpty ? name : key))
     }
 
     private var footer: some View {
