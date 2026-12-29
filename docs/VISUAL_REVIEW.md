@@ -24,15 +24,23 @@ The pictures come from the app itself, running on macOS 15.8 and driven by the i
 
 | Screen | States |
 |---|---|
-| Overview | Before and after a scan, smallest window and high heat |
-| Processes | List with real data, details of a process and smallest window |
+| Overview | Before and after a search, smallest window and high heat |
+| Processes | List with real data, details of a program that can stop, protected ones and smallest window |
 | Temperature | With real data: summary and sensors on Intel, and a machine without sensors on Apple Silicon. With test data, marked on the screen: search, smallest window in °F and high heat |
 | Storage | Quick scan, deep scan before starting, scan running, cancelled, failed, explorer and a folder opening |
-| Cleanup | Before a scan, everything, filters, cache by app, files of an app, installers, smallest window, cancelled scan and error |
+| Cleanup | Before a search, each of the four groups, filters, one click on the recommended ones, files of an app, installers, smallest window, cancelled scan and error |
 | Confirmation, move and result | Item cleared in the confirmation, items moving, items in the Trash and items restored |
-| Network | Route available |
+| Network | Connected, without a VPN, in the default and smallest windows |
+| Ask AI | Two questions, with the text in full, and smallest window |
+| Menu bar | Panel with the window closed, before and after a search, and the settings |
 
 ## Corrected during this review
+
+- Cleanup opened with one button to another screen. It now searches by itself and explains what the search separates.
+- With a whole disk read, the list mixed hundreds of thousands of items and marked danger only with a small sign. The groups come first, and each kind shows its largest items.
+- Apps had a dashed square in place of their icon.
+- The temperature showed the hottest point of the chip as if it were the processor. The average is now the main figure.
+- The columns of the processes moved in the rows without a button.
 
 - Long texts repeated in each row of the confirmation. The row keeps name, place, size, date and risk, and the rest is in its help.
 - The two scan types looked like tabs. They are now cards that explain themselves.
@@ -71,7 +79,8 @@ The lines of the gauge have from 6.1 to 9.1 of contrast with the background. The
 
 - Compare side by side with the reference image given at the start, which is not in the repository.
 - Retina display.
-- Temperature with the sensors of a physical Mac with Apple Silicon.
+- Network with a VPN on and with Wi-Fi, because the test machines have neither.
+- A long list of apps with their own icons, as on a Mac in use.
 - VoiceOver, larger text and Reduce Motion with a person.
 - Smoothness of the motion and the sounds, seen and heard on a Mac.
 
