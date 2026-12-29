@@ -87,9 +87,9 @@ struct SecurityView: View {
                 }
                 HStack(spacing: 18) {
                     if let last = guardian.last {
+                        let found = last.found == 0 ? "nothing found" : "\(last.found) to look at"
                         Fact(
-                            last.full ? "Last full scan" : "Last quick scan",
-                            Fmt.date(last.date) + (last.found == 0 ? ", nothing found" : ", \(last.found) to look at"),
+                            last.full ? "Last full scan" : "Last quick scan", "\(Fmt.date(last.date)), \(found)",
                             tint: last.found == 0 ? Ink.mint : Ink.gold)
                     } else {
                         Text("You can also drop items here").secondaryText()

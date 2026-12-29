@@ -84,7 +84,8 @@ struct BlockView: View {
     }
 
     private func row(_ entry: String, now: Bool, next: Bool) -> some View {
-        let (state, color): (String, Color) = now && next ? ("Blocked", Ink.coral) : next ? ("Will be blocked", Ink.gold) : ("Will open again", Ink.mint)
+        let state = next ? (now ? "Blocked" : "Will be blocked") : "Will open again"
+        let color = next ? (now ? Ink.coral : Ink.gold) : Ink.mint
         return HStack(spacing: 10) {
             Circle().fill(color).frame(width: 8, height: 8)
             Text(entry).font(Face.text(14, .bold)).strikethrough(!next, color: Ink.muted).lineLimit(1).truncationMode(.middle)
@@ -96,7 +97,7 @@ struct BlockView: View {
             } label: {
                 Image(systemName: next ? "xmark" : "arrow.uturn.backward").font(.system(size: 11, weight: .bold))
                     .foregroundStyle(Ink.muted).frame(width: 26, height: 26).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel((next ? "Unblock " : "Keep blocked ") + entry)
+            }.buttonStyle(.plain).accessibilityLabel(next ? "Unblock \(entry)" : "Keep \(entry) blocked")
         }.padding(.horizontal, 10).frame(height: 42).rowSurface().accessibilityElement(children: .contain)
     }
 

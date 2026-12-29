@@ -46,20 +46,32 @@ struct ConnectView: View {
             Spacer(minLength: 8)
             if on { Image(systemName: "checkmark.circle.fill").foregroundStyle(Ink.mint).accessibilityLabel("Connected") }
             if link.installed || link.state != .off {
-                Button(links.busy == item ? "One moment…" : on ? "Disconnect" : link.state == .moved ? "Connect again" : "Connect") {
+                Button(verb(link)) {
                     Task {
                         await links.set(item, !on)
                         Soundboard.shared.play(links.problem == nil ? .scanDone : .notice)
                     }
                 }.buttonStyle(ActionStyle(primary: !on, quiet: on)).disabled(links.busy != nil)
-                    .accessibilityLabel((on ? "Disconnect " : "Connect ") + item.name)
+                    .accessibilityLabel(on ? "Disconnect \(item.name)" : "Connect \(item.name)")
                     .accessibilityIdentifier("connect-\(item)")
             }
         }.padding(.horizontal, 12).frame(height: 66).rowSurface().accessibilityElement(children: .contain)
     }
 
+    private func verb(_ link: Links.Link) -> String {
+        if links.busy == link.connector { return "One moment…" }
+        switch link.state {
+        case .on: return "Disconnect"
+        case .moved: return "Connect again"
+        case .off: return "Connect"
+        }
+    }
+
     private func status(_ link: Links.Link) -> String {
-        if links.changed == link.connector { return link.state == .on ? "Connected. " + link.connector.next : "Disconnected. " + link.connector.next }
+        if links.changed == link.connector {
+            let word = link.state == .on ? "Connected." : "Disconnected."
+            return "\(word) \(link.connector.next)"
+        }
         switch link.state {
         case .on: return "Connected"
         case .moved: return "Connected to another copy of Brisa"

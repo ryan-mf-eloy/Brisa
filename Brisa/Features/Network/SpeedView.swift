@@ -110,7 +110,7 @@ struct SpeedView: View {
                 panel("Download", "arrow.down", Fmt.megabits(last.down), Ink.mint).entrance()
                 panel("Upload", "arrow.up", Fmt.megabits(last.up), Ink.violet).entrance(1)
                 panel(
-                    "Response", "timer", last.latency.map { Fmt.count(Int($0.rounded())) + "\u{00A0}ms" } ?? "—", Ink.sky
+                    "Response", "timer", last.latency.map { "\(Int($0.rounded()))\u{00A0}ms" } ?? "—", Ink.sky
                 ).entrance(2)
             }
             HStack(spacing: 10) {
@@ -136,11 +136,15 @@ struct SpeedView: View {
             HStack(spacing: 8) {
                 run("Test again")
                 tip
-                Text("Measured at " + Fmt.time(last.date) + (network.snapshot?.tunnels.isEmpty == false ? ", with the VPN on" : ""))
-                    .secondaryText(12).monospacedDigit()
+                Text(moment(last)).secondaryText(12).monospacedDigit()
             }
             Spacer(minLength: 0)
         }
+    }
+
+    private func moment(_ last: SpeedResult) -> String {
+        let tunnel = network.snapshot?.tunnels.isEmpty == false
+        return "Measured at \(Fmt.time(last.date))" + (tunnel ? ", with the VPN on" : "")
     }
 
     private func panel(_ title: String, _ symbol: String, _ value: String, _ color: Color) -> some View {
