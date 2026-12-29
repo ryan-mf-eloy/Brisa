@@ -67,7 +67,7 @@ import SwiftUI
     func leave() {
         end()
         NSApp.activate()
-        AppDelegate.window?.makeKeyAndOrderFront(nil)
+        if let window = AppDelegate.window, window.isVisible || window.isMiniaturized { window.makeKeyAndOrderFront(nil) }
     }
 
     /// Full access counts from the next time the app opens.
@@ -105,21 +105,26 @@ import SwiftUI
                     arrange(new)
                 }
             }
-            let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.app
-            show(frame != nil && (front || phase == .dragging))
+            let front = NSWorkspace.shared.frontmostApplication
+            let shown = frame != nil && (front?.bundleIdentifier == Self.app || phase == .dragging)
+            show(shown)
+            // Back in Brisa with the job done.
+            if front == .current && (phase == .dropped || phase == .done) { return end() }
             if phase != .done && checked.duration(to: now) > .seconds(1) {
                 checked = now
                 await permissions.refresh()
                 if permissions.state(of: pane) == .on { finish() }
             }
             // Close to the window while it moves, and light the rest of the time.
-            try? await Task.sleep(for: .milliseconds(moved.duration(to: now) < .seconds(1) ? 16 : 100))
+            let pause = !shown ? 300 : moved.duration(to: now) < .seconds(1) ? 16 : 100
+            try? await Task.sleep(for: .milliseconds(pause))
         }
     }
 
     private func finish() {
         guard phase != .dragging else { return }
         phase = .done
+        UserDefaults.standard.removeObject(forKey: Self.returning)
         Soundboard.shared.play(.scanDone)
     }
 
@@ -184,9 +189,12 @@ import SwiftUI
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.contentView = NSHostingView(
+        let view = NSHostingView(
             rootView: content.environment(self).environment(\.locale, Fmt.locale).font(Face.text())
                 .foregroundStyle(Ink.text).modifier(MotionSetting()).preferredColorScheme(.dark))
+        // The frame comes from the window of System Settings, never from the content.
+        view.sizingOptions = []
+        panel.contentView = view
         return panel
     }
 }

@@ -1,6 +1,10 @@
 import CSQLite
 import Foundation
 
+#if canImport(CoreGraphics)
+    import CoreGraphics
+#endif
+
 /// Where the guide stays over System Settings. Everything is in the coordinates of the screen list of macOS, with the
 /// origin at the top left of the first screen.
 public struct GuidePlace: Equatable, Sendable {
@@ -23,8 +27,10 @@ public struct GuidePlace: Equatable, Sendable {
         let middle = window.maxX - width / 2
         let below = window.maxY + 14
         let fits = below + Self.card.height <= screen.maxY
-        let top = fits ? below : min(window.maxY, screen.maxY) - Self.card.height - 14
-        let left = min(max(middle - Self.card.width / 2, screen.minX + 8), screen.maxX - Self.card.width - 8)
+        let inside = min(window.maxY, screen.maxY) - Self.card.height - 14
+        let top = fits ? below : inside
+        let last = screen.maxX - Self.card.width - 8
+        let left = min(max(middle - Self.card.width / 2, screen.minX + 8), last)
         card = CGRect(origin: CGPoint(x: left, y: top), size: Self.card).integral
         let line = min(window.minY + Self.row, top - 40)
         row = CGRect(x: window.maxX - width + 22, y: line - 22, width: width - 44, height: 44).integral

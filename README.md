@@ -296,6 +296,8 @@ Brisa asks once, the first time it opens, and works without them. To see them ag
 | Finder | Empties the Trash and removes apps that need your password |
 | App Management | macOS asks the first time an app goes to the Trash |
 
+For Full Disk Access and App Management, a guide opens beside System Settings. It shows the way, and you drag Brisa from it straight into the list, without looking for the app. Then leave the switch on.
+
 Your password is asked by macOS itself, only to block a site or to remove an app of the administrator. If you build Brisa again from the source, macOS may ask for the permissions once more.
 
 The app uses the Hardened Runtime and runs outside the App Sandbox, because it reads processes and the folders you choose. The list of files lives in a temporary database, discarded when the app closes.
