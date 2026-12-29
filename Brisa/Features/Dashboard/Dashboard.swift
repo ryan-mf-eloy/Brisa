@@ -378,45 +378,6 @@ private struct HistoryPlot: View {
     }
 }
 
-/// A curve through the samples that never goes above or below two neighbors, so it shows no value that was not read.
-/// The dashboard draws with shapes: canvases and Swift Charts end the app on Macs with a virtual Intel GPU.
-struct HistoryCurve: Shape {
-    let samples: [CGPoint]
-    let top: CGFloat
-    let filled: Bool
-    func path(in rect: CGRect) -> Path {
-        guard let first = samples.first, let last = samples.last, last.x > first.x, top > 0 else { return Path() }
-        let points = samples.map {
-            CGPoint(
-                x: rect.minX + rect.width * ($0.x - first.x) / (last.x - first.x),
-                y: rect.maxY - rect.height * $0.y / top)
-        }
-        let slopes = zip(points, points.dropFirst()).map { a, b in b.x > a.x ? (b.y - a.y) / (b.x - a.x) : 0 }
-        func tangent(_ i: Int) -> CGFloat {
-            guard i > 0 else { return slopes[0] }
-            guard i < slopes.count else { return slopes[slopes.count - 1] }
-            let product = slopes[i - 1] * slopes[i]
-            return product > 0 ? 2 * product / (slopes[i - 1] + slopes[i]) : 0
-        }
-        var path = Path()
-        path.move(to: points[0])
-        for i in slopes.indices {
-            let a = points[i]
-            let b = points[i + 1]
-            let third = (b.x - a.x) / 3
-            path.addCurve(
-                to: b, control1: CGPoint(x: a.x + third, y: a.y + third * tangent(i)),
-                control2: CGPoint(x: b.x - third, y: b.y - third * tangent(i + 1)))
-        }
-        if filled {
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-            path.closeSubpath()
-        }
-        return path
-    }
-}
-
 private struct GaugeMarks: Shape {
     static let count = 24
     let range: Range<Int>

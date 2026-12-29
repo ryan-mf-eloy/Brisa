@@ -2,7 +2,7 @@
 
 ## Decisões
 
-Aplicativo Swift 6 com Xcode 16+, macOS 14+. SwiftUI e Observation mantêm estado de interface na MainActor. AppKit integra Finder, seleção de pastas e ciclo da janela. Swift Charts e Canvas dão suporte a visualizações nativas e ao desenho radial. Foundation, Darwin e Network fornecem dados sem processos auxiliares. Sem serviços de rede próprios ou bibliotecas externas de execução.
+Aplicativo Swift 6 com Xcode 16+, macOS 14+. SwiftUI e Observation mantêm estado de interface na MainActor. AppKit integra Finder, seleção de pastas e ciclo da janela. Medidores, histórico e desenho radial usam formas do SwiftUI, porque Canvas e Swift Charts fecham o app quando o Metal não aceita a GPU, como em um Mac Intel virtual. Foundation, Darwin e Network fornecem dados sem processos auxiliares. Sem serviços de rede próprios ou bibliotecas externas de execução.
 
 O pacote local BrisaCore separa cálculos, classificação, análise, índice e decisões de segurança da interface. SQLite do sistema armazena metadados em banco temporário por sessão para limitar a memória e paginar resultados. Nenhum conteúdo de documentos é indexado. Não persistir históricos ou caminhos em logs. Liberar o índice no descarte da sessão.
 

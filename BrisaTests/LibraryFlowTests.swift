@@ -1,5 +1,6 @@
 import BrisaCore
 import Foundation
+import SwiftUI
 import XCTest
 
 /// The flow behind the screens, on real macOS. Each test creates its own temporary home and Brisa only sees that.
