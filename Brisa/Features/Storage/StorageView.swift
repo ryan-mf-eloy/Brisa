@@ -44,7 +44,7 @@ struct StorageView: View {
                     Button("Follow") { router.go(.cleanup) }.buttonStyle(ActionStyle(primary: true))
                 }
             } else if model.busy {
-                progress.entrance()
+                ScanProgress().entrance()
             } else if model.hasResults {
                 metrics.entrance()
                 Explorer().id(model.scanID).entrance(1)
@@ -172,11 +172,43 @@ struct StorageView: View {
         return (path as NSString).lastPathComponent
     }
 
-    // MARK: During the scan
+    // MARK: After the scan
 
-    private var progress: some View {
+    private var metrics: some View {
         let info = model.status
-        return VStack(spacing: 0) {
+        return HStack(spacing: 24) {
+            Fact("Found", Fmt.bytes(info.bytes), tint: Ink.violet)
+            ForEach([Tier.recommended, .check, .high]) { tier in
+                if let part = model.tiers[tier]?[.all], part.count > 0 {
+                    Fact(tier.label, Fmt.bytes(part.bytes), tint: tier.color)
+                }
+            }
+            if info.cancelled {
+                Chip("Partial scan, view only", symbol: "eye", tint: Ink.gold)
+            }
+            InfoTip(explanation)
+            Spacer(minLength: 0)
+        }.frame(height: 28)
+    }
+
+    private var explanation: String {
+        let info = model.status
+        var text = "\(Fmt.items(info.visited)), \(info.cancelled ? "cancelled" : "finished") at \(Fmt.time(info.finished))."
+        text += " Sizes are the estimated space on disk. Clones, snapshots and cloud files can change the total."
+        if model.deep, let disk = monitor.disk {
+            text += " The difference to the used space of the disk is \(Fmt.bytes(abs(disk.used - info.bytes)))."
+        }
+        if info.cancelled { text += " Finish a scan to clean up." }
+        return text
+    }
+}
+
+/// The scan while it runs, on the screen where the person started it.
+struct ScanProgress: View {
+    @Environment(LibraryModel.self) private var model
+    var body: some View {
+        let info = model.status
+        VStack(spacing: 0) {
             Spacer(minLength: 0)
             WindProgress().frame(width: 320, height: 182)
             Figure(Fmt.count(info.visited), size: 54).padding(.top, 22)
@@ -198,32 +230,6 @@ struct StorageView: View {
                 .accessibilityIdentifier("cancel-scan")
             Spacer(minLength: 0)
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    // MARK: After the scan
-
-    private var metrics: some View {
-        let info = model.status
-        return HStack(spacing: 24) {
-            Fact("Found", Fmt.bytes(info.bytes), tint: Ink.violet)
-            if let ready = model.overview { Fact("To review", Fmt.bytes(ready.eligibleBytes), tint: Ink.pink) }
-            if info.cancelled {
-                Chip("Partial scan, view only", symbol: "eye", tint: Ink.gold)
-            }
-            InfoTip(explanation)
-            Spacer(minLength: 0)
-        }.frame(height: 28)
-    }
-
-    private var explanation: String {
-        let info = model.status
-        var text = "\(Fmt.items(info.visited)), \(info.cancelled ? "cancelled" : "finished") at \(Fmt.time(info.finished))."
-        text += " Sizes are the estimated space on disk. Clones, snapshots and cloud files can change the total."
-        if model.deep, let disk = monitor.disk {
-            text += " The difference to the used space of the disk is \(Fmt.bytes(abs(disk.used - info.bytes)))."
-        }
-        if info.cancelled { text += " Finish a scan to clean up." }
-        return text
     }
 }
 

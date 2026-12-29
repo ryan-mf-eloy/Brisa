@@ -87,6 +87,9 @@ final class LibraryModel {
     var cache: [Int64]?
     /// Everything that can be reviewed after the last analysis, before any filter.
     var overview: Tally?
+    /// The same content by advice and category, and the apps that keep the most cache that can go.
+    private(set) var tiers = [Tier: [BrisaCore.Category: Tally]]()
+    private(set) var owners = [CacheGroup]()
     var trail = [Entry]()
     var query = Query() {
         didSet {
@@ -96,6 +99,7 @@ final class LibraryModel {
             guard dropped > 0 else { return }
             selected = kept
             selectedBytes = kept.values.reduce(0) { $0 + $1.bytes }
+            selectedTiers = kept.values.reduce(into: [:]) { $0[$1.tier, default: 0] += 1 }
             markedOrigins = Self.origins(kept.values)
             notice =
                 dropped == 1
@@ -105,6 +109,8 @@ final class LibraryModel {
     }
     private(set) var selected = [Int64: Entry]()
     private(set) var selectedBytes: Int64 = 0
+    /// Marked items by advice, so that the bar says at once how careful the selection is.
+    private(set) var selectedTiers = [Tier: Int]()
     /// Marked files per cache folder, kept up to date so that large selections stay cheap to draw.
     private(set) var markedOrigins = [String: Int]()
     /// A short message about the selection. Cleared on the next change.
@@ -186,6 +192,8 @@ final class LibraryModel {
         status = ProgressInfo()
         cache = nil
         overview = nil
+        tiers = [:]
+        owners = []
         trail = []
         unmarkAll()
         query = Query()
@@ -231,11 +239,17 @@ final class LibraryModel {
                 if !status.cancelled {
                     if result.cacheRead { cache = try await index.cacheBreakdown(root: roots.caches) }
                     overview = try await index.summary(query)[.all]
+                    tiers = try await index.tiers(query)
+                    var recommended = query
+                    recommended.tier = .recommended
+                    owners = try await index.cacheGroups(recommended)
                 }
                 if cancelling {
                     status.cancelled = true
                     cache = nil
                     overview = nil
+                    tiers = [:]
+                    owners = []
                 }
                 if result.readableRoots == 0 && !status.cancelled {
                     errorText =
@@ -265,6 +279,7 @@ final class LibraryModel {
             guard (selected[item.id] != nil) != value else { continue }
             selected[item.id] = value ? item : nil
             selectedBytes += value ? item.bytes : -item.bytes
+            selectedTiers[item.tier, default: 0] += value ? 1 : -1
             if !item.origin.isEmpty { markedOrigins[item.origin, default: 0] += value ? 1 : -1 }
         }
     }
@@ -276,6 +291,7 @@ final class LibraryModel {
     func unmarkAll() {
         selected = [:]
         selectedBytes = 0
+        selectedTiers = [:]
         markedOrigins = [:]
         notice = nil
     }
@@ -291,6 +307,15 @@ final class LibraryModel {
                 notice = "The largest \(Fmt.count(Self.bulkLimit)) items are selected. Repeat after this cleanup."
             }
         } catch { errorText = error.localizedDescription }
+    }
+
+    /// Marks what the person asked for with one click: only files that apps create again.
+    func markRecommended() async {
+        var filter = Query()
+        filter.criteria = query.criteria
+        filter.tier = .recommended
+        filter.category = .cache
+        await markAll(filter)
     }
 
     func unmark(origin: String) {

@@ -1,7 +1,7 @@
 import Foundation
 
 /// A group of readings the person may share with an assistant. Each one can be left out.
-public enum Subject: String, CaseIterable, Sendable, Identifiable {
+public enum ReadingKind: String, CaseIterable, Sendable, Identifiable {
     case machine = "This Mac"
     case load = "CPU and memory"
     case processes = "Processes"
@@ -23,7 +23,7 @@ public enum Topic: String, CaseIterable, Sendable, Identifiable {
         case .network: "Is my connection set up well?"
         }
     }
-    public var facts: Set<Subject> {
+    public var facts: Set<ReadingKind> {
         switch self {
         case .slow: [.machine, .load, .processes, .temperature, .storage]
         case .heat: [.machine, .load, .processes, .temperature]
@@ -36,7 +36,7 @@ public enum Topic: String, CaseIterable, Sendable, Identifiable {
 /// The text that goes to the assistant. The person sees it in full before it leaves the Mac.
 public enum Briefing {
     public static func compose(
-        question: String, facts: [(subject: Subject, lines: [String])], home: String, user: String
+        question: String, facts: [(subject: ReadingKind, lines: [String])], home: String, user: String
     ) -> String {
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
         var text = [

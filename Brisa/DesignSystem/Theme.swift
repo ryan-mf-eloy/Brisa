@@ -65,6 +65,7 @@ enum Fmt {
         return value.formatted(.number.precision(.fractionLength(0)).locale(locale)) + "\u{00A0}°"
             + (fahrenheit ? "F" : "C")
     }
+    static func rate(_ bytes: Double) -> String { Fmt.bytes(Int64(max(0, bytes).rounded())) + "/s" }
     static func rpm(_ value: Double) -> String { count(Int(value.rounded())) + "\u{00A0}rpm" }
     static func time(_ date: Date?) -> String {
         date?.formatted(
@@ -77,15 +78,6 @@ enum Fmt {
     /// Home folder as a tilde, as people write it. The full path stays in the tooltip and in the confirmation.
     static func path(_ path: String, home: String) -> String {
         path == home ? "~" : path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
-    }
-    static func icon(_ item: Entry) -> String {
-        if item.installer { return "shippingbox" }
-        switch item.kind {
-        case .application: return "app.dashed"
-        case .directory: return "folder"
-        case .package: return "shippingbox"
-        case .file: return item.cache ? "archivebox" : "doc"
-        }
     }
 }
 
@@ -275,37 +267,6 @@ struct CheckLine: Shape {
         path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.36, y: rect.minY + rect.height * 0.9))
         path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + rect.height * 0.12))
         return path
-    }
-}
-
-extension Entry {
-    /// Items that were not fully read count as protected, whatever their type.
-    var shownRisk: Risk { incomplete ? .protected : risk }
-}
-
-extension Risk {
-    var color: Color {
-        switch self {
-        case .protected: Ink.muted
-        case .moderate: Ink.gold
-        case .high: Ink.coral
-        }
-    }
-    var symbol: String {
-        switch self {
-        case .protected: "lock.fill"
-        case .moderate: "exclamationmark.circle"
-        case .high: "exclamationmark.triangle.fill"
-        }
-    }
-}
-
-struct RiskBadge: View {
-    let item: Entry
-    var body: some View {
-        let risk = item.shownRisk
-        Label(risk.label, systemImage: risk.symbol).font(Face.text(12, .medium)).foregroundStyle(risk.color)
-            .lineLimit(1).fixedSize()
     }
 }
 

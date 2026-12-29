@@ -10,6 +10,12 @@ struct ReviewSheet: View {
     @State private var askForApps = false
     @State private var open = Set<String>()
 
+    private struct Part: Identifiable {
+        let tier: Tier
+        let sections: [Section]
+        var id: Tier { tier }
+        var items: [Entry] { sections.flatMap(\.items) }
+    }
     /// Cache files of one app read as a single line. Personal files and apps always appear one by one.
     private struct Section: Identifiable {
         let origin: String
@@ -17,26 +23,26 @@ struct ReviewSheet: View {
         var id: String { origin.isEmpty ? "item-\(items[0].id)" : origin }
         var bytes: Int64 { items.reduce(0) { $0 + $1.bytes } }
     }
-    private let sections: [Section]
+    private let parts: [Part]
 
     init(review: Review, confirm: @escaping (Review, Bool) -> Void) {
         self.review = review
         self.confirm = confirm
         let caches = Dictionary(grouping: review.items.filter { !$0.origin.isEmpty }, by: \.origin)
-        // Items that deserve more attention come first.
-        let single = review.items.filter { $0.origin.isEmpty }.sorted {
-            $0.risk.rawValue == $1.risk.rawValue ? $0.bytes > $1.bytes : $0.risk.rawValue > $1.risk.rawValue
+        let single = review.items.filter { $0.origin.isEmpty }.map { Section(origin: "", items: [$0]) }
+        let groups = caches.map { Section(origin: $0.key, items: $0.value.sorted { $0.bytes > $1.bytes }) }
+        let sections = (single + groups).sorted { $0.bytes > $1.bytes }
+        // What deserves more attention comes first.
+        parts = [Tier.high, .check, .recommended].compactMap { tier in
+            let own = sections.filter { $0.items[0].tier == tier }
+            return own.isEmpty ? nil : Part(tier: tier, sections: own)
         }
-        sections =
-            single.map { Section(origin: "", items: [$0]) }
-            + caches.map { Section(origin: $0.key, items: $0.value.sorted { $0.bytes > $1.bytes }) }
-            .sorted { $0.bytes > $1.bytes }
     }
 
     var body: some View {
         let final = review.removing(removed)
         let count = final?.items.count ?? 0
-        let high = final?.items.filter { $0.risk == .high }.count ?? 0
+        let high = final?.items.filter { $0.tier == .high }.count ?? 0
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .lastTextBaseline, spacing: 14) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -48,7 +54,7 @@ struct ReviewSheet: View {
                 }
                 Spacer()
                 if high > 0 {
-                    Label("\(Fmt.count(high)) high risk", systemImage: Risk.high.symbol)
+                    Label("\(Fmt.count(high)) high risk", systemImage: Tier.high.symbol)
                         .font(Face.text(13, .bold)).foregroundStyle(Ink.coral)
                 }
             }.lineLimit(1)
@@ -58,8 +64,11 @@ struct ReviewSheet: View {
             ])
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(sections) { section in
-                        if section.origin.isEmpty { single(section.items[0]) } else { group(section) }
+                    ForEach(parts) { part in
+                        heading(part)
+                        ForEach(part.sections) { section in
+                            if section.origin.isEmpty { single(section.items[0]) } else { group(section) }
+                        }
                     }
                 }.padding(6)
             }.card()
@@ -94,19 +103,30 @@ struct ReviewSheet: View {
         Soundboard.shared.tap(kept ? .mark : .unmark)
     }
 
-    /// Name and place on one side, size and risk on the other. The rest waits in the help of the row.
+    private func heading(_ part: Part) -> some View {
+        let kept = part.items.filter { !removed.contains($0.id) }
+        return HStack(spacing: 8) {
+            TierBadge(tier: part.tier)
+            Text(part.tier.reason).secondaryText(12)
+            Spacer(minLength: 8)
+            Text(Fmt.bytes(kept.reduce(0) { $0 + $1.bytes })).secondaryText(12).monospacedDigit()
+        }.lineLimit(1).padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 4)
+            .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+    }
+
+    /// Name and place on one side, size and date on the other. The rest waits in the help of the row.
     private func single(_ item: Entry) -> some View {
         let kept = !removed.contains(item.id)
-        let reasons = item.reasons(review.criteria).map(\.rawValue).joined(separator: ", ")
+        let reasons = item.reasons(review.criteria).map(\.title).joined(separator: ", ")
         return HStack(spacing: 10) {
             Mark(label: "Include " + item.name, value: kept ? .on : .off) { set([item], kept: !kept) }
             HStack(spacing: 12) {
+                ItemIcon(item: item, size: 32)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.name).font(Face.text(14, .bold))
                     Text(Fmt.path(item.path, home: review.scope.home)).secondaryText(12).textSelection(.enabled)
                 }.lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 8)
-                RiskBadge(item: item)
                 VStack(alignment: .trailing, spacing: 4) {
                     Text(Fmt.bytes(item.bytes)).font(Face.text(14, .bold)).monospacedDigit()
                     Text(Fmt.date(item.date)).secondaryText(12)
@@ -131,13 +151,12 @@ struct ReviewSheet: View {
                 }
             } label: {
                 HStack(spacing: 12) {
-                    AppIcon(info: info, size: 28)
+                    AppIcon(info: info, size: 32)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(info.name).font(Face.text(14, .bold)).lineLimit(1).truncationMode(.middle)
                         Text("Cache · \(Fmt.count(kept)) of \(Fmt.items(section.items.count))").secondaryText(12)
                     }
                     Spacer(minLength: 8)
-                    RiskBadge(item: section.items[0])
                     Text(Fmt.bytes(section.bytes)).font(Face.text(14, .bold)).monospacedDigit()
                     Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold))
                         .foregroundStyle(Ink.muted).rotationEffect(.degrees(expanded ? 90 : 0))
@@ -217,10 +236,7 @@ struct CleanupReport: View {
                     model.reset()
                     router.go(.storage)
                 }.buttonStyle(ActionStyle(quiet: true)).disabled(model.restoring)
-                Button("Scan again") {
-                    model.scan()
-                    router.go(.storage)
-                }.buttonStyle(ActionStyle(primary: true)).disabled(model.restoring)
+                Button("Scan again") { model.scan() }.buttonStyle(ActionStyle(primary: true)).disabled(model.restoring)
             }
         }
     }
@@ -259,6 +275,11 @@ struct CleanupReport: View {
         return HStack(spacing: 12) {
             Image(systemName: symbol).font(.system(size: 15)).foregroundStyle(tint).frame(width: 20)
                 .accessibilityLabel(state)
+            if result.item.origin.isEmpty {
+                ItemIcon(item: result.item, size: 28)
+            } else {
+                AppIcon(info: AppInfo.find(result.item.origin), size: 28)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text(result.item.name).font(Face.text(14, .bold)).lineLimit(1).truncationMode(.middle)
                 if let failure = result.failure {

@@ -29,7 +29,7 @@ extension HeatState {
 struct TemperatureView: View {
     @Environment(HeatMonitor.self) private var heat
     @Environment(Router.self) private var router
-    @AppStorage("fahrenheit") private var fahrenheit = false
+    @AppStorage(Preference.fahrenheit) private var fahrenheit = false
 
     /// The end of every scale on this screen, in °C.
     static let limit = 110.0
@@ -41,6 +41,7 @@ struct TemperatureView: View {
                 if heat.reading?.sample == true {
                     Chip("Test data", symbol: "testtube.2", tint: Ink.gold).accessibilityIdentifier("test-data")
                 }
+                if !router.everySensor { AskButton(topic: .heat) }
                 if heat.main != nil {
                     if router.everySensor { SearchField(placeholder: "Search sensors") }
                     Segmented(label: "Unit", options: [(false, "°C"), (true, "°F")], selection: $fahrenheit)
@@ -149,7 +150,7 @@ private struct HeatSummary: View {
                 HStack(spacing: 2) {
                     Text(detail).secondaryText(15).lineLimit(1)
                     InfoTip(
-                        "The figure is the average of the sensors in the part. The hottest point is one spot of the chip: it jumps in heavy work, and 100 °C there is common on recent Macs. macOS controls speed and fans by itself, so the best sign of a problem is the heat level below. The lines go from 0 to \(Fmt.temperature(TemperatureView.limit, fahrenheit: fahrenheit))."
+                        "The figure is the average of the sensors in the part. The hottest point is one spot of the chip: it jumps in heavy work and may pass 100 °C. macOS controls speed and fans by itself, so the best sign of a problem is the heat level below. The lines go from 0 to \(Fmt.temperature(TemperatureView.limit, fahrenheit: fahrenheit))."
                     )
                 }.padding(.leading, 2)
                 level.padding(.top, large ? 24 : 14)

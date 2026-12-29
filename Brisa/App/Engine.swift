@@ -1,0 +1,153 @@
+import AppKit
+import BrisaCore
+import CoreServices
+import Observation
+import ServiceManagement
+import SwiftUI
+
+/// What the person decided about the app itself, with the same keys everywhere.
+enum Preference {
+    static let menuBar = "menuBar"
+    static let menuValue = "menuValue"
+    static let fahrenheit = "fahrenheit"
+    /// The app stays in the menu bar after the window closes, unless the person turned it off.
+    static var staysInMenuBar: Bool { UserDefaults.standard.object(forKey: menuBar) as? Bool ?? true }
+    static var showsNumber: Bool {
+        let value = UserDefaults.standard.string(forKey: menuValue).flatMap(MenuValue.init) ?? .none
+        return staysInMenuBar && value != .none
+    }
+}
+
+/// A number beside the symbol in the menu bar.
+enum MenuValue: String, CaseIterable, Identifiable {
+    case none = "Icon only"
+    case cpu = "CPU"
+    case memory = "Memory"
+    case temperature = "Temperature"
+    var id: Self { self }
+}
+
+/// The parts of the app that go on living when the window closes. Readings are collected at full pace while something
+/// shows them, slowly while only a number in the menu bar does, and not at all otherwise.
+@MainActor final class Engine {
+    static let shared = Engine()
+    let router = Router()
+    let monitor = Monitor()
+    let heat = HeatMonitor()
+    let library = LibraryModel()
+    let network = NetworkMonitor()
+
+    private enum Pace { case rest, slow, full }
+    private var pace = Pace.rest
+    private var loops = [Task<Void, Never>]()
+    var window = false { didSet { adjust() } }
+    var panel = false { didSet { adjust() } }
+    var number = false { didSet { adjust() } }
+
+    private init() { monitor.visible = false }
+
+    /// The number in the menu bar is a setting, so it follows the settings.
+    func follow() {
+        sync()
+        NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { _ in MainActor.assumeIsolated { Engine.shared.sync() } }
+    }
+    private func sync() {
+        if number != Preference.showsNumber { number.toggle() }
+    }
+
+    private func adjust() {
+        let new: Pace = window || panel ? .full : number ? .slow : .rest
+        monitor.visible = new == .full
+        guard new != pace else { return }
+        pace = new
+        loops.forEach { $0.cancel() }
+        let seconds: Double = new == .full ? 3 : 10
+        loops =
+            new == .rest
+            ? []
+            : [
+                Task { [monitor] in await monitor.run(every: seconds) },
+                Task { [heat] in await heat.run(while: true, every: seconds) },
+            ]
+    }
+}
+
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Engine.shared.follow()
+        // Opened by macOS together with the session: only the menu bar, without a window in the way.
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        let session = event?.eventID == AEEventID(kAEOpenApplication)
+            && event?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem)
+        if session && Preference.staysInMenuBar {
+            DispatchQueue.main.async { Self.window?.close() }
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        !Preference.staysInMenuBar
+    }
+
+    static var window: NSWindow? { NSApp.windows.first { $0.title == "Brisa" && $0.styleMask.contains(.titled) } }
+
+    /// Without a window there is nothing to show in the Dock.
+    static func dock(_ shown: Bool) {
+        let policy: NSApplication.ActivationPolicy = shown || !Preference.staysInMenuBar ? .regular : .accessory
+        if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
+        if shown { NSApp.activate() }
+    }
+}
+
+/// Opening with the session is a setting of macOS, and it is macOS that knows whether it is on.
+@MainActor @Observable final class LoginItem {
+    private(set) var on = SMAppService.mainApp.status == .enabled
+    private(set) var problem: String?
+
+    func set(_ value: Bool) {
+        problem = nil
+        do {
+            if value { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch {
+            problem = "macOS did not accept it. Look for Brisa in Login Items."
+        }
+        refresh()
+        if value && !on && problem == nil { problem = "Allow Brisa in Login Items to finish." }
+    }
+    func refresh() { on = SMAppService.mainApp.status == .enabled }
+    func openSettings() { SMAppService.openSystemSettingsLoginItems() }
+}
+
+/// The switches of the app, in the Settings window and in the panels.
+struct Preferences: View {
+    @AppStorage(Preference.menuBar) private var menuBar = true
+    @AppStorage(Preference.menuValue) private var value = MenuValue.none
+    @AppStorage(Preference.fahrenheit) private var fahrenheit = false
+    @AppStorage(Soundboard.setting) private var sounds = true
+    @State private var login = LoginItem()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Toggle("Keep in the menu bar", isOn: $menuBar).accessibilityIdentifier("keep-in-menu-bar")
+            HStack {
+                Text("Show beside the icon").secondaryText()
+                Spacer()
+                PillMenu(label: "Show beside the icon", title: value.rawValue) {
+                    Picker("Show beside the icon", selection: $value) {
+                        ForEach(MenuValue.allCases) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.inline)
+                }
+            }.disabled(!menuBar).opacity(menuBar ? 1 : 0.4)
+            Toggle("Open at login", isOn: Binding(get: { login.on }, set: { login.set($0) }))
+            if let problem = login.problem {
+                Button(problem) { login.openSettings() }.buttonStyle(.plain).font(Face.text(12))
+                    .foregroundStyle(Ink.gold)
+            }
+            Capsule().fill(Ink.track).frame(height: 1)
+            Toggle("Interface sounds", isOn: $sounds)
+            Toggle("Temperature in °F", isOn: $fahrenheit)
+        }
+        .toggleStyle(MarkToggle()).font(Face.text(13)).onAppear { login.refresh() }
+    }
+}

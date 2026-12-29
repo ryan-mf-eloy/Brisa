@@ -26,6 +26,15 @@ final class LibraryFlowTests: XCTestCase {
         XCTAssertTrue(model.selected.isEmpty, "Nothing may come selected after a scan")
         XCTAssertEqual(model.overview?.eligible, 4)
         XCTAssertNil(model.review())
+        XCTAssertEqual(model.tiers[.recommended]?[.cache]?.count, 3)
+        XCTAssertEqual(model.tiers[.check]?[.installer]?.count, 1)
+        XCTAssertEqual(model.owners.map(\.origin), ["org.example.app"])
+        await model.markRecommended()
+        XCTAssertEqual(model.selected.count, 3, "The recommendation is only for files that apps create again")
+        XCTAssertTrue(model.selected.values.allSatisfy(\.cache))
+        XCTAssertEqual(model.selectedTiers, [.recommended: 3])
+        model.unmarkAll()
+        XCTAssertTrue(model.selectedTiers.isEmpty)
 
         var query = Query()
         query.category = .cache
