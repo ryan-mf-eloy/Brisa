@@ -618,6 +618,29 @@ index a1a2123..f259f0c 100644
                      .accessibilityIdentifier("allow-" + id)
              }
          }.padding(.horizontal, 12).frame(minHeight: 64).rowSurface().accessibilityElement(children: .contain)
+diff --git a/Brisa/Features/Temperature/TemperatureView.swift b/Brisa/Features/Temperature/TemperatureView.swift
+index 04b9b9b..44b2ea7 100644
+--- a/Brisa/Features/Temperature/TemperatureView.swift
++++ b/Brisa/Features/Temperature/TemperatureView.swift
+@@ -503,12 +503,12 @@ private struct SensorList: View {
+             "Part\tSensor\tCode\tNow\tLow\tHigh",
+         ]
+         func add(_ part: String, _ name: String, _ key: String, _ now: Double, _ id: String, _ format: (Double) -> String) {
+-            let range = log.extremes[id]
+-            lines.append(
+-                [
+-                    part, name, key, format(now), range.map { format($0.lowerBound) } ?? "",
+-                    range.map { format($0.upperBound) } ?? "",
+-                ].joined(separator: "\t"))
++            var low = "", high = ""
++            if let range = log.extremes[id] {
++                low = format(range.lowerBound)
++                high = format(range.upperBound)
++            }
++            lines.append([part, name, key, format(now), low, high].joined(separator: "\t"))
+         }
+         for sensor in reading.sensors {
+             add(sensor.label.part.name, sensor.label.name, sensor.label.key, sensor.celsius, sensor.id) {
 diff --git a/Brisa/Services/AlertWatch.swift b/Brisa/Services/AlertWatch.swift
 index 886f173..80e80f3 100644
 --- a/Brisa/Services/AlertWatch.swift

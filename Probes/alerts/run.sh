@@ -1,3 +1,5 @@
+build && tests BrisaTests/AlertTests BrisaTests/MacIntegrationTests BrisaUITests/NavigationTests BrisaUITests/CleanupFlowTests/testScreensWithRealMetrics BrisaUITests/CleanupFlowTests/testMenuBarPanelWithoutTheWindow BrisaUITests/CleanupFlowTests/testTemperatureWithTestData BrisaUITests/AssistantFlowTests
+grep -E "Alerts:|Links:|Alerts said" out/tests.log | sort -u; mv out/tests.log out/tests-0.log
 # The Notification Center is off on these machines, and it keeps the banners while the screen is recorded.
 launchctl enable gui/$(id -u)/com.apple.notificationcenterui.agent
 defaults read com.apple.ncprefs >/dev/null 2>&1 || defaults write com.apple.ncprefs version -int 1
@@ -12,45 +14,7 @@ subprocess.run(['defaults','write','com.apple.ncprefs','dnd_prefs','-data',plist
 P
 python3 dnd.py; rm dnd.py; killall usernoted 2>/dev/null
 launchctl bootstrap gui/$(id -u) /System/Library/LaunchAgents/com.apple.notificationcenterui.plist 2>/dev/null; launchctl kickstart -k gui/$(id -u)/com.apple.notificationcenterui.agent; sleep 4; pgrep -l NotificationCenter; sw_vers -productVersion
-build && tests BrisaTests/AlertTests BrisaTests/MacIntegrationTests BrisaUITests/AlertsFlowTests BrisaUITests/NavigationTests BrisaUITests/CleanupFlowTests/testScreensWithRealMetrics BrisaUITests/CleanupFlowTests/testMenuBarPanelWithoutTheWindow BrisaUITests/CleanupFlowTests/testTemperatureWithTestData BrisaUITests/AssistantFlowTests
-grep -E "Alerts:|Links:|Alerts said" out/tests.log | sort -u
-echo "=== the answer is no"
-python3 - <<'P'
-p='BrisaUITests/AlertsFlowTests.swift'; s=open(p).read().rstrip()
-s=s[:-1]+'''
-    func testRefused() throws {
-        let app = try open("story macos")
-        app.buttons["settings"].click()
-        app.buttons["review-permissions"].click()
-        XCTAssertTrue(app.buttons["permissions-done"].waitForExistence(timeout: 5))
-        let center = XCUIApplication(bundleIdentifier: "com.apple.notificationcenterui")
-        let allow = app.buttons["allow-notifications"].firstMatch
-        XCTAssertTrue(allow.waitForExistence(timeout: 5))
-        allow.click()
-        sleep(3)
-        let banner = center.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Notifications may'")).firstMatch
-        if banner.exists {
-            banner.hover()
-            sleep(1)
-            center.descendants(matching: .any).matching(NSPredicate(format: "title == 'Options'")).firstMatch.click()
-            sleep(1)
-            center.menuItems.matching(NSPredicate(format: "title BEGINSWITH 'Don'")).firstMatch.click()
-            sleep(2)
-        }
-        capture(app, "c0-refused")
-        XCTAssertEqual(allow.label, "Open Settings")
-        allow.click()
-        sleep(8)
-        screen("c1-refused-settings")
-        app.terminate()
-    }
-}
-'''
-open(p,'w').write(s)
-P
-killall NotificationCenter usernoted 2>/dev/null; rm -f ~/Library/Preferences/com.apple.ncprefs.plist; killall cfprefsd usernoted; sleep 3; launchctl kickstart -k gui/$(id -u)/com.apple.notificationcenterui.agent; sleep 3
-mv out/tests.log out/tests-1.log
-build && tests BrisaUITests/AlertsFlowTests/testRefused
+tests BrisaUITests/AlertsFlowTests
 # A bad day on a real Mac, made on purpose: every reading here is real, and the app is the Release build.
 sw_vers -productVersion; uname -m
 xcodebuild -project Brisa.xcodeproj -scheme Brisa -configuration Release -destination platform=macOS -derivedDataPath DerivedData build > out/release.log 2>&1; tail -1 out/release.log
@@ -94,14 +58,8 @@ echo "$(date +%T) internet: silent for 100 s, with programs asking"
 (for i in $(seq 1 60); do for h in www.apple.com github.com www.cloudflare.com; do curl -m 5 -so /dev/null https://$h & done; sleep 3; done) &
 sleep 9; sudo dnctl pipe 7 config plr 1; printf 'dummynet out proto {tcp udp icmp} from any to any pipe 7\ndummynet in proto {tcp udp icmp} from any to any pipe 7\n' | sudo pfctl -f - 2>/dev/null; sudo pfctl -E 2>/dev/null
 sleep 100; sudo pfctl -d 2>/dev/null; sudo pfctl -f /etc/pf.conf 2>/dev/null; echo "$(date +%T) internet open again"; sleep 35; see
-echo "$(date +%T) heat level: serious, if macOS lets"; sudo notifyutil -s com.apple.system.thermalpressurelevel 2 -p com.apple.system.thermalpressurelevel; notifyutil -g com.apple.system.thermalpressurelevel
-cat > heat.swift <<'S'
-import Foundation
-print("ProcessInfo says", ProcessInfo.processInfo.thermalState.rawValue)
-S
-swiftc heat.swift -o heat && ./heat
-for name in com.apple.system.thermalpressurelevel com.apple.system.thermalpressurelevel.cold; do for v in 1 2 3 4; do sudo notifyutil -s $name $v -p $name > /dev/null; echo "$name $v: $(./heat)"; done; done
-sudo notifyutil -s com.apple.system.thermalpressurelevel 2 -p com.apple.system.thermalpressurelevel
+hot() { sudo notifyutil -s com.apple.system.thermalpressurelevel $1 -p com.apple.system.thermalpressurelevel > /dev/null; echo "$(date +%T) heat level of macOS $1"; }
+hot 3; sleep 85; hot 4; sleep 12; hot 0
 to 4000000000
 cat > tun.c <<'C'
 #include <stdio.h>
