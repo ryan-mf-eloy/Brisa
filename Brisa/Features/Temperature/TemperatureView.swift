@@ -503,12 +503,12 @@ private struct SensorList: View {
             "Part\tSensor\tCode\tNow\tLow\tHigh",
         ]
         func add(_ part: String, _ name: String, _ key: String, _ now: Double, _ id: String, _ format: (Double) -> String) {
-            let range = log.extremes[id]
-            lines.append(
-                [
-                    part, name, key, format(now), range.map { format($0.lowerBound) } ?? "",
-                    range.map { format($0.upperBound) } ?? "",
-                ].joined(separator: "\t"))
+            var low = "", high = ""
+            if let range = log.extremes[id] {
+                low = format(range.lowerBound)
+                high = format(range.upperBound)
+            }
+            lines.append([part, name, key, format(now), low, high].joined(separator: "\t"))
         }
         for sensor in reading.sensors {
             add(sensor.label.part.name, sensor.label.name, sensor.label.key, sensor.celsius, sensor.id) {
