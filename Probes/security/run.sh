@@ -1,101 +1,45 @@
 sw_vers
-S() { echo; echo "=== $1"; }
-S "xprotect bundles"
-for b in /private/var/protected/xprotect/XProtect.bundle /Library/Apple/System/Library/CoreServices/XProtect.bundle /System/Library/CoreServices/XProtect.bundle; do
-  echo "$b"; ls -la "$b/Contents/Resources" "$b/Contents" 2>&1 | head -40
-  defaults read "$b/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null
-done
-R=/Library/Apple/System/Library/CoreServices/XProtect.bundle/Contents/Resources
-mkdir -p out/xp; cp "$R"/*.plist out/xp/ 2>/dev/null
-ls /Library/Apple/System/Library/CoreServices/ /private/var/protected/ 2>&1
-S "plist kinds"
+R=/private/var/protected/xprotect/XProtect.bundle/Contents/Resources
 python3 - <<'P'
-import plistlib,glob,collections
-for f in glob.glob('out/xp/*.plist'):
-    d=plistlib.load(open(f,'rb')); print(f,type(d).__name__,len(d))
-    if isinstance(d,list):
-        c=collections.Counter()
-        for e in d:
-            for m in e.get('Matches',[]):
-                c[(m.get('MatchType'),tuple(sorted(m.keys())))]+=1
-                for k in m.get('Matches',[]) : c[('sub',tuple(sorted(k.keys())))]+=1
-        print(c)
-        for e in d[:3]+d[-2:]: print(str(e)[:700])
-    else:
-        for k,v in d.items(): print(' ',k,type(v).__name__,len(v) if hasattr(v,'__len__') else v, str(v)[:500])
+import re
+t=open('/private/var/protected/xprotect/XProtect.bundle/Contents/Resources/XProtect.yara',encoding='utf8',errors='replace').read()
+rules=re.split(r'(?m)^(?=(?:private |global )*rule )',t)
+print('=== names')
+for r in rules:
+    n=re.match(r'(?:private |global )*rule\s+(\w+)',r); d=re.search(r'description\s*=\s*"([^"]*)"',r)
+    if n: print(n.group(1),'|',d.group(1) if d else '-','|', 'SCRIPT' if '23 21' in r or '#!' in r else '')
+print('=== five')
+for r in rules:
+    if re.match(r'rule (XProtect_MACOS_DUBROBBER_G|XProtect_MACOS_DOLITTLE_HJK|XProtect_MACOS_SHEEPSWAP_OBF_C|macos_adload_shell_script_obfuscation|XProtect_MACOS_DOLITTLE_DOFCONSH)\b',r): print(r[-2200:]); print('-------')
 P
-S "gk.db"
-find /Library/Apple /private/var/protected /private/var/db -maxdepth 7 \( -name "gk*.db*" -o -name "*.yr" -o -name "*.yara" -o -name "gkopaque*" \) 2>/dev/null
-G=$(ls $R/gk.db 2>/dev/null); if [ -n "$G" ]; then sqlite3 "file:$G?immutable=1" ".schema" 2>&1 | head -40; for t in $(sqlite3 "file:$G?immutable=1" ".tables"); do echo "$t: $(sqlite3 "file:$G?immutable=1" "select count(*) from $t")"; sqlite3 -header "file:$G?immutable=1" "select * from $t limit 4" | cut -c1-200; done; fi
-S "rules left out: with unsupported things"
-python3 - <<'P'
-import re,glob,os
-for f in glob.glob('/Library/Apple/System/Library/CoreServices/XProtect.bundle/Contents/Resources/*.y*'):
-    t=open(f,encoding='utf8',errors='replace').read(); print(f,len(t),'imports',set(re.findall(r'^import .*$',t,re.M)))
-    rules=re.split(r'(?m)^(?=(?:private |global )*rule )',t); print(len(rules))
-    for r in rules:
-        if re.search(r'=\s*/[^/*]',r) or re.search(r'\bfor\b|\bmatches\b|\bcontains\b|base64|\bxor\b|macho\.|\bmath\.|@|int16\(|int32\(|\\\s*\n|<<|>>|&|\|\s*\d|entrypoint| at pe|\bstartswith|\biequals',re.sub(r'\{[^}]*\}','',re.sub(r'"(\\.|[^"])*"','""',r))): print('-----',r[:1800])
-P
-S "persistence of a runner"
-ls -la /Library/LaunchAgents /Library/LaunchDaemons ~/Library/LaunchAgents /Library/StartupItems /Library/PrivilegedHelperTools 2>&1
-for f in /Library/LaunchAgents/*.plist /Library/LaunchDaemons/*.plist ~/Library/LaunchAgents/*.plist; do echo "## $f"; plutil -p "$f" 2>/dev/null | head -30; done
-S "cron"; crontab -l; ls -la /usr/lib/cron/tabs /private/var/at/tabs /private/var/at/jobs 2>&1; cat /etc/crontab 2>&1; ls -la /etc/periodic/* 2>&1; ls /etc/periodic.conf* /etc/daily.local /etc/weekly.local /etc/monthly.local /etc/rc.local /etc/launchd.conf /etc/rc.common 2>&1
-S "profiles"; ls -la ~ | head -60; for f in /etc/zshrc /etc/zprofile /etc/bashrc /etc/profile /etc/zshenv ~/.zshrc ~/.zprofile ~/.zshenv ~/.zlogin ~/.bash_profile ~/.bashrc ~/.profile; do [ -f $f ] && { echo "## $f"; cat $f; }; done
-S "configuration profiles"; time profiles list 2>&1 | head; profiles show 2>&1 | head; ls -laR "/Library/Managed Preferences" 2>&1 | head -30
-S "browser policy"; ls /Library/Preferences | grep -i -E "chrome|edge|mozilla|firefox|brave|chromium"; find /Applications -path "*distribution*" -maxdepth 6 2>/dev/null | head
-S "hosts, proxy, dns"; cat /etc/hosts; scutil --proxy; scutil --dns | head -40; networksetup -listallnetworkservices; ls -la /etc/resolver 2>&1
-S "sfltool"; (sfltool dumpbtm < /dev/null > out/btm-user.txt 2>&1 & p=$!; sleep 15; kill $p 2>/dev/null); head -c 3000 out/btm-user.txt; screencapture -x out/after-sfltool.png
-sudo sfltool dumpbtm > out/btm-root.txt 2>&1; head -120 out/btm-root.txt; ls -la /private/var/db/com.apple.backgroundtaskmanagement 2>&1
-S "launchctl"; launchctl print gui/$(id -u) > out/gui.txt 2>&1; wc -l out/gui.txt; grep -v "com.apple" out/gui.txt | head -80; launchctl print system > out/system.txt 2>&1; wc -l out/system.txt; grep -v com.apple out/system.txt | head -60
-time launchctl dumpstate > out/dumpstate.txt 2>&1; ls -la out/dumpstate.txt; launchctl print-disabled gui/$(id -u) | head -30
-S "authorization plugins, dylib, others"; ls /Library/Security/SecurityAgentPlugins /Library/QuickLook /Library/Spotlight /Library/Input\ Methods /Library/ScriptingAdditions /Library/Extensions "/Library/Internet Plug-Ins" /etc/pam.d /etc/sudoers.d /etc/ssh 2>&1; ls -la ~/.ssh 2>&1; launchctl getenv DYLD_INSERT_LIBRARIES; systemextensionsctl list 2>&1 | head; defaults read com.apple.loginwindow 2>&1 | head -20; defaults read /Library/Preferences/com.apple.loginwindow 2>&1 | head -20
-true
-
-sw_vers
-mkdir -p /tmp/Watcher.app/Contents/MacOS ~/Downloads ~/Desktop ~/Library/LaunchAgents
-cat > /tmp/w.swift <<'SWIFT'
-import CoreServices
-import Foundation
-setvbuf(stdout, nil, _IOLBF, 0)
-let log = fopen("/tmp/watch.log", "a")!
-func say(_ s: String) { fputs("\(Date().timeIntervalSince1970) \(s)\n", log); fflush(log) }
-let home = NSHomeDirectory()
-let folders = ["Downloads", "Desktop", "Library/LaunchAgents"].map { home + "/" + $0 } + ["/Applications", "/Library/LaunchAgents", "/Library/LaunchDaemons"]
-let mode = CommandLine.arguments.dropFirst().first ?? "watch"
-say("start \(mode)")
-func codes(_ path: String) {
-    var s = stat()
-    say("lstat \(path): \(lstat(path, &s)) \(errno) size \(s.st_size)")
-    say("getxattr: \(getxattr(path, "com.apple.quarantine", nil, 0, 0, XATTR_NOFOLLOW)) errno \(errno)")
-    say("access: \(access(path, R_OK)) errno \(errno)")
-}
-if mode == "watch" {
-    let callback: FSEventStreamCallback = { _, _, count, paths, flags, _ in
-        let list = unsafeBitCast(paths, to: NSArray.self) as! [String]
-        for i in 0..<count { say("event \(list[i]) \(String(flags[i], radix: 16))") }
-    }
-    let stream = FSEventStreamCreate(nil, callback, nil, folders as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 1.0,
-        FSEventStreamCreateFlags(kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagIgnoreSelf))!
-    FSEventStreamSetDispatchQueue(stream, .main)
-    say("started \(FSEventStreamStart(stream))")
-    DispatchQueue.main.asyncAfter(deadline: .now() + 12) { codes(home + "/Downloads/probe.txt"); say("stat done") }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 24) {
-        say("opening"); let h = open(home + "/Downloads/probe.txt", O_RDONLY); say("open \(h) errno \(errno)")
-        say("list \(String(describing: try? FileManager.default.contentsOfDirectory(atPath: home + "/Downloads")))")
-    }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 60) { say("end"); exit(0) }
-    dispatchMain()
-}
-
-SWIFT
-swiftc -o /tmp/Watcher.app/Contents/MacOS/Watcher /tmp/w.swift 2>&1 | head
-cat > /tmp/Watcher.app/Contents/Info.plist <<'P'
-<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>org.example.watcher</string><key>CFBundleExecutable</key><string>Watcher</string><key>CFBundleName</key><string>Watcher</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/><key>NSDownloadsFolderUsageDescription</key><string>Test</string></dict></plist>
-P
-codesign -f -s - /tmp/Watcher.app
-open -n /tmp/Watcher.app --args watch
-sleep 5; echo hello > ~/Downloads/probe.txt; xattr -w com.apple.quarantine "0083;5f3b0000;Safari;ABC" ~/Downloads/probe.txt; echo x > ~/Desktop/d.txt; echo x > ~/Library/LaunchAgents/x.test; echo x > /Applications/x.test
-mkdir /tmp/T.app; ditto /tmp/Watcher.app /Applications/T.app; cp ~/Downloads/probe.txt ~/Downloads/a.crdownload; mv ~/Downloads/a.crdownload ~/Downloads/a.zip
-sleep 4; screencapture -x out/w1.png; sleep 6; screencapture -x out/w2.png; sleep 14; screencapture -x out/w3.png; cat /tmp/watch.log
-log show --last 2m --style compact --predicate 'process == "tccd" AND eventMessage CONTAINS "org.example.watcher"' 2>/dev/null | cut -c1-260 | head -30
-rm -rf /Applications/T.app /Applications/x.test ~/Desktop/d.txt ~/Library/LaunchAgents/x.test
+echo "=== gk"; cp $R/gk.db /tmp/gk.db; sqlite3 /tmp/gk.db "select hash_type,flags,length(hash),count(*) from blocked_hashes group by 1,2,3; select flags,count(*) from blocked_teams group by 1; select * from blocked_teams;" | tr '\n' ' '
+echo; echo "=== btm"; cp /private/var/db/com.apple.backgroundtaskmanagement/BackgroundItems-v*.btm /tmp/b.btm; plutil -convert xml1 -o out/btm.xml /tmp/b.btm; wc out/btm.xml
+echo "=== tcc"; for d in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do echo "$d"; sudo sqlite3 "$d" "select service,client,auth_value,auth_reason from access" ; done
+csrutil status
+cat > /tmp/s.sh <<'S'
+#!/bin/bash
+ls ~/Documents ~/Downloads > /tmp/ls.txt 2>&1
+S
+mkdir -p /tmp/R.app/Contents/MacOS; cat > /tmp/r.c <<'C'
+#include <stdio.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <dirent.h>
+#include <unistd.h>
+#include <string.h>
+int main(){FILE*f=fopen("/tmp/r.log","w");const char*p[]={"/Users/runner/Documents","/Users/runner/Downloads","/Users/runner/Library/Mail","/Users/runner/Library/Safari","/Users/runner/.Trash","/private/var/db/com.apple.backgroundtaskmanagement/BackgroundItems-v13.btm","/private/var/db/com.apple.backgroundtaskmanagement/BackgroundItems-v16.btm","/Library/Application Support/com.apple.TCC/TCC.db","/private/var/at/tabs","/private/var/db/SystemPolicyConfiguration/XProtect.bundle/Contents/Resources/gk.db","/private/var/protected/xprotect/XPdb"};
+for(int i=0;i<11;i++){int h=open(p[i],O_RDONLY);fprintf(f,"%s %d %s\n",p[i],h,h<0?strerror(errno):"ok");fflush(f);if(h>=0)close(h);}return 0;}
+C
+clang -o /tmp/R.app/Contents/MacOS/R /tmp/r.c; printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>org.example.reader</string><key>CFBundleExecutable</key><string>R</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>' > /tmp/R.app/Contents/Info.plist; codesign -f -s - /tmp/R.app
+open -n /tmp/R.app; sleep 12; cat /tmp/r.log; screencapture -x out/reader.png
+log show --last 1m --style compact --predicate 'process == "tccd"' 2>/dev/null | grep -i -E "reader|prompt|AUTHREQ_RESULT" | cut -c1-240 | head -30
+echo "=== signatures of installed programs"
+time (for a in /Applications/*.app; do codesign -dv "$a" 2>&1 | grep -E "^(TeamIdentifier|Signature)" | tr '\n' ' '; codesign -v "$a" >/dev/null 2>&1; echo "$? $a"; done)
+for f in /usr/local/bin/* /opt/homebrew/bin/*; do [ -f "$f" ] && file -b "$f" | grep -q Mach-O && codesign -dv "$f" 2>&1 | grep -E "^(Signature|TeamId|CodeDirectory)" | sed -E 's/.*flags=([^ ]*).*/\1/' | tr '\n' ' ' && echo; done | sort | uniq -c | sort -rn | head -20
+echo "=== how login items look"; ls "$HOME/Library/Application Support/com.apple.backgroundtaskmanagementagent" 2>&1; launchctl print gui/501/com.veertu.anka.addons.copypaste | head -30
+echo "=== fake dialogs"; mkdir -p /tmp/as; cat > /tmp/as/a.applescript <<'A'
+display dialog "Hello" default answer "" with hidden answer with title "Test"
+do shell script "echo hello world"
+A
+osacompile -o /tmp/as/a.scpt /tmp/as/a.applescript; osacompile -x -o /tmp/as/x.scpt /tmp/as/a.applescript; osacompile -o /tmp/as/A.app /tmp/as/a.applescript; base64 -i /tmp/as/a.scpt; echo ===; base64 -i /tmp/as/x.scpt; find /tmp/as/A.app
+osacompile -l JavaScript -o /tmp/as/j.scpt -e 'var app=Application.currentApplication();app.includeStandardAdditions=true;app.doShellScript("echo hello")'; base64 -i /tmp/as/j.scpt
