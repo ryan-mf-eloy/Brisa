@@ -1,5 +1,5 @@
 name: Facts
-# Temporary. The complete path of the guide on two versions of macOS, with both ways to reopen, one app at the end, quickly.
+# Temporary. The complete path of the guide on two versions of macOS, with both ways to reopen, never two apps.
 on:
   push:
     branches: [claude/friendly-hawking-en6a9e]
@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        machine: [macos-15-intel]
+        machine: [macos-15-intel, macos-26]
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 25
     steps:

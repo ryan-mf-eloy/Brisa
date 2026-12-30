@@ -449,6 +449,8 @@ final class CleanupFlowTests: XCTestCase {
         let origin = settings.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
         let frame = settings.windows.firstMatch.frame
         let list = origin.withOffset(CGVector(dx: frame.width - 250, dy: 152))
+        // The window opens before its list on a slow machine.
+        XCTAssertTrue(settings.buttons["Add"].firstMatch.waitForExistence(timeout: 20))
         spot(tile, in: settings).click(forDuration: 0.4, thenDragTo: list, withVelocity: 400, thenHoldForDuration: 0.6)
         sleep(3)
         screen("86-guide-dropped")
@@ -468,6 +470,7 @@ final class CleanupFlowTests: XCTestCase {
         let reopen = settings.buttons["Quit & Reopen"].firstMatch
         XCTAssertTrue(reopen.waitForExistence(timeout: 15), "The app is in the list with its switch on")
         screen("88-guide-added")
+        let old = running().first
         // The button exists in the Touch Bar too, where a test cannot press it. It is also the one of Return.
         if ProcessInfo.processInfo.environment["BRISA_LATER"] == nil {
             settings.typeKey(.return, modifierFlags: [])
@@ -483,15 +486,23 @@ final class CleanupFlowTests: XCTestCase {
             spot(app.buttons["guide-reopen"], in: settings).click()
         }
         // Brisa closes with its sheet open, comes back by itself and shows the sheet again.
-        XCTAssertTrue(app.wait(for: .notRunning, timeout: 15))
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
-        let done = app.buttons["permissions-done"]
-        XCTAssertTrue(done.waitForExistence(timeout: 15))
+        for _ in 0..<40 where running().isEmpty || running().contains(where: { $0 == old }) { usleep(200_000) }
+        XCTAssertEqual(running().count, 1, "Never two of them")
+        XCTAssertNotEqual(running().first, old, "The old one quit")
+        let new = XCUIApplication(bundleIdentifier: "org.brisa.Brisa")
+        XCTAssertTrue(new.wait(for: .runningForeground, timeout: 30))
+        XCTAssertTrue(new.buttons["permissions-done"].waitForExistence(timeout: 15))
         sleep(2)
         screen("87-permissions-after")
-        XCTAssertFalse(app.buttons["allow-apps"].exists, "The row says that it is allowed")
-        XCTAssertEqual(NSRunningApplication.runningApplications(withBundleIdentifier: "org.brisa.Brisa").count, 1, "The old one quit")
-        app.terminate()
+        XCTAssertFalse(new.buttons["allow-apps"].exists, "The row says that it is allowed")
+        XCTAssertEqual(running().count, 1)
+        new.terminate()
+    }
+
+    /// The copies of Brisa that are open.
+    private func running() -> [pid_t] {
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        return NSRunningApplication.runningApplications(withBundleIdentifier: "org.brisa.Brisa").map(\.processIdentifier)
     }
 
     /// The middle of something in the card, reached through System Settings. A click on an element of Brisa would bring
