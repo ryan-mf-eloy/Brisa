@@ -248,11 +248,8 @@ enum BridgeHost {
                     "health", title: "Battery and disks",
                     about: "How the battery and the disks of this Mac are holding up. Without serial numbers."
                 ) { _ in
-                    await MainActor.run { if health.summary.isEmpty { health.start() } }
-                    // The first reading of a disk takes a moment. A Mac that reports nothing is not waited for longer.
-                    for _ in 0..<12 where await MainActor.run(body: { health.summary.isEmpty }) {
-                        try? await Task.sleep(for: .milliseconds(250))
-                    }
+                    // Read now. `start()` waits, because the app has all day.
+                    if await MainActor.run(body: { health.summary.isEmpty }) { await health.update() }
                     return await text([.health])
                 },
                 .init(
