@@ -3353,7 +3353,7 @@ index 2ad5354..b858951 100644
 +    }
  }
 diff --git a/Brisa/Services/Startup.swift b/Brisa/Services/Startup.swift
-index 886f173..b94185b 100644
+index 886f173..abb1a7f 100644
 --- a/Brisa/Services/Startup.swift
 +++ b/Brisa/Services/Startup.swift
 @@ -1,2 +1,435 @@
@@ -3462,7 +3462,7 @@ index 886f173..b94185b 100644
 +                closed.append(path)
 +                return Tenant(exists: true, maker: .unknown)
 +            }
-+            guard access(path, R_OK) == 0 else {
++            guard Darwin.access(path, R_OK) == 0 else {
 +                closed.append(path)
 +                return Tenant(exists: true, maker: .unknown)
 +            }
@@ -3505,7 +3505,7 @@ index 886f173..b94185b 100644
 +    }
 +    /// The same, for the places where a closed door has to be told.
 +    private nonisolated static func contents(_ folder: String, _ all: inout Snapshot) -> [String] {
-+        if FileManager.default.fileExists(atPath: folder), access(folder, R_OK) != 0 { all.closed.append(folder) }
++        if FileManager.default.fileExists(atPath: folder), Darwin.access(folder, R_OK) != 0 { all.closed.append(folder) }
 +        return contents(folder)
 +    }
 +    private nonisolated static func text(_ path: String, _ all: inout Snapshot) -> String? {
