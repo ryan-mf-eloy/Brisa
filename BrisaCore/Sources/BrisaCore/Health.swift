@@ -373,7 +373,7 @@ public struct Drive: Identifiable, Equatable, Sendable {
         if used != nil { return Judgement(.good, "Nothing wrong in what the disk reports.") }
         return Judgement(
             nil, bus == "USB" ? "Most USB disks do not pass their health to macOS." : "This disk does not report its health to macOS.",
-            step: "Keep a backup of what matters in it.")
+            step: "Keep a backup of what matters on it.")
     }
 
     private static let leave = "Back up now, and replace the disk as soon as you can."
