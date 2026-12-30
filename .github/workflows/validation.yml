@@ -157,14 +157,17 @@ jobs:
             '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
             '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
             '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"top_processes","arguments":{"sort":"memory"}}}' \
+            '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"recent_alerts"}}' \
             | DerivedData/Build/Products/Release/Brisa.app/Contents/MacOS/Brisa mcp > mcp.jsonl
           cut -c1-300 mcp.jsonl
           python3 -c "
           import json
           lines = [json.loads(line) for line in open('mcp.jsonl')]
-          assert [line['id'] for line in lines] == [1, 2, 3], lines
-          assert len(lines[1]['result']['tools']) == 5
+          assert [line['id'] for line in lines] == [1, 2, 3, 4], lines
+          names = [tool['name'] for tool in lines[1]['result']['tools']]
+          assert names == ['mac_overview', 'top_processes', 'temperature', 'health', 'network', 'security', 'recent_alerts'], names
           assert 'Highest memory' in lines[2]['result']['content'][0]['text']
+          assert lines[3]['result']['isError'] is False
           print('The assistant bridge answers')"
       - name: App in Release opens and stays open
         if: success() || failure()

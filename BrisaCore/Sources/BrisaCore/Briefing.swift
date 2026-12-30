@@ -6,10 +6,12 @@ public enum ReadingKind: String, CaseIterable, Sendable, Identifiable {
     case load = "CPU and memory"
     case processes = "Processes"
     case temperature = "Temperature"
+    case health = "Health"
     case storage = "Disk"
     case cleanup = "Cleanup"
     case network = "Network"
     case security = "Security"
+    case alerts = "Alerts"
     public var id: Self { self }
 }
 
@@ -22,14 +24,6 @@ public enum Topic: String, CaseIterable, Sendable, Identifiable {
         case .heat: "Is this heat normal?"
         case .cleanup: "What can I clean safely?"
         case .network: "Is my connection set up well?"
-        }
-    }
-    public var facts: Set<ReadingKind> {
-        switch self {
-        case .slow: [.machine, .load, .processes, .temperature, .storage]
-        case .heat: [.machine, .load, .processes, .temperature]
-        case .cleanup: [.machine, .storage, .cleanup]
-        case .network: [.machine, .network]
         }
     }
 }
@@ -55,6 +49,33 @@ public enum Briefing {
         facts.filter { !$0.lines.isEmpty }.map { subject, lines in
             (["## " + subject.rawValue] + lines.map { "- " + redact($0, home: home, user: user) }).joined(separator: "\n")
         }.joined(separator: "\n\n")
+    }
+
+    /// The last alerts, with their kind and how long ago. A title may name a file or a site, and that part stays here.
+    public static func alerts(_ notes: [AlertNote], now: Date = Date()) -> [String] {
+        let recent = notes.filter { now.timeIntervalSince($0.date) < 7 * 86_400 }.sorted { $0.date > $1.date }
+        return recent.prefix(10).map { note in
+            "\(span(now.timeIntervalSince(note.date))), \(note.kind.rawValue), \(note.level): \(unnamed(note.title))"
+        }
+    }
+
+    static func span(_ seconds: Double) -> String {
+        let minutes = Int(max(0, seconds) / 60)
+        func say(_ count: Int, _ unit: String) -> String { "\(count) \(unit)\(count == 1 ? "" : "s") ago" }
+        if minutes < 1 { return "Now" }
+        if minutes < 60 { return say(minutes, "minute") }
+        return minutes < 48 * 60 ? say(minutes / 60, "hour") : say(minutes / 1440, "day")
+    }
+
+    /// Takes out what is between quotes, places, addresses, sites and names of files.
+    static func unnamed(_ text: String) -> String {
+        let quoted = #"“[^”]*”|‘[^’]*’|"[^"]*"|«[^»]*»"#
+        let named = [
+            #"\S*[/\\@]\S*"#, #"\b\d{1,3}(?:\.\d{1,3}){3}\b"#, #"\S*:\S*:\S*"#, #"\S*[\p{L}\p{N}_-]\.\p{L}[\p{L}\p{N}-]+\S*"#,
+        ]
+        return ([quoted] + named).reduce(text) { text, pattern in
+            text.replacingOccurrences(of: pattern, with: "…", options: .regularExpression)
+        }
     }
 
     /// Paths and names of accounts say who the person is and help with nothing.

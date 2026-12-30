@@ -144,7 +144,9 @@ final class ReachTests: XCTestCase {
     func testRequestsOfEachProvider() throws {
         let messages = [ChatMessage(mine: true, text: "Hot?"), ChatMessage(mine: false, text: "No."), ChatMessage(mine: true, text: "Sure?")]
         func body(_ provider: ChatProvider, _ model: String) throws -> (Chat.Request, [String: Any]) {
-            let request = try Chat.request(provider, key: " key-1\n", model: model, instructions: "Rules", messages: messages)
+            let request = try Chat.request(
+                provider, key: " key-1\n", model: model, effort: provider == .claude && model.contains("-5-") ? .low : nil,
+                instructions: "Rules", messages: messages)
             return (request, try XCTUnwrap(JSONSerialization.jsonObject(with: request.body) as? [String: Any]))
         }
         let (claude, first) = try body(.claude, "claude-family-5-9")
@@ -152,6 +154,7 @@ final class ReachTests: XCTestCase {
         XCTAssertNil(claude.headers["authorization"])
         XCTAssertEqual(first["system"] as? String, "Rules")
         XCTAssertEqual(first["fallbacks"] as? String, "default")
+        XCTAssertEqual((first["output_config"] as? [String: String])?["effort"], "low")
         XCTAssertEqual((first["messages"] as? [[String: String]])?.map { $0["role"] }, ["user", "assistant", "user"])
         let (old, second) = try body(.claude, "claude-family-4-9")
         XCTAssertNil(old.headers["anthropic-beta"])
@@ -200,12 +203,13 @@ final class ReachTests: XCTestCase {
 
     func testModelsComeFromTheAccount() throws {
         let claude = #"{"data":[{"id":"claude-sonnet-9"},{"id":"claude-opus-9"},{"id":"claude-opus-8"}]}"#
-        XCTAssertEqual(try Chat.models(.claude, status: 200, data: Data(claude.utf8)).first, "claude-opus-9")
+        XCTAssertEqual(try Chat.models(.claude, status: 200, data: Data(claude.utf8)).first.id, "claude-opus-9")
         let openai = #"{"data":[{"id":"gpt-8","created":1},{"id":"gpt-9","created":2},{"id":"gpt-9-2026-11-02","created":3},{"id":"gpt-image-9","created":3},{"id":"whisper","created":4}]}"#
         let list = try Chat.models(.openai, status: 200, data: Data(openai.utf8))
-        XCTAssertEqual(list.all, ["gpt-9", "gpt-8"])
+        XCTAssertEqual(list.all.map(\.id), ["gpt-9", "gpt-8"])
+        XCTAssertEqual(list.first.name, "GPT-9")
         let gemini = #"{"data":[{"id":"models/gemini-8-flash"},{"id":"models/gemini-9-flash"},{"id":"models/gemini-9-flash-lite"},{"id":"models/text-embedding"}]}"#
-        XCTAssertEqual(try Chat.models(.gemini, status: 200, data: Data(gemini.utf8)).first, "gemini-9-flash")
+        XCTAssertEqual(try Chat.models(.gemini, status: 200, data: Data(gemini.utf8)).first.id, "gemini-9-flash")
         XCTAssertThrowsError(try Chat.models(.claude, status: 401, data: Data()))
         XCTAssertThrowsError(try Chat.models(.openai, status: 200, data: Data()))
         XCTAssertEqual(try Chat.catalog(.claude, key: "k").headers["x-api-key"], "k")
@@ -242,7 +246,7 @@ final class ReachTests: XCTestCase {
         XCTAssertThrowsError(try Chat.codexAnswer("", errors: "Error: unexpected argument '--x' found")) {
             XCTAssertEqual(($0 as? Chat.Failure)?.text, "Codex stopped. unexpected argument '--x' found")
         }
-        XCTAssertTrue(Chat.codexArguments.contains("read-only"))
+        XCTAssertTrue(Chat.codexArguments().contains("read-only"))
         XCTAssertTrue(Chat.transcript("Rules", [ChatMessage(mine: true, text: "Hi")]).hasSuffix("Person: Hi"))
     }
 
