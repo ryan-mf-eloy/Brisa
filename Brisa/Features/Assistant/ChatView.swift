@@ -288,7 +288,13 @@ struct ChatView: View {
                         // The system draws its own placeholder too dark for this background.
                         if talk.draft.isEmpty { Text("Ask about this Mac").secondaryText(15).accessibilityHidden(true) }
                     }.padding(.vertical, 8)
-                if !talk.silent { send }
+                if !talk.silent {
+                    send
+                } else if !talk.messages.isEmpty {
+                    // Whoever answered this conversation is gone, and the welcome with its button is not here.
+                    Button("Connect") { router.assistantPane = .connections }.buttonStyle(ActionStyle(primary: true))
+                        .accessibilityLabel("Connect an assistant").accessibilityIdentifier("chat-connect")
+                }
             }
             HStack(spacing: 2) {
                 if talk.silent { destinations } else { AnswerPicker() }

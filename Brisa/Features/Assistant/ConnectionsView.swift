@@ -1,8 +1,8 @@
 import BrisaCore
 import SwiftUI
 
-/// The only list of what is connected, by company. Each line says what it gives: an answer in the chat, or an app that
-/// can read this Mac by itself.
+/// The only list of what is connected, by company. Each line says what it gives: answers in the chat, or an app that reads
+/// this Mac by itself.
 struct ConnectionsView: View {
     @Environment(Talk.self) private var talk
     @Environment(Links.self) private var links
@@ -46,7 +46,7 @@ struct ConnectionsView: View {
                         allow it for theirs, so Claude and Gemini need a key, billed apart from the plan. Keys stay in the \
                         Keychain of macOS.
 
-                        Can read this Mac: the app asks Brisa for readings, through MCP, and can change nothing. One entry \
+                        Reads this Mac: the app asks Brisa for readings, through MCP, and can change nothing. One entry \
                         is written in its settings, a copy of the old file stays beside it, and Disconnect takes it out.
                         """)
                 }

@@ -120,6 +120,13 @@ final class AssistantFlowTests: FlowCase {
         sleep(1)
         capture(app, "85-chat-history")
 
+        // The same question for the app the person already uses. Only copied here, so that no browser opens.
+        any(app, "chat-elsewhere").click()
+        app.menuItems["Only copy the question and the readings"].firstMatch.click()
+        XCTAssertTrue(any(app, "chat-told").waitForExistence(timeout: 5))
+        sleep(1)
+        capture(app, "88-ask-elsewhere")
+
         // Search, rename and delete.
         app.textFields["Search"].firstMatch.click()
         app.typeText("video")
@@ -208,5 +215,29 @@ final class AssistantFlowTests: FlowCase {
             XCTAssertEqual(app.buttons["send-chatgpt"].exists, !ready)
             app.terminate()
         }
+    }
+
+    /// Old conversations can be read when nobody answers any more, and the way back is on screen.
+    func testHistoryWithoutAnyProvider() throws {
+        let home = try temporaryHome()
+        _ = try remember(home)
+        let app = launch(home)
+        app.buttons["nav-sparkles"].click()
+        let old = app.buttons.matching(identifier: "conversation").matching(NSPredicate(format: "label == 'What is taking up my disk?'")).firstMatch
+        XCTAssertTrue(old.waitForExistence(timeout: 5))
+        sleep(1)
+        old.click()
+        XCTAssertTrue(app.buttons["See storage"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["chat-connect"].exists)
+        XCTAssertTrue(app.buttons["send-gemini"].exists)
+        sleep(1)
+        capture(app, "89-history-silent")
+        any(app, "history-options").click()
+        app.menuItems["Delete all…"].firstMatch.click()
+        XCTAssertTrue(app.sheets.buttons["Delete all"].waitForExistence(timeout: 5))
+        app.sheets.buttons["Delete all"].click()
+        XCTAssertTrue(app.buttons["chat-slow"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["chat-history"].exists)
+        app.terminate()
     }
 }

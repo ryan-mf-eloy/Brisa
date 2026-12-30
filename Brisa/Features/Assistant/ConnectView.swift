@@ -55,7 +55,7 @@ struct ProviderRow: View {
             Button("Use in the chat") { talk.use(item) }.buttonStyle(ActionStyle())
                 .accessibilityLabel("Use \(spoken) in the chat").accessibilityIdentifier("use-\(item)")
         } else {
-            Chip("Answers here", symbol: answering ? "checkmark.circle.fill" : "text.bubble", tint: answering ? Ink.pink : Ink.muted)
+            Chip(answering ? "Answers here" : "Can answer here", symbol: answering ? "checkmark.circle.fill" : "text.bubble", tint: answering ? Ink.pink : Ink.muted)
         }
     }
 
@@ -134,7 +134,7 @@ struct LinkRow: View {
 
     var body: some View {
         ConnectionLine(name: item.name, status: status, tint: links.changed == item ? Ink.mint : Ink.muted, present: present) {
-            Chip("Can read this Mac", symbol: on ? "checkmark.circle.fill" : "eye", tint: on ? Ink.mint : Ink.muted)
+            Chip(on ? "Reads this Mac" : "Can read this Mac", symbol: on ? "checkmark.circle.fill" : "eye", tint: on ? Ink.mint : Ink.muted)
         } actions: {
             if present {
                 Button(verb) { set() }.buttonStyle(ActionStyle(quiet: on)).disabled(links.busy != nil)

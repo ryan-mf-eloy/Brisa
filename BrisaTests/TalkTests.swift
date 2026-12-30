@@ -346,6 +346,10 @@ final class TalkTests: XCTestCase {
         XCTAssertTrue(reader.text([.health]).contains("- Battery: 91%"))
         XCTAssertFalse(text.contains("/Users/"))
         XCTAssertFalse(reader.text([.machine]).contains("## Alerts"), "What the person leaves out stays out")
+        // The same readings for another app, with the question before them.
+        let whole = reader.text([.machine, .alerts], question: "Hot?")
+        XCTAssertTrue(whole.hasPrefix("Hot?\n"))
+        XCTAssertTrue(whole.contains("## This Mac") && whole.contains("… is dangerous"))
     }
 
     func testTheBridgeOffersOnlyToolsThatRead() async throws {
