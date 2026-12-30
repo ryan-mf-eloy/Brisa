@@ -27,8 +27,8 @@ enum Machine {
     var guardian: Guardian?
     var speed: SpeedTest?
     var blocker: Blocker?
-    var health: Health?
-    var alerts: Alerts?
+    var health: @MainActor () -> [String] = { [] }
+    var alerts: @MainActor () -> [AlertNote] = { [] }
 
     /// All the readings the person lets go, as the assistant receives them.
     func text(_ subjects: Set<ReadingKind>) -> String {
@@ -53,7 +53,7 @@ enum Machine {
         case .load: return load
         case .processes: return processes(byCPU: true, limit: 8) + processes(byCPU: false, limit: 8)
         case .temperature: return temperature
-        case .health: return health?.summary ?? []
+        case .health: return health()
         case .storage:
             guard let disk = monitor.disk else { return [] }
             var lines = ["\(Fmt.bytes(disk.free)) free of \(Fmt.bytes(disk.total)) on the startup disk"]
@@ -62,7 +62,7 @@ enum Machine {
         case .cleanup: return cleanup
         case .network: return connection
         case .security: return guardian?.summary ?? []
-        case .alerts: return Briefing.alerts(alerts?.notes ?? [])
+        case .alerts: return Briefing.alerts(alerts())
         }
     }
 
@@ -191,10 +191,11 @@ enum BridgeHost {
         let network = NetworkMonitor()
         let guardian = Guardian()
         let health = Health()
-        // Alerts only read what Brisa left on this Mac. They do not start here, because this one may not warn anybody.
+        // Only what Brisa left on this Mac. The alerts do not start here, because this one may not warn anybody.
+        let alerts = Alerts()
         let reader = Reader(
             monitor: monitor, heat: heat, network: network, guardian: guardian, speed: SpeedTest(), blocker: Blocker(),
-            health: health, alerts: Alerts())
+            health: { health.summary }, alerts: { alerts.notes })
         // CPU and traffic are differences between two readings.
         @Sendable func fresh(processes: Bool = false) async {
             for pass in 0..<2 {

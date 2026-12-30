@@ -92,7 +92,7 @@ struct Vault: Sendable {
     private let isolated: Bool
     private let tool: String?
     private var login: Task<Void, Never>?
-    /// Settings that this version of Codex does not know, so that it is not asked twice.
+    /// Settings that this version of Codex does not understand, so that they are not sent twice.
     private var strange = Set<String>()
 
     /// `tool` is a Codex for the tests, in place of the one of this Mac.
@@ -418,8 +418,11 @@ struct Vault: Sendable {
                 codex, Chat.codexArguments(model: model?.id, effort: effort(provider), without: strange),
                 input: Chat.transcript(instructions, messages), folder: folder, environment: Self.surroundings(codex))
             try Task.checkCancellation()
-            // It stops at once, before asking anybody. What this version does not know is left out, one at a time.
-            if result.status != 0, let name = Chat.codexUnknown(result.error), strange.insert(name).inserted { continue }
+            // It stops at once, before asking anybody. What this version does not understand is left out.
+            if result.status != 0, let names = Chat.codexStrange(result.error, without: strange) {
+                strange.formUnion(names)
+                continue
+            }
             return (try Chat.codexAnswer(result.out, errors: result.error), author)
         }
     }

@@ -26,7 +26,7 @@ struct ChatView: View {
     private var reader: Reader {
         Reader(
             monitor: monitor, heat: heat, network: network, library: library, guardian: guardian, speed: speed,
-            blocker: blocker, health: health, alerts: alerts)
+            blocker: blocker, health: { health.summary }, alerts: { alerts.notes })
     }
 
     var body: some View {

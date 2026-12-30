@@ -239,11 +239,18 @@ final class ConversationTests: XCTestCase {
         XCTAssertTrue(chosen.contains("model_reasoning_effort=\"high\""))
         // As version 0.180 refuses a setting that it does not know.
         let refusal = "Error: unknown configuration field `features.apps` for -c/--config. Use a dedicated flag or set the key in config.toml."
-        XCTAssertEqual(Chat.codexUnknown(refusal), "features.apps")
+        XCTAssertEqual(Chat.codexStrange(refusal), ["features.apps"])
+        XCTAssertNil(Chat.codexStrange(refusal, without: ["features.apps"]), "Never the same one twice")
         XCTAssertFalse(Chat.codexArguments(without: ["features.apps"]).contains("features.apps=false"))
-        XCTAssertNil(Chat.codexUnknown(refusal.replacingOccurrences(of: "features.apps", with: "features.shell_tool")))
-        XCTAssertTrue(Chat.codexArguments(without: ["features.shell_tool"]).contains("features.shell_tool=false"), "It never gets a shell")
-        XCTAssertNil(Chat.codexUnknown("Error: other"))
+        XCTAssertNil(Chat.codexStrange(refusal.replacingOccurrences(of: "features.apps", with: "features.shell_tool")))
+        // As version 0.125 does it.
+        let older = "Error loading config.toml: invalid type: boolean `false`, expected struct AgentRoleToml"
+        XCTAssertEqual(Chat.codexStrange(older), ["agents.enabled"])
+        let bare = Set(Chat.codexExtras.map(\.key))
+        XCTAssertEqual(Chat.codexStrange(older, without: ["agents.enabled"]), bare)
+        XCTAssertNil(Chat.codexStrange(older, without: bare))
+        XCTAssertTrue(Chat.codexArguments(without: bare.union(["features.shell_tool"])).contains("features.shell_tool=false"), "It never gets a shell")
+        XCTAssertNil(Chat.codexStrange("Error: other"))
     }
 
     // MARK: Readings

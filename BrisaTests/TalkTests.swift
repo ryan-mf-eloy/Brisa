@@ -5,17 +5,17 @@ import XCTest
 @MainActor
 final class TalkTests: XCTestCase {
     private var folder = URL(fileURLWithPath: "/")
-    private var name = ""
+    private var suite = ""
     private var store = UserDefaults.standard
 
     override func setUp() async throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("Brisa-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-        name = "org.brisa.test." + UUID().uuidString
-        store = try XCTUnwrap(UserDefaults(suiteName: name))
+        suite = "org.brisa.test." + UUID().uuidString
+        store = try XCTUnwrap(UserDefaults(suiteName: suite))
     }
     override func tearDown() async throws {
-        store.removePersistentDomain(forName: name)
+        store.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: folder)
     }
 
@@ -329,12 +329,14 @@ final class TalkTests: XCTestCase {
     // MARK: Privacy
 
     func testReadingsBringAlertsWithoutNames() {
-        let alerts = Alerts()
-        alerts.raise(.threat, .urgent, "“invoice.pdf” is dangerous", "It is in /Users/someone/Downloads")
-        let reader = Reader(monitor: Monitor(), heat: HeatMonitor(), network: NetworkMonitor(), health: Health(), alerts: alerts)
+        let note = AlertNote(kind: .threat, level: .urgent, title: "“invoice.pdf” is dangerous", text: "It is in /Users/someone/Downloads")
+        let reader = Reader(
+            monitor: Monitor(), heat: HeatMonitor(), network: NetworkMonitor(), health: { ["Battery: 91% of its first capacity"] },
+            alerts: { [note] })
         let text = reader.text([.alerts])
         XCTAssertTrue(text.contains("threat, urgent: … is dangerous"), text)
         XCTAssertFalse(text.contains("invoice"))
+        XCTAssertTrue(reader.text([.health]).contains("- Battery: 91%"))
         XCTAssertFalse(text.contains("/Users/"))
         XCTAssertFalse(reader.text([.machine]).contains("## Alerts"), "What the person leaves out stays out")
     }

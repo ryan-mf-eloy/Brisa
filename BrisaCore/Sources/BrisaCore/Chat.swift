@@ -427,14 +427,18 @@ public enum Chat {
         return list + ["-"]
     }
 
-    /// Codex stops before asking when it does not know a setting. What only makes the question shorter may be left out.
-    /// What keeps it from acting may not.
-    public static func codexUnknown(_ errors: String) -> String? {
-        guard let start = errors.range(of: "unknown configuration field `"),
-            let end = errors[start.upperBound...].firstIndex(of: "`")
-        else { return nil }
-        let name = String(errors[start.upperBound..<end])
-        return codexExtras.contains { $0.key == name } ? name : nil
+    /// Codex stops before asking when it does not understand a setting, and each version knows others. What only makes the
+    /// question shorter may be left out. What keeps it from acting may not.
+    public static func codexStrange(_ errors: String, without: Set<String> = []) -> Set<String>? {
+        if let start = errors.range(of: "unknown configuration field `"), let end = errors[start.upperBound...].firstIndex(of: "`") {
+            let name = String(errors[start.upperBound..<end])
+            return codexExtras.contains { $0.key == name } && !without.contains(name) ? [name] : nil
+        }
+        guard errors.contains("Error loading config") else { return nil }
+        // Older versions keep a list of roles in this place, and do not say its name.
+        if !without.contains("agents.enabled") { return ["agents.enabled"] }
+        let all = Set(codexExtras.map(\.key))
+        return all.isSubset(of: without) ? nil : all
     }
 
     /// Codex takes one text, so the conversation goes inside it.
