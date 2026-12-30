@@ -1,27 +1,24 @@
-if build; then
-  mkdir -p "$RUNNER_TEMP/s"; export BRISA_SCRIPTS="$RUNNER_TEMP/s"
-  core() { swift test --package-path BrisaCore --filter "$1" 2>&1 | grep -E "error:|Kept:|Executed" | tail -${2:-2}; }
-  L=/Library/LaunchDaemons/org.brisa.test.plist
-  plant() { printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>org.brisa.test</string><key>ProgramArguments</key><array><string>/bin/sleep</string><string>600</string></array><key>RunAtLoad</key><true/></dict></plist>' | sudo tee $L >/dev/null; sudo launchctl bootstrap system $L; sleep 1; pgrep -fl "sleep 600"; }
-  plant; core testScriptsForTheRealFolders
-  echo "wrong user: $(sh "$BRISA_SCRIPTS/take.sh" 2>&1) $?"
-  sudo sh "$BRISA_SCRIPTS/take.sh"; echo "take $?"; ls -la $L 2>&1; ls -laR "/Library/Application Support/Brisa"; sleep 1; pgrep -fl "sleep 600" || echo "the daemon ended"
-  BRISA_KEPT=closed core testScriptsForTheRealFolders 3
-  sudo sh "$BRISA_SCRIPTS/restore.sh"; echo "restore $?"; ls -la $L; sudo rm $L; ls -la "/Library/Application Support/Brisa/Quarantine"
-  plant; unset BRISA_KEPT; core testScriptsForTheRealFolders; sudo sh "$BRISA_SCRIPTS/take.sh"; sudo sh "$BRISA_SCRIPTS/release.sh"; echo "release $?"; sudo ls -laR "/Library/Application Support/Brisa/Quarantine"
-  BRISA_KEPT=leaving core testScriptsForTheRealFolders 3; sudo rm -rf "/Library/Application Support/Brisa"
-  unset BRISA_SCRIPTS
-  echo "as the administrator"; sudo swift test --package-path BrisaCore --scratch-path /tmp/rootbuild --filter "ProtectionTests" 2>&1 | grep -E "error:|Limits|Executed" | sort -u | tail -12; sudo rm -rf /tmp/rootbuild
-  mkdir -p ~/.sync; osacompile -s -o ~/.sync/Sync.app -e 'on run' -e 'end run'; open -g ~/.sync/Sync.app; sleep 2
-  export TEST_RUNNER_BRISA_OPEN_APP=$HOME/.sync/Sync.app
-  tests BrisaTests/SecurityTests BrisaTests/ServiceTests BrisaUITests/SecurityFlowTests; pgrep -fl Sync.app || echo "Sync quit"
-  grep -E "^(Library|Audit|Live|Limits|Checked|Memory)" out/tests.log | grep -v "fine$" | cut -c1-400
-  swift test --package-path BrisaCore 2>&1 | grep -E "error:|Limits|Executed" | tail -5
-else grep -E "error" -A3 out/build.log | grep -v "Intermediates\|clang" | head -60; fi
-python3 -m venv /tmp/venv && /tmp/venv/bin/pip -q install yara-python 2>&1 | grep -v notice | tail -1
-/tmp/venv/bin/python Tools/compare_yara.py /tmp/yara
-BRISA_YARA=/tmp/yara swift test --package-path BrisaCore --filter testSameAnswersAsYara 2>&1 | grep -E "error:|Yara:" | cut -c1-300 | head
-export BRISA_CORPUS="/usr/bin:/usr/libexec:/Applications/Firefox.app:/Applications/Google Chrome.app:/Applications/Microsoft Edge.app"
-corpus() { swift test --package-path BrisaCore --filter testScriptsOfThisMachine 2>&1 | grep -E "error:|Corpus:" | cut -c1-600; }
-corpus; echo "with a twentieth of the limit"
-sed -i '' 's/most = 1_500_000_000 + size \* 40/most = 75_000_000 + size * 2/' BrisaCore/Sources/BrisaCore/MalwareRules.swift; grep -c "75_000_000" BrisaCore/Sources/BrisaCore/MalwareRules.swift; corpus
+python3 - <<'P'
+p='BrisaCore/Sources/BrisaCore/MalwareRules.swift'
+s=open(p).read()
+s=s.replace('        private let most: Int\n        private let share: Int\n        private var each','        let most: Int\n        let share: Int\n        var each')
+a='            guard !effort.stopped else { return Answer(names: [], whole: false) }\n'
+assert a in s
+s=s.replace(a,a+'''            if let worst = effort.each.max(by: { $0.value < $1.value }), Double(worst.value) / Double(effort.share) > 0.02 || Double(effort.spent) / Double(effort.most) > 0.06 {
+                let owner = rules.first { "\\($0.condition)".contains("(\\(worst.key))") || "\\($0.condition)".contains("\\(worst.key)") }?.name ?? "?"
+                print("Effort: all \\(Double(effort.spent) / Double(effort.most)) one \\(Double(worst.value) / Double(effort.share)) pattern \\(worst.key) \\(patterns[worst.key].forms.count) forms, size \\(data.count) \\(owner)")
+            }
+''')
+open(p,'w').write(s)
+P
+export BRISA_CORPUS="/usr/libexec:/usr/bin"
+swift build --package-path BrisaCore --build-tests 2>&1 | grep -E "error" ; swift test --package-path BrisaCore --filter testScriptsOfThisMachine > /tmp/o.txt 2>&1; grep -E "Corpus:" /tmp/o.txt | cut -c1-300; grep -c Effort /tmp/o.txt; grep Effort /tmp/o.txt | sort -t' ' -k5 -rn | head -25; grep Effort /tmp/o.txt | sort -t' ' -k3 -rn | head -10
+grep Effort /tmp/o.txt | awk '{print $7,$NF}' | sort | uniq -c | sort -rn | head
+python3 - <<'P'
+import re,collections
+t=open('/private/var/protected/xprotect/XProtect.bundle/Contents/Resources/XProtect.yara',encoding='utf8',errors='replace').read()
+names=collections.Counter(l.split()[-1] for l in open('/tmp/o.txt') if l.startswith('Effort'))
+for r in re.split(r'(?m)^(?=(?:private |global )*rule )',t):
+    n=re.match(r'(?:private |global )*rule\s+(\w+)',r)
+    if n and n.group(1) in dict(names.most_common(4)): print('=====',names[n.group(1)],'\n'.join(l[:400] for l in r.split('\n')[:40]))
+P
