@@ -217,7 +217,8 @@ final class ConversationTests: XCTestCase {
         XCTAssertEqual(cause(.openai, 403, #"{"error":{"message":"Project `p` does not have access to model `gpt-9`","code":"model_not_found"}}"#), .model)
         XCTAssertEqual(cause(.claude, 404, #"{"error":{"type":"not_found_error","message":"model: claude-x"}}"#), .model)
         XCTAssertEqual(cause(.gemini, 404, #"[{"error":{"code":404,"message":"models/x is not found"}}]"#), .model)
-        XCTAssertEqual(cause(.openai, 403, #"{"error":{"message":"No"}}"#), .other)
+        XCTAssertEqual(cause(.openai, 403, #"{"error":{"message":"No"}}"#), .key)
+        XCTAssertEqual(cause(.openai, 429, #"{"error":{"message":"No"}}"#), .other)
         // As Codex 0.180 writes them.
         for text in [
             #"{"type":"turn.failed","error":{"message":"{\"detail\": \"The 'gpt-9' model is not supported when using Codex with a ChatGPT account.\"}"}}"#,
