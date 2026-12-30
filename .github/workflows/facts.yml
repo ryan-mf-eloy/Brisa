@@ -1,5 +1,5 @@
 name: Facts
-# Temporary. Looks at the app on macOS 26, and at how it takes back an old permission of its own.
+# Temporary. The complete path of the guide, on two versions of macOS.
 on:
   push:
     branches: [claude/friendly-hawking-en6a9e]

@@ -176,11 +176,12 @@ struct GuideLayer: View {
             }
         }
         .accessibilityHidden(true)
-        .task(id: Moment(phase: guide.phase, replay: guide.replay, still: still)) { await play() }
+        .task(id: Moment(phase: guide.phase, visible: guide.visible, replay: guide.replay, still: still)) { await play() }
     }
 
     private struct Moment: Equatable {
         let phase: Guide.Phase
+        let visible: Bool
         let replay: Int
         let still: Bool
     }
@@ -190,7 +191,7 @@ struct GuideLayer: View {
     }
 
     private func play() async {
-        guard guide.phase == .showing else { return }
+        guard guide.phase == .showing && guide.visible else { return }
         guard !still else {
             (shown, travel, landed, on) = (true, 1, true, true)
             return

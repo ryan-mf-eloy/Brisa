@@ -12,6 +12,8 @@ import SwiftUI
     private(set) var pane = PrivacyPane.disk
     private(set) var phase = Phase.showing
     private(set) var place: GuidePlace?
+    /// The panels wait for the window of System Settings to be in front, and the drawing waits for them.
+    private(set) var visible = false
     /// A click on the app, without dragging it, shows the way again.
     private(set) var replay = 0
 
@@ -71,6 +73,7 @@ import SwiftUI
         card = nil
         layer = nil
         place = nil
+        visible = false
     }
 
     // MARK: What the person does
@@ -234,6 +237,7 @@ import SwiftUI
             layer.orderOut(nil)
             card.orderOut(nil)
         }
+        visible = shown
     }
 
     private func panel(_ title: String, _ content: some View) -> NSPanel {

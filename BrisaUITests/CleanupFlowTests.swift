@@ -447,7 +447,8 @@ final class CleanupFlowTests: XCTestCase {
         let (app, settings, tile) = try guide()
         defer { settings.terminate() }
         let origin = settings.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
-        let list = origin.withOffset(CGVector(dx: settings.windows.firstMatch.frame.width - 250, dy: 152))
+        let frame = settings.windows.firstMatch.frame
+        let list = origin.withOffset(CGVector(dx: frame.width - 250, dy: 152))
         spot(tile, in: settings).click(forDuration: 0.4, thenDragTo: list, withVelocity: 400, thenHoldForDuration: 0.6)
         sleep(3)
         screen("86-guide-dropped")
@@ -459,7 +460,10 @@ final class CleanupFlowTests: XCTestCase {
             return
         }
         // An administrator made for the test, on a machine that is thrown away.
-        settings.typeKey(.tab, modifierFlags: .shift)
+        // The password window is not in the list of elements. Its name field stays in the middle of the settings.
+        let name = CGVector(dx: frame.midX, dy: frame.minY + 346)
+        settings.menuBars.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(name).click()
+        settings.typeKey("a", modifierFlags: .command)
         settings.typeText(String(words[0]) + "\t" + String(words[1]) + "\r")
         let reopen = settings.buttons["Quit & Reopen"].firstMatch
         XCTAssertTrue(reopen.waitForExistence(timeout: 15), "The app is in the list with its switch on")
