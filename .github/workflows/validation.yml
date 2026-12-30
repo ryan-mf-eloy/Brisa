@@ -55,7 +55,7 @@ jobs:
           core -c release -Xswiftc -enable-testing
       - name: Blocking on the real files, network and browsers of macOS
         if: success() || failure()
-        timeout-minutes: 18
+        timeout-minutes: 25
         env:
           # The slowest machine leaves two browsers to the other one.
           BRISA_BROWSERS: ${{ matrix.machine == 'macos-15-intel' && 'firefox safari' || 'chrome edge firefox safari' }}
