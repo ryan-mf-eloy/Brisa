@@ -44,6 +44,7 @@ struct SecurityView: View {
             if let problem = guardian.problem {
                 Note(problem, symbol: "exclamationmark.triangle", tint: Ink.coral)
             }
+            if let asking = guardian.asking { Note("Asking “\(asking)” to quit…", symbol: "clock", tint: Ink.gold) }
             if let done = guardian.done { DoneNote(done: done) }
             if guardian.busy {
                 progress.entrance()
@@ -90,7 +91,7 @@ struct SecurityView: View {
         } message: { finding in
             Text(
                 Fmt.path(Guardian.target(finding), home: library.home) + "\n\nIt stays in the Trash until you empty it."
-                    + (finding.path.contains("/Library/Launch") ? " Restart the Mac to end what it already opened." : ""))
+                    + (CaseRow.warning(finding, guardian).map { " " + $0 } ?? ""))
         }
     }
 
@@ -290,11 +291,7 @@ struct SecurityView: View {
             }.lineLimit(1).padding(.top, 6)
             if guardian.partial {
                 HStack(spacing: 10) {
-                    Note(
-                        guardian.mode == .quick
-                            ? "Downloads and the Desktop were left out. macOS opens them to Brisa only after you allow it."
-                            : "Mail, Messages, Photos and data of other apps were left out. macOS only shows them with full access.", symbol: "hand.raised",
-                        tint: Ink.gold)
+                    Note("Mail, Messages, Photos and data of other apps were left out. macOS only shows them with full access.", symbol: "hand.raised", tint: Ink.gold)
                     Button("Give more access") { router.permissions = true }.buttonStyle(LinkStyle())
                 }
             }

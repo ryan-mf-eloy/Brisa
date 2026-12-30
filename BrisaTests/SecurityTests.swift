@@ -195,7 +195,7 @@ final class SecurityTests: XCTestCase {
         XCTAssertEqual(guardian.findings, [])
         let kept = try XCTUnwrap(guardian.kept.first)
         XCTAssertEqual(kept.original, app)
-        let locker = Locker(f.home + "/Library/Application Support/Brisa/Security/Quarantine")
+        let locker = Locker(f.home + "/Library/Application Support/Brisa/Security/Quarantine", home: f.home)
         XCTAssertEqual(mode(locker.place(kept)), 0)
         XCTAssertThrowsError(try Process.run(URL(fileURLWithPath: locker.place(kept) + "/Contents/MacOS/Waiting"), arguments: ["1"]))
         // It was a mistake: it comes back, and is not said again while it stays the same.
@@ -264,7 +264,195 @@ final class SecurityTests: XCTestCase {
         XCTAssertEqual(guardian.startup.findings.count, 1)
     }
 
+    /// An app that is open may have something to save. It is asked to quit, and if it does not, nothing moves and the person
+    /// is told. Only known malware is ended at once.
+    func testAnOpenAppIsAskedToQuitFirst() async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        func app(_ name: String, quits: Bool) async throws -> String {
+            let path = f.folder + "/\(name).app"
+            let answer = await Command.run("/usr/bin/osacompile", ["-s", "-o", path, "-e", "on run", "-e", "end run"] + (quits ? [] : ["-e", "on quit", "-e", "end quit"]))
+            XCTAssertEqual(answer.status, 0, answer.error)
+            let open = await Command.run("/usr/bin/open", ["-n", "-g", path])
+            XCTAssertEqual(open.status, 0, open.error)
+            try await wait { Quarantine.apps(path).first?.isFinishedLaunching == true }
+            return path
+        }
+        func finding(_ path: String, _ level: Finding.Level) -> Finding { Finding(path: path, name: "Test", level: level, reason: "", source: .signature) }
+        let guardian = Guardian(home: f.home)
+        await guardian.prepare()
+        // It refuses.
+        let stubborn = try await app("BrisaStubborn", quits: false)
+        XCTAssertEqual(guardian.running(finding(stubborn, .suspicious)), "BrisaStubborn")
+        for act in [guardian.isolate, guardian.remove] {
+            act(finding(stubborn, .suspicious))
+            XCTAssertTrue(guardian.moving)
+            try await wait { !guardian.moving }
+            XCTAssertEqual(guardian.problem?.contains("still open, so nothing was moved"), true, guardian.problem ?? "no words")
+            XCTAssertTrue(f.fm.fileExists(atPath: stubborn))
+            XCTAssertEqual(Quarantine.apps(stubborn).count, 1, "It was not ended")
+        }
+        // Known malware has nothing to save.
+        guardian.isolate(finding(stubborn, .malware))
+        try await wait { !guardian.moving }
+        XCTAssertNil(guardian.problem)
+        XCTAssertEqual(guardian.done?.text, "“BrisaStubborn.app” is in quarantine. It can no longer run.")
+        XCTAssertEqual(Quarantine.apps(guardian.kept[0].original).count, 0)
+        XCTAssertEqual(Quarantine.open(stubborn), [])
+        // One that quits when it is asked.
+        let polite = try await app("BrisaPolite", quits: true)
+        guardian.isolate(finding(polite, .suspicious))
+        try await wait { !guardian.moving }
+        XCTAssertNil(guardian.problem)
+        XCTAssertFalse(f.fm.fileExists(atPath: polite))
+        XCTAssertEqual(guardian.kept.count, 2)
+    }
+
+    /// The program that only runs what others write is not taken, and neither are its other windows.
+    func testAnInterpreterIsNotAThreat() async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        let agents = f.home + "/Library/LaunchAgents"
+        let tools = f.home + "/Library/tools"
+        for folder in [agents, tools] { try f.fm.createDirectory(atPath: folder, withIntermediateDirectories: true) }
+        try f.fm.copyItem(atPath: "/bin/echo", toPath: tools + "/python3.12")
+        XCTAssertEqual(Command.wait("/usr/bin/codesign", ["-f", "-s", "-", tools + "/python3.12"]).status, 0)
+        NSDictionary(dictionary: ["Label": "org.x", "ProgramArguments": [tools + "/python3.12", "-c", Self.thief]]).write(toFile: agents + "/org.x.plist", atomically: true)
+        let guardian = Guardian(home: f.home)
+        await guardian.prepare()
+        let finding = try XCTUnwrap(guardian.startup.findings.first)
+        XCTAssertEqual(finding.level, .malware)
+        XCTAssertEqual(guardian.companions(finding), [])
+        guardian.isolate(finding)
+        try await wait { !guardian.moving && !guardian.kept.isEmpty }
+        XCTAssertEqual(guardian.kept.map(\.name), ["org.x.plist"])
+        XCTAssertTrue(f.fm.fileExists(atPath: tools + "/python3.12"))
+    }
+
+    /// Trust is for a plug-in as it is now, with everything inside.
+    func testATrustedFolderIsAllOfItsFiles() throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        try f.dir("Wind.saver/Contents/MacOS")
+        try f.file("Wind.saver/Contents/MacOS/Wind", text: "one")
+        let finding = Finding(path: f.folder + "/Wind.saver", name: "Wind.saver", level: .notice, reason: "", source: .startup, evidence: ["Nobody signed it"])
+        let first = try XCTUnwrap(Examiner.mark(finding))
+        XCTAssertEqual(Examiner.mark(finding), first)
+        try f.file("Wind.saver/Contents/MacOS/Wind", text: "two")
+        let second = try XCTUnwrap(Examiner.mark(finding))
+        XCTAssertNotEqual(second, first, "Another program took its place")
+        try f.file("Wind.saver/Contents/new", text: "")
+        XCTAssertNotEqual(Examiner.mark(finding), second)
+        chmod(f.folder + "/Wind.saver/Contents/new", 0)
+        XCTAssertNil(Examiner.mark(finding), "What cannot be read cannot be trusted")
+        XCTAssertNil(Examiner.mark(Finding(path: f.folder + "/gone", name: "", level: .notice, reason: "")))
+    }
+
+    // MARK: What could not be read, and what was solved
+
+    func testAnItemThatCannotBeReadIsTold() async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        let agents = f.home + "/Library/LaunchAgents"
+        try f.fm.createDirectory(atPath: agents, withIntermediateDirectories: true)
+        let path = agents + "/com.example.closed.plist"
+        NSDictionary(dictionary: ["Label": "com.example.closed", "Program": "/usr/bin/true"]).write(toFile: path, atomically: true)
+        chmod(path, 0)
+        try "not a list".write(toFile: agents + "/com.example.odd.plist", atomically: true, encoding: .utf8)
+        try "#!/bin/sh\n".write(toFile: f.home + "/closed.sh", atomically: true, encoding: .utf8)
+        chmod(f.home + "/closed.sh", 0o100)
+        NSDictionary(dictionary: ["Label": "com.example.script", "Program": f.home + "/closed.sh"]).write(toFile: agents + "/com.example.script.plist", atomically: true)
+        let guardian = Guardian(home: f.home)
+        await guardian.prepare()
+        let startup = guardian.startup
+        XCTAssertEqual(startup.closed.sorted(), [path, agents + "/com.example.odd.plist", f.home + "/closed.sh"].sorted())
+        XCTAssertEqual(startup.findings.first { $0.name == "com.example.closed" }?.level, .suspicious)
+        XCTAssertEqual(startup.findings.first { $0.name == "com.example.odd" }?.level, .notice)
+        XCTAssertEqual(startup.residents.count, 3)
+        chmod(f.home + "/closed.sh", 0o600)
+    }
+
+    /// The scan by schedule leaves the screen alone, tells what is new and only once, and what is solved no longer waits.
+    func testScanByScheduleTellsAndIsNotStopped() async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        try f.file("a.sh", text: "#!/bin/sh\n")
+        let settings = f.home + "/.zshrc"
+        try "sudo() {\n read -s -p 'Password:' p\n echo $p >> /tmp/.p\n}\n".write(toFile: settings, atomically: true, encoding: .utf8)
+        let guardian = Guardian(home: f.home)
+        guardian.quick()
+        try await wait { !guardian.busy }
+        let shown = guardian.findings
+        XCTAssertNotNil(guardian.finished, "The person did not press Done")
+        let sentinel = Sentinel()
+        var alerts = [String]()
+        sentinel.guardian = guardian
+        sentinel.raise = { level, title, _ in alerts.append("\(level) \(title)") }
+        let first = await guardian.patrol(personal: true)
+        XCTAssertEqual(first?.map(\.name), ["A false sudo"])
+        sentinel.report(first ?? [])
+        XCTAssertEqual(alerts, ["warning The scan found something to look at"])
+        XCTAssertEqual(guardian.findings, shown, "The screen is as it was")
+        XCTAssertNotNil(guardian.finished)
+        XCTAssertEqual(guardian.ledger.records.first?.kind, .scheduled)
+        let second = await guardian.patrol(personal: true)
+        XCTAssertEqual(second, [], "It waits already, and is not said again")
+        sentinel.report([])
+        XCTAssertEqual(alerts.count, 1)
+        XCTAssertEqual(guardian.ledger.waiting.map(\.name), ["A false sudo"])
+        // The person takes the lines out.
+        try "export A=1\n".write(toFile: settings, atomically: true, encoding: .utf8)
+        await guardian.prepare(again: true)
+        XCTAssertEqual(guardian.ledger.waiting, [])
+    }
+
     // MARK: Live protection
+
+    /// Without the rules nothing can be compared, and the screen may not say that everything is fine.
+    func testLiveProtectionSaysWhenItDoesNotWork() async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        let sentinel = Sentinel()
+        sentinel.guardian = Guardian(home: f.home, bundles: ["/nowhere"])
+        sentinel.start()
+        try await wait(20) { sentinel.trouble != nil }
+        XCTAssertTrue(sentinel.on)
+        XCTAssertEqual(sentinel.trouble, "The malware rules of macOS could not be read.")
+        sentinel.guardian = Guardian(home: f.home)
+        sentinel.retry()
+        try await wait(20) { sentinel.guardian?.library != nil }
+        XCTAssertNil(sentinel.trouble)
+        sentinel.turn(false)
+    }
+
+    /// A file made of the beginning of a rule, again and again. It took hours, and nothing after it was checked.
+    func testAFileMadeToTireDoesNotStopTheNextOne() async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        let guardian = Guardian(home: f.home)
+        await guardian.prepare()
+        let sentinel = Sentinel()
+        var alerts = 0
+        sentinel.guardian = guardian
+        sentinel.raise = { _, _, _ in alerts += 1 }
+        sentinel.start()
+        defer { sentinel.turn(false) }
+        let hex = "488B3D00000000488B3500000000488D050000000048890000488D0000000000488D00000000004C8D00000000004C8D00000000004C8B000000000031C041FFD74989C4488B0000000000488B000000000041FFD7488B35000000004889C741FFD7480000004C8B35000000004889DF4C89F641FFD74989C54C8900004C89E74C89F641FFD74585ED0F84A1000000488B000000000048890000488B000000000048894DC04489E948894DC84531ED4531FF48895DA8"
+        let part = stride(from: 0, to: hex.count, by: 2).map { UInt8(hex.dropFirst($0).prefix(2), radix: 16)! }
+        var data = Data([0xCF, 0xFA, 0xED, 0xFE])
+        while data.count < 20_000_000 { data.append(contentsOf: part) }
+        let tired = f.home + "/tired"
+        try data.write(to: URL(fileURLWithPath: tired))
+        try Self.thief.write(toFile: f.home + "/next.sh", atomically: true, encoding: .utf8)
+        try await Task.sleep(for: .seconds(1.5))
+        _ = await Command.run("/bin/mv", [tired, f.folder + "/a tired one"])
+        try await Task.sleep(for: .seconds(4))
+        _ = await Command.run("/bin/mv", [f.home + "/next.sh", f.folder + "/next.sh"])
+        let began = Date()
+        try await wait(50) { alerts == 1 }
+        print("Limits: the next file was told after \(Date().timeIntervalSince(began)) s")
+        XCTAssertEqual(sentinel.checked, 2)
+    }
 
     func testWhatArrivesIsCheckedWhenItArrives() async throws {
         let f = try Fixture()
@@ -401,7 +589,7 @@ final class SecurityTests: XCTestCase {
         defer { process.terminate() }
         usleep(200_000)
         XCTAssertEqual(Startup.arguments(process.processIdentifier).last, "61.5")
-        XCTAssertEqual(Quarantine.open("/bin/sleep").contains { $0.0 == process.processIdentifier }, true)
+        XCTAssertEqual(Quarantine.open("/bin/sleep").contains { $0.pid == process.processIdentifier && $0.mine }, true)
     }
 
     /// Scripts and programs of tools, to measure false alarms and speed: only when the machine of the test asks.

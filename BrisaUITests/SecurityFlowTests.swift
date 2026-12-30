@@ -145,6 +145,32 @@ final class SecurityFlowTests: FlowCase {
         brisa.terminate()
     }
 
+    /// An app that is open: the screen says what will happen to it before the click. macOS does not let the interface tests open
+    /// a program they made, so whoever runs them gives one: `BRISA_OPEN_APP=/folder/.x/Sync.app`, already open.
+    func testAnOpenAppIsAnnounced() throws {
+        guard let app = ProcessInfo.processInfo.environment["BRISA_OPEN_APP"] else { throw XCTSkip("Only with an app to ask") }
+        let home = try temporaryHome()
+        try furnish(home, threats: false)
+        let program = app + "/Contents/MacOS/" + (try fm.contentsOfDirectory(atPath: app + "/Contents/MacOS").first ?? "applet")
+        try PropertyListSerialization.data(fromPropertyList: ["Label": "org.example.sync", "Program": program] as [String: Any], format: .xml, options: 0)
+            .write(to: home.appendingPathComponent("Library/LaunchAgents/org.example.sync.plist"))
+        let brisa = launch(home)
+        brisa.buttons["nav-shield"].click()
+        let row = brisa.buttons["case-org.example.sync"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        row.click()
+        sleep(1)
+        shrink(brisa)
+        capture(brisa, "70-security-open-app")
+        let warning = brisa.staticTexts.matching(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", "Brisa asks it to quit first", "Brisa asks it to quit first")).firstMatch
+        XCTAssertTrue(warning.exists)
+        brisa.buttons["Put org.example.sync in quarantine"].firstMatch.click()
+        XCTAssertTrue(brisa.buttons["security-undo"].waitForExistence(timeout: 30))
+        XCTAssertFalse(fm.fileExists(atPath: app), "The app goes with what opens it")
+        capture(brisa, "70-security-open-app-moved")
+        brisa.terminate()
+    }
+
     /// One of each level among what opens alone.
     func testAuditExplainsWhatOpensAlone() throws {
         let home = try temporaryHome()

@@ -95,10 +95,12 @@ final class HabitTests: XCTestCase {
     func testScriptsOfThisMachine() throws {
         guard let folders = ProcessInfo.processInfo.environment["BRISA_CORPUS"] else { throw XCTSkip("Only when asked") }
         let began = Date()
-        let rules = MalwareRules(OwnRules.source)
-        XCTAssertEqual(rules.count, OwnRules.all.count)
+        XCTAssertEqual(MalwareRules(OwnRules.source).count, OwnRules.all.count)
+        // With the rules of Apple too, on a Mac, or with other ones: `BRISA_RULES=/file`.
+        let path = ProcessInfo.processInfo.environment["BRISA_RULES"] ?? "/Library/Apple/System/Library/CoreServices/XProtect.bundle/Contents/Resources/XProtect.yara"
+        let rules = MalwareRules(((try? String(contentsOfFile: path, encoding: .utf8)) ?? "") + "\n" + OwnRules.source)
         let result = MalwareScan.run(folders.split(separator: ":").map(String.init), rules: rules, hasher: { _, _ in "" })
-        print("Corpus: \(result.count.seen) files, \(result.count.read) read, \(result.count.bytes / 1_000_000) MB in \(Date().timeIntervalSince(began)) s")
+        print("Corpus: \(rules.count) rules, \(result.count.seen) files, \(result.count.read) read, \(result.count.bytes / 1_000_000) MB in \(Date().timeIntervalSince(began)) s, not read \(result.count.unread) \(result.count.closed)")
         for finding in result.findings { print("Corpus: \(finding.level) \(finding.name) \(finding.path) \(finding.evidence)") }
     }
 }

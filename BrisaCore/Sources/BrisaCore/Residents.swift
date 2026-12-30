@@ -106,8 +106,15 @@ public enum Residents {
     // MARK: launchd
 
     private static let runners: Set<String> = [
-        "sh", "bash", "zsh", "ksh", "dash", "csh", "tcsh", "osascript", "python", "python3", "perl", "ruby", "node", "curl", "env", "php", "caffeinate", "nohup",
+        "sh", "bash", "zsh", "ksh", "dash", "csh", "tcsh", "osascript", "python", "python3", "perl", "ruby", "node", "curl", "env", "php", "caffeinate", "nohup", "java", "deno", "bun", "swift", "tclsh", "expect",
     ]
+
+    /// A program that only runs what others write, as `python3.12`. It is not to blame for what it reads.
+    public static func isRunner(_ path: String) -> Bool {
+        let name = (path as NSString).lastPathComponent.lowercased()
+        return runners.contains(name)
+            || ["python", "ruby", "perl", "php", "node"].contains { name.hasPrefix($0) && name.dropFirst($0.count).allSatisfy { $0.isNumber || $0 == "." || $0 == "-" } }
+    }
 
     /// An item of LaunchAgents or LaunchDaemons, or one that an app registered with macOS.
     /// - Parameters:
@@ -120,8 +127,7 @@ public enum Residents {
         let first = program ?? words.first
         // `/bin/sh /Users/me/x.sh`: what matters is the script.
         let runner = first.map { ($0 as NSString).lastPathComponent.lowercased() } ?? ""
-        // `python3.12` too.
-        let isRunner = runners.contains(runner) || ["python", "ruby", "perl"].contains { runner.hasPrefix($0) && runner.dropFirst($0.count).allSatisfy { $0.isNumber || $0 == "." } }
+        let isRunner = first.map(isRunner) ?? false
         let target = isRunner ? words.dropFirst().first { $0.hasPrefix("/") && !$0.contains(" ") } ?? first : first
         let tenant = target.flatMap { $0.hasPrefix("/") ? look($0) : nil }
         var signs = [String]()
@@ -202,6 +208,18 @@ public enum Residents {
         return judge(
             kind: path.contains("/LaunchDaemons/") ? .daemon : .agent, name: plist["Label"] as? String ?? file, place: path, program: program,
             words: words, environment: environment, off: plist["Disabled"] as? Bool == true, look: look)
+    }
+
+    /// An item that Brisa cannot read. macOS reads it all the same, so it may never pass for a good one.
+    /// - Parameter closed: macOS or the administrator keeps it closed. Otherwise it opened, and is not a list that Brisa knows.
+    public static func unread(_ path: String, closed: Bool) -> Resident {
+        let name = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+        let text = closed ? "Only the administrator can read it, and macOS opens it all the same" : "It is not written as macOS asks, so Brisa could not read it"
+        return Resident(
+            kind: path.contains("/LaunchDaemons/") ? .daemon : .agent, name: name, place: path,
+            finding: Finding(
+                path: path, name: name, level: closed ? .suspicious : .notice, reason: "Brisa could not read what it opens.", source: .startup, harm: .startup,
+                evidence: [text, "Nobody knows what it opens"]))
     }
 
     // MARK: Texts that run alone

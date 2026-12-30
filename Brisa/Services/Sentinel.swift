@@ -133,6 +133,8 @@ enum Doors {
     static let key = "liveProtection"
 
     private(set) var on = false
+    /// It is on and does not work, and why.
+    private(set) var trouble: String?
     /// Downloads and the Desktop too. They open only with a permission.
     private(set) var wide = false
     private(set) var asking = false
@@ -173,7 +175,10 @@ enum Doors {
     func turn(_ value: Bool) {
         on = value
         if guardian?.isolated != true { UserDefaults.standard.set(value, forKey: Self.key) }
-        if value { watch() } else { rest() }
+        if value { watch() } else {
+            rest()
+            trouble = nil
+        }
     }
 
     /// Asks macOS for Downloads and the Desktop, after a click.
@@ -223,8 +228,14 @@ enum Doors {
         places += [home + "/Applications", home + "/Library/LaunchAgents"]
         if wide { places += [home + "/Downloads", home + "/Desktop"] }
         let watcher = Watcher(places) { [weak self] list in Task { @MainActor in self?.take(list) } }
-        guard watcher.start() else { return }
+        guard watcher.start() else {
+            trouble = "macOS did not let Brisa follow the folders."
+            return
+        }
         self.watcher = watcher
+        trouble = nil
+        // Without rules nothing can be compared. Better to know it now than when something arrives.
+        Task { await learn() }
         // An image is looked into when the person opens it. Reading a volume may need a permission, so only with full access.
         guard guardian.isolated || Doors.everything() else { return }
         mounts = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didMountNotification, object: nil, queue: .main) { [weak self] note in
@@ -232,6 +243,16 @@ enum Doors {
             Task { @MainActor in await self?.opened(volume) }
         }
     }
+
+    private func learn() async {
+        guard let guardian else { return }
+        await guardian.equip()
+        guard on, watcher != nil else { return }
+        trouble = guardian.library == nil ? "The malware rules of macOS could not be read." : nil
+    }
+
+    /// The person may try again.
+    func retry() { if on { watch() } }
 
     private func opened(_ volume: String) async {
         let answer = await Command.run("/usr/bin/hdiutil", ["info", "-plist"])
@@ -262,8 +283,8 @@ enum Doors {
 
     private func check(_ path: String) async {
         guard let guardian, FileManager.default.fileExists(atPath: path) else { return }
-        await guardian.equip()
-        guard let library = guardian.library else { return }
+        await learn()
+        guard let library = guardian.library else { return note(path, .unread) }
         let began = Date()
         // An app that updates itself brings back thousands of files that the last scan already read.
         var memory = memory(library)
@@ -352,16 +373,21 @@ enum Doors {
         let since = max(guardian.last?.date ?? .distantPast, store.object(forKey: Guardian.paceSince) as? Date ?? .distantPast)
         let info = ProcessInfo.processInfo
         // Not with a tired battery, and not while the Mac is hot.
-        guard pace.due(since: since), !guardian.busy, guardian.finished == nil, !info.isLowPowerModeEnabled, info.thermalState.rawValue < 2 else { return }
-        guardian.scheduled(personal: Doors.open())
-        while guardian.busy { try? await Task.sleep(for: .seconds(2)) }
-        let found = Guardian.cases(guardian.findings).filter { $0.main.level != .notice }
-        let threats = found.count { $0.main.level == .malware }
+        guard pace.due(since: since), !info.isLowPowerModeEnabled, info.thermalState.rawValue < 2 else { return }
+        guard let new = await guardian.patrol(personal: Doors.open()) else { return }
+        report(new)
+    }
+
+    /// Whatever was found is told, once. What was already waiting is not said again.
+    func report(_ new: [Finding]) {
+        let cases = Guardian.cases(new)
+        guard let worst = cases.first else { return }
+        let threats = cases.count { $0.main.level == .malware }
+        let text = "Nothing was moved. Open Security to decide what to do."
         if threats > 0 {
-            raise?(.urgent, threats == 1 ? "The scan found a threat" : "The scan found \(threats) threats", "Nothing was moved. Open Security to decide what to do.")
-        } else if found.isEmpty {
-            // Nothing to say, so the screen goes back to its beginning.
-            guardian.reset()
+            raise?(.urgent, threats == 1 ? "The scan found a threat" : "The scan found \(threats) threats", text)
+        } else {
+            raise?(.warning, cases.count == 1 ? "The scan found something to look at" : "The scan found \(cases.count) things to look at", worst.main.name + ". " + text)
         }
     }
 }

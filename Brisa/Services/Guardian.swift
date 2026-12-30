@@ -131,8 +131,8 @@ struct Library: Sendable {
     let left: Int
 
     /// macOS keeps two copies and updates the first one more often.
-    static func load(_ known: Library? = nil) -> Library? {
-        let bundles = ["/private/var/protected/xprotect/XProtect.bundle", "/Library/Apple/System/Library/CoreServices/XProtect.bundle"]
+    static let places = ["/private/var/protected/xprotect/XProtect.bundle", "/Library/Apple/System/Library/CoreServices/XProtect.bundle"]
+    static func load(_ known: Library? = nil, from bundles: [String] = places) -> Library? {
         for bundle in bundles {
             let folder = bundle + "/Contents/Resources"
             let path = folder + "/XProtect.yara"
@@ -608,39 +608,53 @@ final class Examiner: Sendable {
 
     /// What makes a finding the same as before: what was seen and what the file has now.
     static func mark(_ finding: Finding) -> String? {
-        var text = Data((finding.evidence.filter { !$0.hasPrefix("Arrived on") } + [finding.name]).joined(separator: "\n").utf8)
-        guard finding.path.hasPrefix("/") else { return digest(.sha256, text) }
-        var files = [finding.path]
-        if finding.path.hasSuffix(".app") {
-            let programs = (try? FileManager.default.contentsOfDirectory(atPath: finding.path + "/Contents/MacOS"))?.sorted() ?? []
-            files = [finding.path + "/Contents/Info.plist"] + programs.prefix(20).map { finding.path + "/Contents/MacOS/" + $0 }
-        }
-        for file in files {
-            guard let handle = FileHandle(forReadingAtPath: file) else { continue }
-            defer { try? handle.close() }
-            var hash = SHA256()
-            var bytes = 0
-            while let part = try? handle.read(upToCount: 4_000_000), !part.isEmpty {
-                hash.update(data: part)
-                bytes += part.count
-                if bytes > 2_000_000_000 { return nil }
+        // Where it came from is not what it is.
+        let seen = finding.evidence.filter { line in !["Arrived on", "Came from"].contains(where: line.hasPrefix) }
+        var hash = SHA256()
+        hash.update(data: Data((seen + [finding.name]).joined(separator: "\n").utf8))
+        guard finding.path.hasPrefix("/") else { return text(hash.finalize()) }
+        var info = stat()
+        guard lstat(finding.path, &info) == 0 else { return nil }
+        var files = [""]
+        if info.st_mode & S_IFMT == S_IFDIR {
+            // An app, a plug-in or a driver is all of its files. One that changes makes another thing.
+            guard let list = FileManager.default.enumerator(atPath: finding.path) else { return nil }
+            files = []
+            while let name = list.nextObject() as? String {
+                files.append("/" + name)
+                if files.count > 200_000 { return nil }
             }
-            text.append(contentsOf: hash.finalize())
+            files.sort()
         }
-        return digest(.sha256, text)
+        var bytes: Int64 = 0
+        for file in files {
+            let path = finding.path + file
+            guard lstat(path, &info) == 0 else { return nil }
+            hash.update(data: Data("\n\(file)\n\(info.st_mode)\n".utf8))
+            switch info.st_mode & S_IFMT {
+            case S_IFREG:
+                bytes += info.st_size
+                // What cannot be read whole cannot be known again.
+                guard bytes < 6_000_000_000, let handle = FileHandle(forReadingAtPath: path) else { return nil }
+                defer { try? handle.close() }
+                do { while let part = try handle.read(upToCount: 4_000_000), !part.isEmpty { hash.update(data: part) } } catch { return nil }
+            case S_IFLNK: hash.update(data: Data(((try? FileManager.default.destinationOfSymbolicLink(atPath: path)) ?? "").utf8))
+            default: break
+            }
+        }
+        return text(hash.finalize())
     }
-    private static func digest(_ kind: MalwareRules.Digest, _ data: Data) -> String { data.withUnsafeBytes { digest(kind, $0) } }
+    private static func text(_ bytes: some Sequence<UInt8>) -> String {
+        let digits = Array("0123456789abcdef")
+        var result = ""
+        for byte in bytes {
+            result.append(digits[Int(byte >> 4)])
+            result.append(digits[Int(byte & 15)])
+        }
+        return result
+    }
 
     static func digest(_ kind: MalwareRules.Digest, _ data: UnsafeRawBufferPointer) -> String {
-        func text(_ bytes: some Sequence<UInt8>) -> String {
-            let digits = Array("0123456789abcdef")
-            var result = ""
-            for byte in bytes {
-                result.append(digits[Int(byte >> 4)])
-                result.append(digits[Int(byte & 15)])
-            }
-            return result
-        }
         switch kind {
         case .sha1:
             var hash = Insecure.SHA1()
@@ -708,8 +722,6 @@ final class Examiner: Sendable {
     private(set) var stopping = false
     private(set) var stopped = false
     private(set) var mode = Mode.quick
-    /// Nobody asked for this scan now, so it makes no sound.
-    private(set) var unattended = false
     private(set) var targets = [String]()
     private(set) var count = ScanCount()
     private(set) var stage = ""
@@ -729,11 +741,14 @@ final class Examiner: Sendable {
     private(set) var shields = [Shield: Bool]()
     /// Something is moving to or from the quarantine.
     private(set) var moving = false
+    /// An app that was asked to quit and did not answer yet.
+    private(set) var asking: String?
     var problem: String?
     var done: Done?
 
     let home: String
     let isolated: Bool
+    private let bundles: [String]
     private let locker: Locker
     private var examiner: Examiner?
     private var preparing: Task<Void, Never>?
@@ -742,14 +757,18 @@ final class Examiner: Sendable {
 
     private var folder: String { home + "/Library/Application Support/Brisa/Security" }
 
-    init(home: String? = nil) {
+    /// - Parameter bundles: where the rules of Apple are.
+    init(home: String? = nil, bundles: [String] = Library.places) {
+        self.bundles = bundles
         var folder = home
         #if DEBUG
             folder = folder ?? ProcessInfo.processInfo.environment["BRISA_TEST_HOME"]
         #endif
         isolated = folder != nil
         self.home = folder ?? FileManager.default.homeDirectoryForCurrentUser.path
-        locker = Locker(self.home + "/Library/Application Support/Brisa/Security/Quarantine")
+        locker = Locker(
+            self.home + "/Library/Application Support/Brisa/Security/Quarantine", shared: isolated ? nil : Locker.system, home: self.home,
+            own: Bundle.main.bundleURL.path)
         startup = Startup(home: self.home, isolated: isolated)
         ledger = Ledger.load(self.home + "/Library/Application Support/Brisa/Security/ledger.json")
         if !isolated, let data = UserDefaults.standard.data(forKey: Self.key) {
@@ -775,6 +794,13 @@ final class Examiner: Sendable {
     private func read(again: Bool, quiet: Bool) async {
         await equip()
         await startup.refresh(library?.list, again: again, quiet: quiet) { [ledger] in ledger.trusts($0, mark: Examiner.mark) }
+        // What opened alone and was solved in its own place, as a line taken out of a file, no longer waits.
+        let still = Set(startup.findings.map(\.id))
+        let solved = ledger.waiting.filter { $0.source == .startup && !still.contains($0.id) }
+        if !solved.isEmpty {
+            ledger.waiting.removeAll(where: solved.contains)
+            save()
+        }
         loaded = true
     }
 
@@ -783,10 +809,13 @@ final class Examiner: Sendable {
         // Brisa stays open for weeks. The rules are read again when macOS updates them.
         let known = library
         let first = known == nil && !loaded
-        let locker = locker
+        let (locker, bundles) = (locker, bundles)
         let (library, clam, kept) = await Task.detached(priority: .userInitiated) {
-            if first { Examiner.sweep() }
-            return (Library.load(known), ClamAV.places.first { FileManager.default.isExecutableFile(atPath: $0) }, locker.list())
+            if first {
+                Examiner.sweep()
+                locker.mend()
+            }
+            return (Library.load(known, from: bundles), ClamAV.places.first { FileManager.default.isExecutableFile(atPath: $0) }, locker.list())
         }.value
         self.library = library
         self.clam = clam
@@ -831,8 +860,40 @@ final class Examiner: Sendable {
 
     func quick() { begin(.quick, .quick, partial: false) { self.usual(personal: true) } }
 
-    /// Without anybody in front of the Mac, macOS may not ask anything: what it would ask about stays out, and is told.
-    func scheduled(personal: Bool) { begin(.quick, .scheduled, partial: !personal) { self.usual(personal: personal) } }
+    /// The quick scan, by schedule. It stays out of the screen, where the person may still have another result to decide, and
+    /// what it finds waits with what arrived. Without anybody in front of the Mac, macOS may not ask anything, so what it
+    /// would ask about stays out and is told, and no image is opened.
+    /// - Returns: what is new, or `nil` when it could not be done.
+    func patrol(personal: Bool) async -> [Finding]? {
+        guard !busy else { return nil }
+        await prepare(again: true, quiet: true)
+        guard let library else { return nil }
+        let began = Date()
+        let memory = await remember(library, again: false)
+        let examiner = Examiner(library, memory: memory, ledger: ledger)
+        others.append(examiner)
+        defer { others.removeAll { $0 === examiner } }
+        var seen = Set<String>()
+        let roots = usual(personal: personal).filter { FileManager.default.fileExists(atPath: $0) && seen.insert($0).inserted }
+        var order = Examiner.Order(roots: roots, skip: [locker.folder], parcels: ["\(home)/Downloads", "\(home)/Desktop"].filter(roots.contains))
+        order.images = false
+        let report = await examiner.run(order)
+        let alone = startup.findings.filter { $0.level != .notice }
+        let all = Self.merge(alone, report.findings)
+        ledger.add(
+            ScanRecord(
+                kind: .scheduled, date: began, seconds: Date().timeIntervalSince(began), count: report.count, findings: all, stopped: examiner.stopped, partial: !personal))
+        let known = Set(ledger.waiting.map(\.id))
+        let serious = all.filter { $0.level != .notice }
+        ledger.waiting = Array(Self.merge(ledger.waiting, serious).prefix(50))
+        save()
+        if !examiner.stopped {
+            last = Last(date: Date(), found: Self.cases(serious).count, full: false)
+            store()
+        }
+        keep(memory, whole: false)
+        return serious.filter { !known.contains($0.id) }
+    }
 
     private func usual(personal: Bool) -> [String] {
         var places: [String] = isolated ? [] : ["/Applications", "/Library/PrivilegedHelperTools"]
@@ -883,7 +944,6 @@ final class Examiner: Sendable {
     private func begin(_ mode: Mode, _ kind: ScanRecord.Kind, partial: Bool, again: Bool = false, _ places: @escaping @MainActor () -> [String]) {
         guard !busy else { return }
         reset()
-        unattended = kind == .scheduled
         busy = true
         self.mode = mode
         self.partial = partial
@@ -895,7 +955,7 @@ final class Examiner: Sendable {
                 stopping = false
                 examiner = nil
             }
-            await prepare(again: true, quiet: kind == .scheduled)
+            await prepare(again: true)
             // A link the person chose stands for what it shows.
             var seen = Set<String>()
             let roots = places().filter { FileManager.default.fileExists(atPath: $0) }.map { mode == .chosen ? Examiner.real($0) : $0 }
@@ -998,6 +1058,9 @@ final class Examiner: Sendable {
     /// What the start screen and the assistant say later.
     private func keep() {
         last = Last(date: finished ?? Date(), found: Self.cases(findings).count { $0.main.level != .notice }, full: mode == .full)
+        store()
+    }
+    private func store() {
         if !isolated { UserDefaults.standard.set(try? JSONEncoder().encode(last), forKey: Self.key) }
     }
 
@@ -1104,15 +1167,47 @@ final class Examiner: Sendable {
         return Locker.allows(target(finding), home: home, own: Bundle.main.bundleURL.path)
     }
 
-    /// An item that opens alone and the program it opens are the same threat.
+    /// An item that opens alone and the program it opens are the same threat. A program that only runs what others write, or
+    /// that has a known maker, is not: it stays, unless something was found in it too.
     func companions(_ finding: Finding) -> [String] {
         guard finding.source == .startup, let item = startup.residents.first(where: { $0.place == finding.path }), let program = item.program,
-            ![.apple].contains(item.maker), FileManager.default.fileExists(atPath: program)
+            !Residents.isRunner(program), FileManager.default.fileExists(atPath: program)
         else { return [] }
-        if case .known = item.maker, finding.level != .malware { return [] }
         let target = Self.target(Finding(path: program, name: "", level: .notice, reason: ""))
+        switch item.maker {
+        case .apple: return []
+        case .known, .unknown:
+            guard (findings + ledger.waiting).contains(where: { $0.source != .startup && $0.level == .malware && Self.target($0) == target }) else { return [] }
+        case .nobody, .changed, .revoked, .gone: break
+        }
         guard target != Self.target(finding), !Residents.isWorkshop(target), Locker.allows(target, home: home, own: Bundle.main.bundleURL.path) else { return [] }
         return [target]
+    }
+
+    /// What launchd keeps open because of this file, or with this program.
+    private func services(_ target: String) -> [Locker.Service] {
+        startup.residents.compactMap { item in
+            guard item.kind == .agent || item.kind == .daemon, item.place.hasSuffix(".plist"),
+                item.place == target || item.program == target || item.program?.hasPrefix(target + "/") == true
+            else { return nil }
+            return Locker.Service(target: (item.kind == .daemon ? "system/" : "gui/\(getuid())/") + item.name, file: item.place)
+        }
+    }
+
+    /// The app that is open from there now, to say what will happen to it.
+    func running(_ finding: Finding) -> String? {
+        ([Self.target(finding)] + companions(finding)).flatMap(Quarantine.apps).first.map { $0.localizedName ?? "The app" }
+    }
+
+    /// Known malware is ended when it moves, and has nothing to save. Any other app is asked to quit first.
+    /// - Returns: why it cannot go on.
+    private func quit(_ targets: [String], _ finding: Finding) async -> String? {
+        guard finding.level != .malware, let name = targets.flatMap(Quarantine.apps).first?.localizedName else { return nil }
+        asking = name
+        defer { asking = nil }
+        let left = await Quarantine.ask(targets)
+        guard let first = left.first else { return nil }
+        return "“\(first)” is still open, so nothing was moved. It may be asking you something. Quit it and try again."
     }
 
     private func solved(_ targets: [String]) async {
@@ -1132,20 +1227,27 @@ final class Examiner: Sendable {
         }
         problem = nil
         moving = true
+        let services = services(target)
+        let now = finding.level == .malware
         Task {
             defer { moving = false }
-            let failure = await Task.detached(priority: .userInitiated) { () -> String? in
-                Quarantine.quiet(target)
+            if let reason = await quit([target], finding) {
+                problem = reason
+                return
+            }
+            let (failure, ended) = await Task.detached(priority: .userInitiated) { () -> (String?, Bool) in
+                let before = Quarantine.open(target)
                 do {
-                    _ = try Mover.move(URL(fileURLWithPath: target), elevated: true)
-                    return nil
-                } catch { return error.localizedDescription }
+                    let place = try Mover.move(URL(fileURLWithPath: target), elevated: true)
+                    return (nil, await Quarantine.end(before, [target] + (place.map { [$0.path] } ?? []), services: services, now: now))
+                } catch { return (error.localizedDescription, true) }
             }.value
             if let failure {
                 problem = failure
                 return
             }
             await solved([target])
+            if !ended { problem = "“\((target as NSString).lastPathComponent)” is in the Trash, and it is still open. Restart the Mac to end it." }
         }
     }
 
@@ -1162,20 +1264,38 @@ final class Examiner: Sendable {
         done = nil
         moving = true
         let locker = locker
+        let now = finding.level == .malware
+        let work = targets.map { ($0, services($0)) }
+        let name = running(finding)
         Task {
             defer { moving = false }
+            if let reason = await quit(targets, finding) {
+                problem = reason
+                return
+            }
             var kept = [Kept]()
-            for target in targets {
-                do { kept.append(try await Quarantine.take(target, finding, locker)) } catch {
+            var ended = true
+            for (target, services) in work {
+                let before = await Task.detached(priority: .userInitiated) { Quarantine.open(target) }.value
+                do {
+                    let item = try await Quarantine.take(target, finding, locker, services: services, now: now)
+                    kept.append(item)
+                    let places = [target, locker.place(item)]
+                    let good = await Task.detached(priority: .userInitiated) { await Quarantine.end(before, places, services: services, now: now) }.value
+                    ended = ended && good
+                } catch {
                     problem = (error as? Problem)?.text ?? error.localizedDescription
+                    if let name, !now { problem = (problem ?? "") + " “\(name)” was closed." }
                     break
                 }
             }
             guard !kept.isEmpty else { return }
             self.kept = locker.list()
             await solved(kept.map(\.original))
-            let name = kept[0].name
-            done = Done(text: kept.count > 1 ? "“\(name)” and what it opens are in quarantine. They can no longer run." : "“\(name)” is in quarantine. It can no longer run.", kept: kept)
+            let first = "“\(kept[0].name)”"
+            var text = kept.count > 1 ? "\(first) and what it opens are in quarantine. They can no longer run." : "\(first) is in quarantine. It can no longer run."
+            if !ended { text = "\(first) is in quarantine, and what was open from it still runs. Restart the Mac to end it." }
+            done = Done(text: text, kept: kept)
         }
     }
 
