@@ -642,10 +642,10 @@ index 04b9b9b..44b2ea7 100644
          for sensor in reading.sensors {
              add(sensor.label.part.name, sensor.label.name, sensor.label.key, sensor.celsius, sensor.id) {
 diff --git a/Brisa/Services/AlertWatch.swift b/Brisa/Services/AlertWatch.swift
-index 886f173..80e80f3 100644
+index 886f173..84bb387 100644
 --- a/Brisa/Services/AlertWatch.swift
 +++ b/Brisa/Services/AlertWatch.swift
-@@ -1,2 +1,458 @@
+@@ -1,2 +1,459 @@
 +import AppKit
  import BrisaCore
 -import Foundation
@@ -924,7 +924,8 @@ index 886f173..80e80f3 100644
 +        order.load = performance
 +        order.programs = performance && (working || pressed) && awake - (used?.at ?? -.infinity) >= Self.seldom
 +        order.space = groups.contains(.hardware) && awake - spaceAt >= (roomy ? Self.rarely : Self.seldom)
-+        order.network = connection && (awake - networkAt >= Self.seldom || AlertRules.troubled(link))
++        let follows = AlertRules.troubled(link) || rules.waitsForTunnel
++        order.network = connection && (follows || awake - networkAt >= Self.seldom)
 +        order.wires = connection
 +        let source = source
 +        let answer = await Task.detached(priority: .utility) { [order] in source.read(order) }.value
@@ -1535,10 +1536,10 @@ index d22870a..627ed53 100644
      private nonisolated static func readsFolders() async -> Bool {
 diff --git a/BrisaCore/Sources/BrisaCore/AlertRules.swift b/BrisaCore/Sources/BrisaCore/AlertRules.swift
 new file mode 100644
-index 0000000..235c95f
+index 0000000..c3fe7fe
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/AlertRules.swift
-@@ -0,0 +1,530 @@
+@@ -0,0 +1,532 @@
 +import Foundation
 +
 +/// A program at work, as an average since the look before.
@@ -1691,6 +1692,8 @@ index 0000000..235c95f
 +    }
 +
 +    public private(set) var memory: AlertMemory
++    /// A VPN went away a moment ago. The next looks tell whether it comes back.
++    public var waitsForTunnel: Bool { !missing.isEmpty }
 +    public var muted = Set<String>()
 +    private var episodes = [String: Episode]()
 +    /// Seconds each program has been stuck, by its number.
@@ -2348,10 +2351,10 @@ index 0000000..be501f7
 +}
 diff --git a/BrisaCore/Tests/BrisaCoreTests/AlertTests.swift b/BrisaCore/Tests/BrisaCoreTests/AlertTests.swift
 new file mode 100644
-index 0000000..b4dc971
+index 0000000..cc61698
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/AlertTests.swift
-@@ -0,0 +1,562 @@
+@@ -0,0 +1,565 @@
 +import Foundation
 +import XCTest
 +
@@ -2725,8 +2728,11 @@ index 0000000..b4dc971
 +        mac.run(120) { $0.link = .fine }
 +        XCTAssertEqual(mac.titles, [], "It was not on for long")
 +        mac.run(300) { $0.link = with }
++        XCTAssertFalse(mac.rules.waitsForTunnel)
 +        mac.run(15) { $0.link = .fine }
++        XCTAssertTrue(mac.rules.waitsForTunnel)
 +        mac.run(60) { $0.link = with }
++        XCTAssertFalse(mac.rules.waitsForTunnel)
 +        XCTAssertEqual(mac.titles, [], "It connected again by itself")
 +        mac.run(60) { $0.link = .fine }
 +        XCTAssertEqual(mac.titles, ["“Work VPN” is off"])
