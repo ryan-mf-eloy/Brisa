@@ -1,9 +1,9 @@
 diff --git a/BrisaCore/Sources/BrisaCore/BlockPlan.swift b/BrisaCore/Sources/BrisaCore/BlockPlan.swift
 new file mode 100644
-index 0000000..578dc6f
+index 0000000..65cce11
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/BlockPlan.swift
-@@ -0,0 +1,397 @@
+@@ -0,0 +1,402 @@
 +import Foundation
 +
 +/// What has to be written so that macOS blocks the list, in layers, because each one alone has a way around it:
@@ -276,10 +276,13 @@ index 0000000..578dc6f
 +            sysctl -n kern.bootsessionuuid > "$F/firewall"
 +            [ "$MODE" = apply ] || return
 +            # Connections already open would go on until they end.
++            forget "$W/addresses"
++        }
++        forget() {
 +            while read -r x; do
 +                case $x in *:*) all=::/0;; *) all=0.0.0.0/0;; esac
 +                pfctl -q -k "$all" -k "$x" 2>/dev/null
-+            done < "$W/addresses"
++            done < "$1"
 +        }
 +
 +        # The proxy for some domains. The lines of this program have a limit, so a long list goes in parts.
@@ -373,6 +376,8 @@ index 0000000..578dc6f
 +                }' "$W/near" "$W/open" > "$W/cut"
 +            [ -s "$W/cut" ] || return
 +            awake; pfctl -q -a "$A.open" -f "$W/cut" 2>/dev/null
++            # What the firewall already let through goes on, whatever the rules say, until it forgets it.
++            awk '{ print $11 }' "$W/cut" | sort -u > "$W/ends"; forget "$W/ends"
 +        }
 +
 +        if [ -n "$LIVE" ]; then networks; domains; fi
