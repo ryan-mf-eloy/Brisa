@@ -24,10 +24,10 @@ index 74eee08..6b0b292 100644
  
      /// The number in the menu bar is a setting, so it follows the settings.
 diff --git a/Brisa/Features/Security/SecurityParts.swift b/Brisa/Features/Security/SecurityParts.swift
-index e73a2a8..eb450a2 100644
+index e73a2a8..2f67416 100644
 --- a/Brisa/Features/Security/SecurityParts.swift
 +++ b/Brisa/Features/Security/SecurityParts.swift
-@@ -1,2 +1,582 @@
+@@ -1,2 +1,611 @@
  import BrisaCore
  import SwiftUI
 +
@@ -69,6 +69,30 @@ index e73a2a8..eb450a2 100644
 +    }
 +}
 +
++/// How many were not read, and which ones. A clean result says nothing about them.
++struct ClosedFact: View {
++    let count: ScanCount
++    let home: String
++    @State private var open = false
++    var body: some View {
++        Button {
++            open.toggle()
++        } label: {
++            Fact("Not read", Fmt.count(count.unread), tint: Ink.gold).contentShape(Rectangle())
++        }.buttonStyle(.plain).help("Show which ones").accessibilityIdentifier("security-closed")
++            .popover(isPresented: $open, arrowEdge: .bottom) {
++                VStack(alignment: .leading, spacing: 8) {
++                    Text("Nobody read these").font(Face.text(13, .bold))
++                    Text("They have a password, are damaged or too large, or macOS keeps them closed.").secondaryText(12).fixedSize(horizontal: false, vertical: true)
++                    ForEach(Array(count.closed.prefix(12).enumerated()), id: \.offset) { _, path in
++                        Text(Fmt.path(path, home: home)).font(Face.text(12)).lineLimit(1).truncationMode(.middle).help(path)
++                    }
++                    if count.unread > min(12, count.closed.count) { Text("and \(Fmt.count(count.unread - min(12, count.closed.count))) more").secondaryText(12) }
++                }.frame(width: 340, alignment: .leading).padding(16).background(Ink.panel)
++            }
++    }
++}
++
 +// MARK: One finding
 +
 +/// One thing to decide. Closed, it is a name and a reason. Open, it answers what anybody would ask: what it is, how sure
@@ -79,6 +103,8 @@ index e73a2a8..eb450a2 100644
 +    @Environment(\.still) private var still
 +    let item: Guardian.Case
 +    @Binding var open: String?
++    /// Inside a panel, where the open one is darker instead of lighter.
++    var inset = false
 +    let remove: (Finding) -> Void
 +
 +    private var finding: Finding { item.main }
@@ -90,7 +116,7 @@ index e73a2a8..eb450a2 100644
 +            header
 +            if expanded { details.transition(.opacity) }
 +        }
-+        .background(Ink.text.opacity(expanded ? 0.035 : 0), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
++        .background((inset ? Ink.background : Ink.panel).opacity(expanded ? inset ? 0.6 : 1 : 0), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 +        .animation(still ? nil : Motion.flow, value: expanded)
 +        .accessibilityElement(children: .contain)
 +    }
@@ -145,7 +171,7 @@ index e73a2a8..eb450a2 100644
 +                    ForEach(item.evidence.prefix(9), id: \.self) { line in
 +                        HStack(alignment: .firstTextBaseline, spacing: 8) {
 +                            Circle().fill(finding.level.color).frame(width: 5, height: 5).offset(y: -2)
-+                            Text(Fmt.path(line, home: guardian.home)).font(Face.text(13)).lineLimit(2).textSelection(.enabled)
++                            Text(line.replacingOccurrences(of: guardian.home + "/", with: "~/")).font(Face.text(13)).lineLimit(2).textSelection(.enabled)
 +                        }
 +                    }
 +                }.accessibilityElement(children: .combine)
@@ -175,7 +201,7 @@ index e73a2a8..eb450a2 100644
 +                    .help("Brisa does not say it again while it stays as it is now")
 +            }
 +            Spacer(minLength: 0)
-+            if finding.path.hasPrefix("/") { FinderButton(path: finding.path) }
++            if movable { FinderButton(path: finding.path) }
 +        }.disabled(guardian.moving)
 +    }
 +
@@ -201,10 +227,11 @@ index e73a2a8..eb450a2 100644
 +/// Findings one under the other, the first threat already open.
 +struct CaseList: View {
 +    let items: [Guardian.Case]
++    var inset = false
 +    let remove: (Finding) -> Void
 +    @State private var open: String?
 +    var body: some View {
-+        VStack(alignment: .leading, spacing: 2) { ForEach(items) { CaseRow(item: $0, open: $open, remove: remove) } }
++        VStack(alignment: .leading, spacing: 2) { ForEach(items) { CaseRow(item: $0, open: $open, inset: inset, remove: remove) } }
 +            .onAppear { if items.first?.main.level == .malware { open = items.first?.id } }
 +            .onChange(of: items.map(\.id)) { _, ids in
 +                if let open, !ids.contains(open) { self.open = nil }
@@ -323,8 +350,10 @@ index e73a2a8..eb450a2 100644
 +    }
 +
 +    private func row(_ item: Sentinel.Arrival) -> some View {
++        let decided = !guardian.ledger.waiting.contains { Guardian.target($0) == item.path || $0.path.hasPrefix(item.path) }
 +        let (word, color): (String, Color) =
 +            switch item.verdict {
++            case .found where decided: ("You decided", Ink.muted)
 +            case .clean: ("Nothing found", Ink.mint)
 +            case .found: ("Look at it", Ink.coral)
 +            case .unread: ("Not all of it opened", Ink.gold)
@@ -377,7 +406,7 @@ index e73a2a8..eb450a2 100644
 +                }
 +                ScrollView {
 +                    VStack(alignment: .leading, spacing: 18) {
-+                        if !cases.isEmpty { CaseList(items: cases, remove: remove).padding(.horizontal, -10) }
++                        if !cases.isEmpty { CaseList(items: cases, remove: remove) }
 +                        list
 +                    }
 +                }.scrollIndicators(.never)
@@ -444,7 +473,7 @@ index e73a2a8..eb450a2 100644
 +                    VStack(alignment: .leading, spacing: 16) {
 +                        section(
 +                            "In quarantine", guardian.kept.count,
-+                            "Closed in a folder of Brisa, without permission to run or to be read. “It is mine” puts everything back as it was, and Brisa stops warning about it."
++                            "Closed in a folder of Brisa, without permission to run or to be read. “Put back” leaves everything as it was, and Brisa stops warning about it."
 +                        ) {
 +                            if guardian.kept.isEmpty { Text("Nothing here").secondaryText().padding(10) }
 +                            ForEach(guardian.kept) { row($0) }
@@ -497,8 +526,8 @@ index e73a2a8..eb450a2 100644
 +            }.lineLimit(1)
 +            Spacer(minLength: 8)
 +            Text(Fmt.bytes(item.bytes)).secondaryText(12).monospacedDigit().fixedSize()
-+            Button("It is mine") { guardian.restore([item]) }.buttonStyle(ActionStyle(quiet: true)).accessibilityLabel("Give \(item.name) back")
-+                .help("Puts it back where it was, and trusts it")
++            Button("Put back") { guardian.restore([item]) }.buttonStyle(ActionStyle(quiet: true)).accessibilityLabel("Give \(item.name) back")
++                .help("It returns to where it was, and you trust it")
 +            Button("Move to Trash") { leaving = item }.buttonStyle(ActionStyle()).accessibilityLabel("Move \(item.name) from quarantine to Trash")
 +        }.padding(.horizontal, 10).frame(height: 56).rowSurface().disabled(guardian.moving).help(item.original).accessibilityElement(children: .contain)
 +    }
@@ -611,7 +640,7 @@ index e73a2a8..eb450a2 100644
 +    }
 +}
 diff --git a/Brisa/Features/Security/SecurityView.swift b/Brisa/Features/Security/SecurityView.swift
-index d49798f..03b59fc 100644
+index d49798f..486de35 100644
 --- a/Brisa/Features/Security/SecurityView.swift
 +++ b/Brisa/Features/Security/SecurityView.swift
 @@ -14,42 +14,64 @@ struct CheckButton: View {
@@ -641,7 +670,7 @@ index d49798f..03b59fc 100644
 -                    Chip("\(Fmt.count(library.rules.count)) rules of Apple", symbol: "checkmark.shield", tint: Ink.mint)
 +                if idle {
 +                    Segmented(
-+                        label: "Security", options: [(.protection, "Protection"), (.startup, "Opens alone"), (.quarantine, quarantine), (.history, "History")],
++                        label: "Security", options: [(.protection, "Protection"), (.startup, "Opens by itself"), (.quarantine, quarantine), (.history, "History")],
 +                        selection: $router.securityPane)
 +                } else if let library = guardian.library {
 +                    Chip("\(Fmt.count(library.count)) rules of Apple", symbol: "checkmark.shield", tint: Ink.mint)
@@ -705,7 +734,7 @@ index d49798f..03b59fc 100644
          text += guardian.clam == nil ? "With ClamAV installed, chosen items are checked by it too. " : "ClamAV also checks the items you choose. "
          return text + "Nothing leaves the Mac. Pictures, video and large documents are left out of a wide scan. A clean result means that nothing known was found, not that the Mac is proven safe."
      }
-@@ -88,32 +114,54 @@ struct SecurityView: View {
+@@ -88,32 +114,56 @@ struct SecurityView: View {
      private var start: some View {
          ScrollView {
              VStack(alignment: .leading, spacing: 16) {
@@ -726,8 +755,9 @@ index d49798f..03b59fc 100644
                          Fact(
                              last.full ? "Last full scan" : "Last quick scan", "\(Fmt.date(last.date)), \(found)",
                              tint: last.found == 0 ? Ink.mint : Ink.gold)
--                    } else {
+                     } else {
 -                        Text("You can also drop items here").secondaryText()
++                        Text("No scan yet").secondaryText()
                      }
 -                    Spacer(minLength: 0)
                      if permissions.missing {
@@ -763,14 +793,14 @@ index d49798f..03b59fc 100644
 +                Text("Waiting for you").sectionTitle()
 +                Text(Fmt.count(urgent.count)).secondaryText(14).monospacedDigit()
 +            }.padding(.horizontal, 10).accessibilityElement(children: .combine).accessibilityIdentifier("security-waiting")
-+            CaseList(items: urgent) { removing = $0 }
++            CaseList(items: urgent, inset: true) { removing = $0 }
 +        }.padding(14).frame(maxWidth: .infinity, alignment: .leading).card()
 +    }
 +
      private func card(_ symbol: String, _ title: String, _ text: String, _ id: String, _ run: @escaping () -> Void) -> some View {
          ChoiceCard(symbol: symbol, title: title, text: text, active: false, choose: run)
              .accessibilityIdentifier("scan-malware-" + id)
-@@ -121,18 +169,18 @@ struct SecurityView: View {
+@@ -121,18 +171,18 @@ struct SecurityView: View {
  
      /// The doors that macOS itself keeps. Brisa only reads them.
      private var protections: some View {
@@ -795,7 +825,7 @@ index d49798f..03b59fc 100644
      }
  
      private func cell(_ shield: Shield) -> some View {
-@@ -140,70 +188,15 @@ struct SecurityView: View {
+@@ -140,70 +190,15 @@ struct SecurityView: View {
          let color: Color = on == nil ? Ink.muted : on == true ? Ink.mint : Ink.gold
          let word = on == nil ? "Unknown" : on == true ? "On" : "Off"
          return HStack(spacing: 10) {
@@ -871,7 +901,7 @@ index d49798f..03b59fc 100644
      // MARK: While it runs
  
      private var progress: some View {
-@@ -220,7 +213,7 @@ struct SecurityView: View {
+@@ -220,7 +215,7 @@ struct SecurityView: View {
                          "Time",
                          Duration.seconds(max(0, Int(clock.date.timeIntervalSince(guardian.started)))).formatted(.time(pattern: .minuteSecond)))
                  }
@@ -880,7 +910,7 @@ index d49798f..03b59fc 100644
              }.padding(.top, 18)
              Text(count.path.isEmpty ? " " : Fmt.path(count.path, home: library.home)).secondaryText(12).lineLimit(1)
                  .truncationMode(.middle).frame(maxWidth: 440).padding(.top, 10)
-@@ -232,19 +225,21 @@ struct SecurityView: View {
+@@ -232,19 +227,25 @@ struct SecurityView: View {
  
      // MARK: After
  
@@ -894,6 +924,7 @@ index d49798f..03b59fc 100644
 +        if cases.contains(where: { $0.main.level == .suspicious }) { return "Worth a look" }
          if guardian.stopped { return "Scan stopped" }
 -        return guardian.count.read == 0 ? "Not checked" : "Nothing found"
++        if guardian.settled > 0 { return "Taken care of" }
 +        return guardian.count.read + guardian.count.same == 0 ? "Not checked" : "Nothing found"
      }
  
@@ -903,11 +934,14 @@ index d49798f..03b59fc 100644
 -        if guardian.count.read == 0 { return "macOS did not let Brisa read it, or there are no files to read." }
 -        var parts = ["Nothing here matches the rules of Apple."]
 +        if guardian.count.read + guardian.count.same == 0 { return "macOS did not let Brisa read it, or there are no files to read." }
++        if guardian.settled > 0 {
++            return guardian.settled == 1 ? "What was found is out of the way. Nothing else matches the rules." : "All \(guardian.settled) that were found are out of the way."
++        }
 +        var parts = ["Nothing here matches the rules of Apple or the habits of malware."]
          if guardian.signed > 0 && guardian.untold == 0 {
              parts.append(guardian.signed == 1 ? "The app is signed." : "The \(Fmt.count(guardian.signed)) apps are signed.")
          } else if guardian.untold > 0 {
-@@ -254,34 +249,36 @@ struct SecurityView: View {
+@@ -254,34 +255,36 @@ struct SecurityView: View {
          return parts.joined(separator: " ")
      }
  
@@ -966,7 +1000,7 @@ index d49798f..03b59fc 100644
                  }
              }.lineLimit(1).padding(.top, 6)
              if guardian.partial {
-@@ -290,19 +287,21 @@ struct SecurityView: View {
+@@ -290,19 +293,21 @@ struct SecurityView: View {
                      Button("Give more access") { router.permissions = true }.buttonStyle(LinkStyle())
                  }
              }
@@ -978,7 +1012,7 @@ index d49798f..03b59fc 100644
 -                    title: guardian.stopped ? "It did not finish" : guardian.count.read == 0 ? "Nothing was read" : "No known malware",
 -                    text: clean, tint: guardian.stopped || guardian.count.read == 0 ? Ink.gold : Ink.mint)
 +                    symbol: guardian.stopped ? "stop.circle" : nothing ? "questionmark.circle" : "checkmark.shield",
-+                    title: guardian.stopped ? "It did not finish" : nothing ? "Nothing was read" : "No known malware",
++                    title: guardian.stopped ? "It did not finish" : nothing ? "Nothing was read" : guardian.settled > 0 ? "Nothing left to decide" : "No known malware",
 +                    text: clean, tint: guardian.stopped || nothing ? Ink.gold : Ink.mint)
              } else {
 -                ScrollView {
@@ -986,7 +1020,7 @@ index d49798f..03b59fc 100644
 -                        ForEach(guardian.findings) { row($0) }
 -                    }
 -                }.padding(.horizontal, -10)
-+                ScrollView { CaseList(items: cases) { removing = $0 } }.scrollIndicators(.never).padding(.horizontal, -10)
++                ScrollView { CaseList(items: cases) { removing = $0 } }.scrollIndicators(.never)
              }
              HStack(spacing: 10) {
 +                if count.same > 0 && guardian.mode == .full {
@@ -997,7 +1031,7 @@ index d49798f..03b59fc 100644
                  Spacer()
                  Button("Done") { guardian.reset() }.buttonStyle(ActionStyle(primary: true))
                      .accessibilityIdentifier("security-done")
-@@ -310,6 +309,18 @@ struct SecurityView: View {
+@@ -310,6 +315,18 @@ struct SecurityView: View {
          }
      }
  
@@ -1009,14 +1043,14 @@ index d49798f..03b59fc 100644
 +            Fact("Left out", Fmt.count(count.passed)).help("Pictures, video and large documents, which never run. Choose one by hand to read it too.")
 +        }
 +        if guardian.opened > 0 && all { Fact("Opened", Fmt.count(guardian.opened)) }
-+        if count.unread > 0 { Fact("Not read", Fmt.count(count.unread), tint: Ink.gold) }
++        if count.unread > 0 { ClosedFact(count: count, home: guardian.home) }
 +        if guardian.usedClam { Fact("With", "ClamAV", tint: Ink.sky) }
 +    }
 +
      private var place: String {
          switch guardian.mode {
          case .quick: "Quick scan"
-@@ -323,27 +334,6 @@ struct SecurityView: View {
+@@ -323,27 +340,6 @@ struct SecurityView: View {
          let name = (first as NSString).lastPathComponent
          return guardian.targets.count > 1 ? "\(name) and \(guardian.targets.count - 1) more" : name
      }
@@ -1045,10 +1079,10 @@ index d49798f..03b59fc 100644
  
  extension Shield {
 diff --git a/Brisa/Services/Guardian.swift b/Brisa/Services/Guardian.swift
-index 3778cd4..70c226b 100644
+index 3778cd4..909b280 100644
 --- a/Brisa/Services/Guardian.swift
 +++ b/Brisa/Services/Guardian.swift
-@@ -5,70 +5,671 @@ import Observation
+@@ -5,70 +5,678 @@ import Observation
  import Security
  import os
  
@@ -1262,6 +1296,7 @@ index 3778cd4..70c226b 100644
 +        /// Folders in use now, to close and delete them even when Brisa quits in the middle.
 +        var folders = [String]()
 +        var tool: Task<Command.Answer, Never>?
++        var began: Date?
 +        var deadline: Date?
 +    }
 +
@@ -1299,7 +1334,7 @@ index 3778cd4..70c226b 100644
 +            if let deadline = state.deadline, !state.stopped, Date() > deadline {
 +                state.stopped = true
 +                state.report.late = true
-+                state.report.count.unread += 1
++                state.report.count.miss("The rest of it, after \(Int(deadline.timeIntervalSince(state.began ?? deadline) / 60)) minutes")
 +            }
 +            return state.stopped
 +        }
@@ -1320,14 +1355,19 @@ index 3778cd4..70c226b 100644
 +    }
 +
 +    func run(_ order: Order, stage: @escaping @Sendable (String) -> Void = { _ in }, progress: @escaping @Sendable (Report) -> Void = { _ in }) async -> Report {
-+        if let limit = order.limit { state.withLock { $0.deadline = Date().addingTimeInterval(limit) } }
++        if let limit = order.limit {
++            state.withLock { state in
++                state.began = Date()
++                state.deadline = Date().addingTimeInterval(limit)
++            }
++        }
 +        stage("Checking who made each app")
 +        await sign(order) { order.fresh ? order.roots.flatMap { Self.apps(under: $0) } : Self.apps(in: order.roots) }
 +        progress(report)
 +        stage("Looking for malware")
 +        await look(order, order.roots, order.skip, progress: progress)
 +        let (list, closed) = await Task.detached(priority: order.priority) { Self.parcels(order.parcels, skip: order.skip) }.value
-+        state.withLock { $0.report.count.unread += closed }
++        state.withLock { state in closed.forEach { state.report.count.miss($0) } }
 +        for (path, parcel) in list where !over() {
 +            if let memory, memory.knows(parcel: path) {
 +                state.withLock { $0.report.count.same += 1 }
@@ -1379,7 +1419,7 @@ index 3778cd4..70c226b 100644
 +    /// Reads every file of the folders.
 +    private func look(
 +        _ order: Order, _ roots: [String], _ skip: [String], progress: @escaping @Sendable (Report) -> Void, memory: Bool = true,
-+        named: @escaping Named = { $0 }
++        place: @escaping @Sendable (String) -> String = { $0 }, named: @escaping Named = { $0 }
 +    ) async {
 +        let before = report
 +        let result = await Task.detached(priority: order.priority) { [self] in
@@ -1394,9 +1434,9 @@ index 3778cd4..70c226b 100644
 +                })
 +        }.value
 +        state.withLock { state in
-+            let path = state.report.count.path
-+            state.report.count = state.report.count.adding(result.count)
-+            if state.report.count.path.isEmpty { state.report.count.path = path }
++            var part = result.count
++            part.closed = part.closed.map(place)
++            state.report.count = state.report.count.adding(part)
 +        }
 +        await Task.detached(priority: order.priority) { [self] in add(result.findings.map(named)) }.value
 +    }
@@ -1422,20 +1462,21 @@ index 3778cd4..70c226b 100644
 +                named(finding, finding.path.hasPrefix(inside + "/") ? String(finding.path.dropFirst(inside.count + 1)) : finding.name)
 +            }
 +            await sign(order, named: place) { Self.apps(under: inside) }
-+            await look(order, [inside], [], progress: progress, memory: false, named: place)
++            let outside: @Sendable (String) -> String = { item in item.hasPrefix(inside) ? "\(path), \(item.dropFirst(inside.count + 1))" : item }
++            await look(order, [inside], [], progress: progress, memory: false, place: outside, named: place)
 +            // An installer inside an image is how most apps arrive. What goes on for ever stays closed, and is told.
 +            let (more, closed) = await Task.detached(priority: order.priority) { Self.parcels([inside]) }.value
-+            state.withLock { $0.report.count.unread += closed }
++            state.withLock { state in closed.forEach { state.report.count.miss(outside($0)) } }
 +            for (item, kind) in more where !over() {
 +                guard depth < Parcel.deepest, used.parcels < Parcel.mostInside else {
-+                    state.withLock { $0.report.count.unread += 1 }
++                    state.withLock { $0.report.count.miss(outside(item)) }
 +                    continue
 +                }
 +                let outer = String(item.dropFirst(inside.count + 1))
 +                await open(item, kind, order, depth: depth + 1, &used, progress: progress) { finding, place in named(finding, "\(outer), \(place)") }
 +            }
 +        } else if !stopped {
-+            state.withLock { $0.report.count.unread += 1 }
++            state.withLock { $0.report.count.miss(depth == 1 ? path : (path as NSString).lastPathComponent + ", inside another file") }
 +        }
 +        await Task.detached(priority: order.priority) { Self.erase(folder) }.value
 +        state.withLock { $0.folders.removeAll { $0 == folder } }
@@ -1540,10 +1581,10 @@ index 3778cd4..70c226b 100644
 +    }
 +
 +    /// The parcels of the folders, and how many stay closed for being too large or of a kind that nothing here opens.
-+    private static func parcels(_ roots: [String], skip: [String] = []) -> (list: [(String, Parcel)], closed: Int) {
++    private static func parcels(_ roots: [String], skip: [String] = []) -> (list: [(String, Parcel)], closed: [String]) {
 +        let fm = FileManager.default
 +        var result = [(String, Parcel)]()
-+        var closed = 0
++        var closed = [String]()
 +        func head(_ path: String) -> [UInt8] {
 +            let handle = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
 +            guard handle >= 0 else { return [] }
@@ -1561,10 +1602,10 @@ index 3778cd4..70c226b 100644
 +                values[.type] as? FileAttributeType == .typeRegular, let size = values[.size] as? Int64, size > 0
 +            else { return }
 +            guard let parcel = quiet ? Parcel(path, head: head(path)) : Parcel(path) else {
-+                if sealed { closed += 1 }
++                if sealed { closed.append(path) }
 +                return
 +            }
-+            if size > Parcel.largest || result.count >= 500 { closed += 1 } else { result.append((path, parcel)) }
++            if size > Parcel.largest || result.count >= 500 { closed.append(path) } else { result.append((path, parcel)) }
 +        }
 +        for root in roots where !skip.contains(where: { root == $0 || root.hasPrefix($0 + "/") }) {
 +            var folder: ObjCBool = false
@@ -1750,7 +1791,7 @@ index 3778cd4..70c226b 100644
  
      private(set) var busy = false
      private(set) var stopping = false
-@@ -84,18 +685,25 @@ enum SignatureCheck {
+@@ -84,18 +692,27 @@ enum SignatureCheck {
      /// Folders macOS would ask about one by one were left out, because full access is off.
      private(set) var partial = false
      private(set) var opened = 0
@@ -1759,19 +1800,13 @@ index 3778cd4..70c226b 100644
      private(set) var untold = 0
 +    /// Found, and not shown because the person trusts them.
 +    private(set) var trusted = 0
++    /// Found by this scan and already put away by the person.
++    private(set) var settled = 0
      private(set) var shields = [Shield: Bool]()
 +    /// Something is moving to or from the quarantine.
 +    private(set) var moving = false
      var problem: String?
 +    var done: Done?
-+
-+    let home: String
-+    let isolated: Bool
-+    private let locker: Locker
-+    private var examiner: Examiner?
-+    private var preparing: Task<Void, Never>?
-+    /// The live protection uses it to close what it left open, when Brisa quits.
-+    var others = [Examiner]()
  
 -    private let home: String
 -    private let isolated: Bool
@@ -1779,11 +1814,19 @@ index 3778cd4..70c226b 100644
 -    private var tool: Task<Command.Answer, Never>?
 -    /// Folders in use now, to close and delete them even when Brisa quits in the middle.
 -    private var folders = [String]()
++    let home: String
++    let isolated: Bool
++    private let locker: Locker
++    private var examiner: Examiner?
++    private var preparing: Task<Void, Never>?
++    /// The live protection uses it to close what it left open, when Brisa quits.
++    var others = [Examiner]()
++
 +    private var folder: String { home + "/Library/Application Support/Brisa/Security" }
  
      init(home: String? = nil) {
          var folder = home
-@@ -104,6 +712,9 @@ enum SignatureCheck {
+@@ -104,6 +721,9 @@ enum SignatureCheck {
          #endif
          isolated = folder != nil
          self.home = folder ?? FileManager.default.homeDirectoryForCurrentUser.path
@@ -1793,7 +1836,7 @@ index 3778cd4..70c226b 100644
          if !isolated, let data = UserDefaults.standard.data(forKey: Self.key) {
              last = try? JSONDecoder().decode(Last.self, from: data)
          }
-@@ -111,53 +722,42 @@ enum SignatureCheck {
+@@ -111,53 +731,42 @@ enum SignatureCheck {
  
      // MARK: What it knows
  
@@ -1875,7 +1918,7 @@ index 3778cd4..70c226b 100644
      }
  
      /// Asks each tool of macOS whether its protection is on. None of them needs a password.
-@@ -178,66 +778,41 @@ enum SignatureCheck {
+@@ -178,66 +787,41 @@ enum SignatureCheck {
          } else {
              lines.append("No malware scan yet")
          }
@@ -1964,7 +2007,7 @@ index 3778cd4..70c226b 100644
  
      /// Folders with a permission of their own.
      private nonisolated static func guarded(_ home: String) -> [String] {
-@@ -266,7 +841,7 @@ enum SignatureCheck {
+@@ -266,7 +850,7 @@ enum SignatureCheck {
          if panel.runModal() == .OK { check(panel.urls.map(\.path)) }
      }
  
@@ -1973,7 +2016,7 @@ index 3778cd4..70c226b 100644
          guard !busy else { return }
          reset()
          busy = true
-@@ -274,18 +849,17 @@ enum SignatureCheck {
+@@ -274,18 +858,17 @@ enum SignatureCheck {
          self.partial = partial
          started = Date()
          stage = "Getting ready"
@@ -1998,7 +2041,7 @@ index 3778cd4..70c226b 100644
              targets = roots
              guard !roots.isEmpty else {
                  problem = "It is no longer here."
-@@ -295,234 +869,132 @@ enum SignatureCheck {
+@@ -295,234 +878,132 @@ enum SignatureCheck {
                  problem = "The malware rules of macOS could not be read. Update macOS and try again."
                  return
              }
@@ -2257,6 +2300,20 @@ index 3778cd4..70c226b 100644
 -                values[.type] as? FileAttributeType == .typeRegular, let size = values[.size] as? Int64, size > 0
 -            else { return }
 -            if size > Parcel.largest || result.count >= 500 { closed += 1 } else { result.append((path, parcel)) }
+-        }
+-        for root in roots {
+-            var folder: ObjCBool = false
+-            guard fm.fileExists(atPath: root, isDirectory: &folder) else { continue }
+-            if !folder.boolValue {
+-                add(root)
+-                continue
+-            }
+-            // Files inside an app came with it, signed.
+-            guard !root.hasSuffix(".app"),
+-                let list = fm.enumerator(
+-                    at: URL(fileURLWithPath: root), includingPropertiesForKeys: nil, options: [.skipsPackageDescendants])
+-            else { continue }
+-            while let item = list.nextObject() as? URL { add(item.path) }
 +    /// From the live protection. What was already waiting is not told again.
 +    /// - Returns: what is new.
 +    func receive(_ found: [Finding], from path: String, count: ScanCount, seconds: Double) -> [Finding] {
@@ -2271,20 +2328,6 @@ index 3778cd4..70c226b 100644
 +                ScanRecord(
 +                    kind: .live, date: Date(), seconds: seconds, count: count, findings: new, target: (path as NSString).lastPathComponent))
          }
--        for root in roots {
--            var folder: ObjCBool = false
--            guard fm.fileExists(atPath: root, isDirectory: &folder) else { continue }
--            if !folder.boolValue {
--                add(root)
--                continue
--            }
--            // Files inside an app came with it, signed.
--            guard !root.hasSuffix(".app"),
--                let list = fm.enumerator(
--                    at: URL(fileURLWithPath: root), includingPropertiesForKeys: nil, options: [.skipsPackageDescendants])
--            else { continue }
--            while let item = list.nextObject() as? URL { add(item.path) }
--        }
 -        return (result, closed)
 +        if !serious.isEmpty || !known.isEmpty { save() }
 +        return new
@@ -2330,7 +2373,7 @@ index 3778cd4..70c226b 100644
      }
  
      func reset() {
-@@ -532,72 +1004,36 @@ enum SignatureCheck {
+@@ -532,72 +1013,37 @@ enum SignatureCheck {
          finished = nil
          stopped = false
          problem = nil
@@ -2341,6 +2384,7 @@ index 3778cd4..70c226b 100644
          signed = 0
          untold = 0
 +        trusted = 0
++        settled = 0
          targets = []
      }
  
@@ -2361,15 +2405,7 @@ index 3778cd4..70c226b 100644
 -                else { return [] }
 -                return inside(path, depth - 1)
 -            }
-+    /// Several findings about one app are one thing to decide.
-+    nonisolated static func cases(_ findings: [Finding]) -> [Case] {
-+        var order = [String]()
-+        var groups = [String: [Finding]]()
-+        for finding in findings {
-+            let key = finding.source == .startup ? finding.id : target(finding)
-+            if groups[key] == nil { order.append(key) }
-+            groups[key, default: []].append(finding)
-         }
+-        }
 -        var seen = Set<String>()
 -        return roots.flatMap { root -> [String] in
 -            if root.hasSuffix(".app") { return [root] }
@@ -2385,12 +2421,8 @@ index 3778cd4..70c226b 100644
 -        return Finding(
 -            path: item.opener.id, name: item.opener.label, level: .suspicious,
 -            reason: hidden ? "Opens by itself, from a folder where apps do not live." : "Opens by itself and is not signed.")
-+        return order.compactMap { key in
-+            guard let all = groups[key]?.sorted(by: { $0.level < $1.level }), let main = all.first else { return nil }
-+            return Case(target: target(main), main: main, others: Array(all.dropFirst()))
-+        }.sorted { $0.main.level == $1.main.level ? $0.target < $1.target : $0.main.level < $1.main.level }
-     }
- 
+-    }
+-
 -    private nonisolated static func digest(_ kind: MalwareRules.Digest, _ data: UnsafeRawBufferPointer) -> String {
 -        func text(_ bytes: some Sequence<UInt8>) -> String {
 -            let digits = Array("0123456789abcdef")
@@ -2410,15 +2442,27 @@ index 3778cd4..70c226b 100644
 -            var hash = SHA256()
 -            hash.update(bufferPointer: data)
 -            return text(hash.finalize())
--        }
--    }
--
++    /// Several findings about one app are one thing to decide.
++    nonisolated static func cases(_ findings: [Finding]) -> [Case] {
++        var order = [String]()
++        var groups = [String: [Finding]]()
++        for finding in findings {
++            let key = finding.source == .startup ? finding.id : target(finding)
++            if groups[key] == nil { order.append(key) }
++            groups[key, default: []].append(finding)
+         }
++        return order.compactMap { key in
++            guard let all = groups[key]?.sorted(by: { $0.level < $1.level }), let main = all.first else { return nil }
++            return Case(target: target(main), main: main, others: Array(all.dropFirst()))
++        }.sorted { $0.main.level == $1.main.level ? $0.target < $1.target : $0.main.level < $1.main.level }
+     }
+ 
 -    // MARK: After the scan
 -
      /// Taking one file out of an app would only break it, so the whole app goes.
      nonisolated static func target(_ finding: Finding) -> String {
          var path = ""
-@@ -608,17 +1044,46 @@ enum SignatureCheck {
+@@ -608,17 +1054,47 @@ enum SignatureCheck {
          return finding.path
      }
  
@@ -2443,6 +2487,7 @@ index 3778cd4..70c226b 100644
 +    }
 +
 +    private func solved(_ targets: [String]) async {
++        settled += Self.cases(findings).count { targets.contains($0.target) }
 +        findings.removeAll { targets.contains(Self.target($0)) }
 +        ledger.waiting.removeAll { targets.contains(Self.target($0)) }
 +        save()
@@ -2469,7 +2514,7 @@ index 3778cd4..70c226b 100644
                  do {
                      _ = try Mover.move(URL(fileURLWithPath: target), elevated: true)
                      return nil
-@@ -628,9 +1093,94 @@ enum SignatureCheck {
+@@ -628,9 +1104,94 @@ enum SignatureCheck {
                  problem = failure
                  return
              }
@@ -4616,7 +4661,7 @@ index 0000000..1267d0d
 +    }
 +}
 diff --git a/BrisaCore/Sources/BrisaCore/MalwareRules.swift b/BrisaCore/Sources/BrisaCore/MalwareRules.swift
-index 7a82f1c..9f538b7 100644
+index 7a82f1c..b520e8b 100644
 --- a/BrisaCore/Sources/BrisaCore/MalwareRules.swift
 +++ b/BrisaCore/Sources/BrisaCore/MalwareRules.swift
 @@ -6,9 +6,25 @@ public struct MalwareRules: Sendable {
@@ -4666,16 +4711,20 @@ index 7a82f1c..9f538b7 100644
          let hidden: Bool
          let condition: Node
      }
-@@ -78,6 +104,8 @@ public struct MalwareRules: Sendable {
+@@ -77,7 +103,11 @@ public struct MalwareRules: Sendable {
+     /// Patterns whose places matter, as in `#a > 2`.
      private let counted: Set<Int>
      private let index: Index
-     public let skipped: Int
+-    public let skipped: Int
++    public var skipped: Int { left.count }
++    /// Names of the rules that could not be used.
++    public let left: [String]
 +    /// Changes with the rules, so that what was checked with other rules is checked again.
 +    public let mark: UInt64
      public var count: Int { rules.count { !$0.hidden } }
      /// Patterns that no table helps to find. For the tests, because they decide the speed.
      var loose: Int { index.loose.count }
-@@ -85,6 +113,7 @@ public struct MalwareRules: Sendable {
+@@ -85,10 +115,11 @@ public struct MalwareRules: Sendable {
      public init(_ source: String) {
          var parser = Parser(source)
          parser.run()
@@ -4683,7 +4732,12 @@ index 7a82f1c..9f538b7 100644
          rules = parser.rules
          patterns = parser.patterns
          counted = parser.counted
-@@ -98,6 +127,9 @@ public struct MalwareRules: Sendable {
+-        skipped = parser.skipped
++        left = parser.left
+         index = Index(parser.patterns)
+     }
+ 
+@@ -98,6 +129,9 @@ public struct MalwareRules: Sendable {
          var state = State(data: data, found: index.search(data, patterns, counted), rules: self, hasher: hasher)
          return rules.indices.filter { !rules[$0].hidden && state.holds($0) }.map { rules[$0].name }
      }
@@ -4693,8 +4747,12 @@ index 7a82f1c..9f538b7 100644
  }
  
  // MARK: Reading the rules
-@@ -114,6 +146,10 @@ extension MalwareRules {
-         var skipped = 0
+@@ -111,9 +145,13 @@ extension MalwareRules {
+         var rules = [Rule]()
+         var patterns = [Pattern]()
+         var counted = Set<Int>()
+-        var skipped = 0
++        var left = [String]()
          private var names = [String: Int]()
          private var local = [(name: String, id: Int)]()
 +        /// The pattern that a lone `$` stands for, and the names of the numbers of the loops.
@@ -4704,7 +4762,7 @@ index 7a82f1c..9f538b7 100644
  
          init(_ source: String) { text = Array(source.utf8) }
  
-@@ -133,9 +169,10 @@ extension MalwareRules {
+@@ -133,13 +171,14 @@ extension MalwareRules {
                  let start = at
                  let kept = (patterns.count, counted)
                  do {
@@ -4716,7 +4774,33 @@ index 7a82f1c..9f538b7 100644
                  } catch {
                      patterns.removeLast(patterns.count - kept.0)
                      counted = kept.1
-@@ -231,6 +268,8 @@ extension MalwareRules {
+-                    skipped += 1
++                    left.append(name)
+                     at = start
+                     skipBody()
+                 }
+@@ -218,7 +257,19 @@ extension MalwareRules {
+ 
+         private mutating func skipBody() {
+             var depth = 0
+-            while let word = next() {
++            var last = ""
++            while true {
++                // A quote inside an expression would otherwise swallow the rules that come after.
++                if last == "=" {
++                    space()
++                    if at < text.count, text[at] == 47 {
++                        at += 1
++                        while at < text.count, text[at] != 47, text[at] != 10 { at += text[at] == 92 ? 2 : 1 }
++                        at = min(text.count, at + 1)
++                    }
++                }
++                guard let word = next() else { return }
++                last = word
+                 if word == "{" { depth += 1 }
+                 if word == "}" {
+                     depth -= 1
+@@ -231,6 +282,8 @@ extension MalwareRules {
  
          private mutating func body() throws -> Node {
              local = []
@@ -4725,7 +4809,7 @@ index 7a82f1c..9f538b7 100644
              while let word = peek(), word != "{" { _ = next() }
              try expect("{")
              if peek() == "meta" {
-@@ -239,7 +278,9 @@ extension MalwareRules {
+@@ -239,7 +292,9 @@ extension MalwareRules {
                  while let word = peek(), word != "strings", word != "condition" {
                      _ = next()
                      try expect("=")
@@ -4736,7 +4820,7 @@ index 7a82f1c..9f538b7 100644
                  }
              }
              if peek() == "strings" {
-@@ -270,7 +311,12 @@ extension MalwareRules {
+@@ -270,7 +325,12 @@ extension MalwareRules {
              case 34:
                  guard let word = next() else { throw Unsupported() }
                  plain = try Self.unescape(Array(word.utf8.dropFirst()))
@@ -4750,7 +4834,7 @@ index 7a82f1c..9f538b7 100644
              }
              var words = Set<String>()
              while let word = peek(), ["ascii", "wide", "nocase", "fullword", "private", "xor", "base64", "base64wide"].contains(word) {
-@@ -288,8 +334,9 @@ extension MalwareRules {
+@@ -288,8 +348,9 @@ extension MalwareRules {
                  let wide = words.contains("wide")
                  steps = wide && words.contains("ascii") ? [.choice([form(false), form(true)])] : form(wide)
              }
@@ -4762,7 +4846,7 @@ index 7a82f1c..9f538b7 100644
              patterns.append(Pattern(forms: forms, fullword: words.contains("fullword")))
          }
  
-@@ -412,6 +459,7 @@ extension MalwareRules {
+@@ -412,6 +473,7 @@ extension MalwareRules {
          }
  
          private func id(_ name: String) throws -> Int {
@@ -4770,7 +4854,7 @@ index 7a82f1c..9f538b7 100644
              guard let match = local.first(where: { $0.name == "$" + name.dropFirst() }) else { throw Unsupported() }
              return match.id
          }
-@@ -443,6 +491,8 @@ extension MalwareRules {
+@@ -443,6 +505,8 @@ extension MalwareRules {
                  return inside
              }
              if word.hasPrefix("\"") { return .text(word.dropFirst().lowercased()) }
@@ -4779,7 +4863,7 @@ index 7a82f1c..9f538b7 100644
              if word == "all" || word == "any" || word == "none" {
                  try expect("of")
                  let ids = try set()
-@@ -478,6 +528,15 @@ extension MalwareRules {
+@@ -478,6 +542,15 @@ extension MalwareRules {
                  counted.insert(id)
                  return .count(id)
              }
@@ -4795,7 +4879,7 @@ index 7a82f1c..9f538b7 100644
              switch word {
              case "filesize": return .filesize
              case "true", "false": return .bool(word == "true")
-@@ -502,6 +561,53 @@ extension MalwareRules {
+@@ -502,6 +575,53 @@ extension MalwareRules {
              }
          }
  
@@ -4849,7 +4933,7 @@ index 7a82f1c..9f538b7 100644
          private static func number(_ word: String) -> Int64? {
              if word.hasPrefix("0x") { return Int64(word.dropFirst(2), radix: 16) }
              if word.hasSuffix("KB") { return Int64(word.dropLast(2)).map { $0 * 1024 } }
-@@ -511,6 +617,219 @@ extension MalwareRules {
+@@ -511,6 +631,219 @@ extension MalwareRules {
      }
  }
  
@@ -5069,7 +5153,7 @@ index 7a82f1c..9f538b7 100644
  // MARK: Looking in the file
  
  extension MalwareRules.Form {
-@@ -551,6 +870,9 @@ extension MalwareRules.Form {
+@@ -551,6 +884,9 @@ extension MalwareRules.Form {
              case .byte(let value, let mask):
                  guard place < data.count, data[place] & mask == value else { return false }
                  place += 1
@@ -5079,7 +5163,7 @@ index 7a82f1c..9f538b7 100644
              case .jump(let low, let high):
                  if low == high {
                      place += low
-@@ -585,6 +907,13 @@ extension MalwareRules.Form {
+@@ -585,6 +921,13 @@ extension MalwareRules.Form {
                      kept += 1
                  }
                  places.removeLast(places.count - kept)
@@ -5093,7 +5177,7 @@ index 7a82f1c..9f538b7 100644
              case .jump(let low, let high):
                  // The next byte is looked at already here, so that most of the gap is never kept.
                  var next: (value: UInt8, mask: UInt8)?
-@@ -736,10 +1065,18 @@ extension MalwareRules {
+@@ -736,10 +1079,18 @@ extension MalwareRules {
              }
              for (id, number) in loose where !found.seen[id] || counted.contains(id) {
                  let form = patterns[id].forms[number]
@@ -5114,7 +5198,7 @@ index 7a82f1c..9f538b7 100644
                  var place = offset
                  while place < data.count {
                      if data[place] & mask == value {
-@@ -759,6 +1096,11 @@ extension MalwareRules {
+@@ -759,6 +1110,11 @@ extension MalwareRules {
          let rules: MalwareRules
          let hasher: Hasher
          private var known = [Int: Bool]()
@@ -5126,7 +5210,7 @@ index 7a82f1c..9f538b7 100644
  
          init(data: UnsafeRawBufferPointer, found: Found, rules: MalwareRules, hasher: @escaping Hasher) {
              self.data = data
-@@ -794,6 +1136,25 @@ extension MalwareRules {
+@@ -794,6 +1150,25 @@ extension MalwareRules {
                  return found.places[id]?.contains { Int64($0) >= low && Int64($0) <= high } == true
              case .of(let need, let ids): return ids.count { found.seen[$0] } >= need
              case .rule(let id): return holds(id)
@@ -5152,7 +5236,7 @@ index 7a82f1c..9f538b7 100644
              case .compare(let sign, .hash(let kind, let start, let size), .text(let expected)):
                  guard let start = number(start), let size = number(size), start >= 0, size >= 0, start <= data.count,
                      size <= Int64(data.count) - start
-@@ -816,9 +1177,15 @@ extension MalwareRules {
+@@ -816,9 +1191,15 @@ extension MalwareRules {
              }
          }
  
@@ -5170,10 +5254,10 @@ index 7a82f1c..9f538b7 100644
              case .count(let id): return Int64(found.places[id]?.count ?? 0)
              case .read(let bytes, let big, let place):
 diff --git a/BrisaCore/Sources/BrisaCore/MalwareScan.swift b/BrisaCore/Sources/BrisaCore/MalwareScan.swift
-index 4868a5c..d151f26 100644
+index 4868a5c..42acc73 100644
 --- a/BrisaCore/Sources/BrisaCore/MalwareScan.swift
 +++ b/BrisaCore/Sources/BrisaCore/MalwareScan.swift
-@@ -2,28 +2,47 @@ import FileProbe
+@@ -2,35 +2,63 @@ import FileProbe
  import Foundation
  
  /// Something the scan found, and how sure it is.
@@ -5226,8 +5310,15 @@ index 4868a5c..d151f26 100644
      /// Files seen, and the ones read in full because they can run.
      public var seen = 0
      public var read = 0
-@@ -31,6 +50,8 @@ public struct ScanCount: Sendable, Equatable {
+     public var bytes: Int64 = 0
      public var unread = 0
++    /// The first ones that were not read, by their path.
++    public var closed = [String]()
++    public static let mostClosed = 30
++    public mutating func miss(_ path: String) {
++        unread += 1
++        if closed.count < Self.mostClosed { closed.append(path) }
++    }
      /// Pictures, video and large documents, which never run and are left out of a wide scan.
      public var passed = 0
 +    /// Files that are the same as when they were checked before, with the same rules.
@@ -5235,15 +5326,17 @@ index 4868a5c..d151f26 100644
      public var path = ""
      public init() {}
      public func adding(_ other: ScanCount) -> ScanCount {
-@@ -40,6 +61,7 @@ public struct ScanCount: Sendable, Equatable {
+@@ -39,7 +67,9 @@ public struct ScanCount: Sendable, Equatable {
+         sum.read += other.read
          sum.bytes += other.bytes
          sum.unread += other.unread
++        sum.closed = Array((closed + other.closed).prefix(Self.mostClosed))
          sum.passed += other.passed
 +        sum.same += other.same
          if !other.path.isEmpty { sum.path = other.path }
          return sum
      }
-@@ -79,11 +101,31 @@ public enum MalwareScan {
+@@ -79,25 +109,49 @@ public enum MalwareScan {
  
      private static let heavy = NSLock()
  
@@ -5277,7 +5370,12 @@ index 4868a5c..d151f26 100644
      ) -> [Finding] {
          count.seen += 1
          let folder = br_root((path as NSString).deletingLastPathComponent)
-@@ -95,6 +137,10 @@ public enum MalwareScan {
+         guard folder >= 0 else {
+-            count.unread += 1
++            count.miss(path)
+             return []
+         }
+         defer { close(folder) }
          let name = (path as NSString).lastPathComponent
          var before = BrisaStat()
          guard br_info(folder, name, &before) == 0, before.regular != 0, before.offline == 0, before.bytes > 0 else { return [] }
@@ -5287,8 +5385,21 @@ index 4868a5c..d151f26 100644
 +        }
          let handle = openat(folder, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
          guard handle >= 0 else {
-             count.unread += 1
-@@ -121,11 +167,11 @@ public enum MalwareScan {
+-            count.unread += 1
++            count.miss(path)
+             return []
+         }
+         defer { close(handle) }
+@@ -112,7 +166,7 @@ public enum MalwareScan {
+             return []
+         }
+         guard before.bytes <= largest else {
+-            count.unread += 1
++            count.miss(path)
+             return []
+         }
+         // The large ones go one at a time, so that the memory never holds several of them.
+@@ -121,33 +175,68 @@ public enum MalwareScan {
          defer { if large { heavy.unlock() } }
          // Copied to memory: a file that shrinks while it is mapped would end the app.
          let size = Int(before.bytes)
@@ -5303,13 +5414,16 @@ index 4868a5c..d151f26 100644
              if part <= 0 { break }
              done += part
          }
-@@ -135,19 +181,54 @@ public enum MalwareScan {
+         guard done > 0 else {
+-            count.unread += 1
++            count.miss(path)
+             return []
          }
          count.read += 1
          count.bytes += Int64(done)
 -        let data = UnsafeRawBufferPointer(rebasing: UnsafeRawBufferPointer(memory)[0..<done])
 +        // The rest of the file did not come. What came is checked, and the file is not called clean.
-+        if done < size { count.unread += 1 }
++        if done < size { count.miss(path) }
 +        let data = UnsafeRawBufferPointer(rebasing: UnsafeRawBufferPointer(room)[0..<done])
          if done <= 200, String(decoding: data, as: UTF8.self).hasPrefix(sample) {
 -            return [Finding(path: path, name: "EICAR test file", level: .malware, reason: "Harmless. It only checks that the scan works.")]
@@ -5363,7 +5477,7 @@ index 4868a5c..d151f26 100644
          stop: @escaping @Sendable () -> Bool = { false },
          progress: @escaping @Sendable (ScanCount, [Finding]) -> Void = { _, _ in }
      ) -> (count: ScanCount, findings: [Finding]) {
-@@ -163,7 +244,7 @@ public enum MalwareScan {
+@@ -163,7 +252,7 @@ public enum MalwareScan {
                      var count = ScanCount()
                      var findings = [Finding]()
                      for index in stride(from: worker, to: files.count, by: workers) where !stop() {
@@ -5372,7 +5486,48 @@ index 4868a5c..d151f26 100644
                          count.path = files[index]
                      }
                      board.add(count, findings)
-@@ -236,12 +317,7 @@ public enum MalwareScan {
+@@ -174,30 +263,30 @@ public enum MalwareScan {
+                 if batch.count >= 256 { flush() }
+             }
+             flush()
+-            if closed > 0 {
++            if !closed.isEmpty {
+                 var count = ScanCount()
+-                count.unread = closed
++                closed.forEach { count.miss($0) }
+                 board.add(count, [])
+             }
+         }
+         return board.result
+     }
+ 
+-    /// Gives each file, and returns how many places could not be opened.
+-    private static func walk(_ root: String, skip: [String], stop: () -> Bool, found: (String) -> Void) -> Int {
++    /// Gives each file, and returns the places that could not be opened.
++    private static func walk(_ root: String, skip: [String], stop: () -> Bool, found: (String) -> Void) -> [String] {
+         let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey]
+         let url = URL(fileURLWithPath: root)
+-        guard let kind = try? url.resourceValues(forKeys: Set(keys)), kind.isSymbolicLink != true else { return 1 }
++        guard let kind = try? url.resourceValues(forKeys: Set(keys)), kind.isSymbolicLink != true else { return [root] }
+         if kind.isRegularFile == true {
+             found(root)
+-            return 0
++            return []
+         }
+-        var closed = 0
+-        let list = FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys, options: []) { _, _ in
+-            closed += 1
++        var closed = [String]()
++        let list = FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys, options: []) { place, _ in
++            closed.append(place.path)
+             return true
+         }
+-        guard let list else { return 1 }
++        guard let list else { return [root] }
+         let wanted = Set(keys)
+         var more = true
+         while more && !stop() {
+@@ -236,12 +325,7 @@ public enum MalwareScan {
          func add(_ part: ScanCount, _ new: [Finding]) {
              lock.lock()
              defer { lock.unlock() }
@@ -5386,7 +5541,7 @@ index 4868a5c..d151f26 100644
              findings += new
              guard !new.isEmpty || Date().timeIntervalSince(last) > 0.15 else { return }
              last = Date()
-@@ -258,7 +334,8 @@ public enum ClamAV {
+@@ -258,7 +342,8 @@ public enum ClamAV {
          guard line.hasSuffix(" FOUND"), let cut = line.range(of: ": ", options: .backwards) else { return nil }
          let name = line[cut.upperBound...].dropLast(6)
          guard line.hasPrefix("/"), !name.isEmpty else { return nil }
@@ -5398,10 +5553,10 @@ index 4868a5c..d151f26 100644
  
 diff --git a/BrisaCore/Sources/BrisaCore/Meaning.swift b/BrisaCore/Sources/BrisaCore/Meaning.swift
 new file mode 100644
-index 0000000..5b25554
+index 0000000..28b0b62
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/Meaning.swift
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,131 @@
 +import Foundation
 +
 +/// The kind of damage, from the family of the malware or from what the file does.
@@ -5410,7 +5565,7 @@ index 0000000..5b25554
 +    /// The harmless file that every scanner recognizes.
 +    case sample
 +    /// Things that are not malware, and deserve a look all the same.
-+    case unsigned, changed, revoked, startup, setting, running
++    case unsigned, changed, revoked, startup, setting, running, leftover
 +
 +    /// Families whose behavior is public. The names of Apple are kept beside the finding, for whoever wants to read more.
 +    private static let families: [(Harm, [String])] = [
@@ -5479,6 +5634,7 @@ index 0000000..5b25554
 +        case .startup: "A program that opens by itself."
 +        case .setting: "A setting of this Mac that programs also use to hide or to stay."
 +        case .running: "A program that is open now."
++        case .leftover: "What stayed behind when a program was removed."
 +        }
 +    }
 +
@@ -5491,6 +5647,7 @@ index 0000000..5b25554
 +        case (.brisa, .malware): "Almost sure. Honest programs do not do these things together."
 +        case (_, .malware): "Almost sure. Everything about it points to malware."
 +        case (_, .suspicious): "Not sure. It may be honest, and you are the one who can tell."
++        case (_, .notice) where harm == .leftover: "Sure. The file it opens is not there."
 +        case (_, .notice): "It is probably fine. It is here so that you know."
 +        }
 +    }
@@ -5512,6 +5669,7 @@ index 0000000..5b25554
 +        case .startup: "Work in the background every day without you noticing."
 +        case .setting: "Change where the internet takes you, or what opens with the Mac."
 +        case .running: "Work without being seen."
++        case .leftover: "Nothing. macOS tries to open it and finds nothing."
 +        }
 +    }
 +
@@ -5525,6 +5683,7 @@ index 0000000..5b25554
 +        case (.suspicious, .setting): "If you do not know why it is there, take it out. If you put it there, tell Brisa that you trust it."
 +        case (.suspicious, .running): "If you do not know it, stop it in Processes and make a scan."
 +        case (.suspicious, _): "If you do not remember it, put it in quarantine. You can give it back. If you know it, tell Brisa that you trust it."
++        case (.notice, .leftover): "Nothing, or move it to the Trash."
 +        case (.notice, _): "Nothing, if you know what it is."
 +        }
 +    }
@@ -5689,10 +5848,10 @@ index 0533156..ae4b670 100644
  
 diff --git a/BrisaCore/Sources/BrisaCore/Residents.swift b/BrisaCore/Sources/BrisaCore/Residents.swift
 new file mode 100644
-index 0000000..9002108
+index 0000000..7a4ca06
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/Residents.swift
-@@ -0,0 +1,254 @@
+@@ -0,0 +1,256 @@
 +import Foundation
 +
 +/// Something that opens, runs or acts on this Mac without anybody asking at that moment.
@@ -5828,7 +5987,8 @@ index 0000000..9002108
 +            title = title ?? behavior.name
 +            harm = behavior.harm
 +            certain = certain || behavior.level == .malware
-+            signs += behavior.habits.map(\.text)
++            // What it does says more than where it lives.
++            signs = behavior.habits.map(\.text) + signs
 +            weight += behavior.level == .malware ? 6 : 3
 +        }
 +        let signed: Bool =
@@ -5871,6 +6031,7 @@ index 0000000..9002108
 +            level = .notice
 +            maker = .gone
 +            signs = ["Its program is no longer on this Mac"]
++            harm = .leftover
 +        }
 +        if tenant?.exists == false { maker = .gone }
 +        let finding = level.map { level -> Finding in
@@ -6185,10 +6346,10 @@ index 0000000..f0b778c
 +}
 diff --git a/BrisaCore/Tests/BrisaCoreTests/ProtectionTests.swift b/BrisaCore/Tests/BrisaCoreTests/ProtectionTests.swift
 new file mode 100644
-index 0000000..4709261
+index 0000000..7fa7944
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/ProtectionTests.swift
-@@ -0,0 +1,327 @@
+@@ -0,0 +1,340 @@
 +import CSQLite
 +import XCTest
 +
@@ -6480,6 +6641,19 @@ index 0000000..4709261
 +        XCTAssertEqual(try f.fm.contentsOfDirectory(atPath: f.folder), ["a b.db"], "Nothing is written beside it")
 +    }
 +
++    /// An expression with a quote inside, in a rule that is left out, took with it the rules that came after. Without a word.
++    func testARuleThatIsLeftOutTakesNoOtherWithIt() {
++        let rules = MalwareRules(
++            #"""
++            rule One { strings: $a = /a.*\"b{1,}/ condition: $a }
++            rule Two { strings: $a = "two words" condition: $a }
++            rule Three { strings: $a = "\"}" condition: $a and later.kind }
++            rule Four { condition: filesize > 2 }
++            """#)
++        XCTAssertEqual(rules.left, ["One", "Three"])
++        XCTAssertEqual(rules.rules.map(\.name), ["Two", "Four"])
++    }
++
 +    // MARK: The five rules that were left out
 +
 +    func testLoopsPlacesAndExpressions() {
@@ -6649,10 +6823,10 @@ index 0000000..b95e170
 +    }
 +}
 diff --git a/BrisaTests/SecurityTests.swift b/BrisaTests/SecurityTests.swift
-index 2015270..c2894fc 100644
+index 2015270..1b4d123 100644
 --- a/BrisaTests/SecurityTests.swift
 +++ b/BrisaTests/SecurityTests.swift
-@@ -1,4 +1,343 @@
+@@ -1,4 +1,349 @@
 +import BrisaCore
 +import Darwin
 +import SwiftUI
@@ -6684,7 +6858,8 @@ index 2015270..c2894fc 100644
 +    func testEverythingAppleKeepsIsUsed() throws {
 +        let library = try XCTUnwrap(Guardian.load())
 +        print("Library: \(library.count) rules, \(library.left) left out (\(library.list.left) of the older list), \(library.list.written) from the older list, \(library.list.teams.count) makers, \(library.list.programs.count) programs, \(library.list.extensions.count) extensions, version \(library.version ?? "?")")
-+        XCTAssertEqual(library.rules.skipped, 0, "Every rule is understood")
++        print("Library: left out \(library.rules.left)")
++        XCTAssertEqual(library.rules.left, [], "Every rule is understood")
 +        XCTAssertGreaterThan(library.list.written, 40)
 +        XCTAssertGreaterThan(library.list.teams.count, 50)
 +        XCTAssertGreaterThan(library.list.programs.count, 100)
@@ -6698,8 +6873,12 @@ index 2015270..c2894fc 100644
 +        if FileManager.default.fileExists(atPath: "/Applications/Firefox.app") {
 +            XCTAssertEqual(SignatureCheck.identity("/Applications/Firefox.app").maker, .known("Mozilla Corporation"))
 +        }
-+        // This app is signed on this Mac, without a name.
-+        XCTAssertEqual(SignatureCheck.identity(Bundle.main.bundlePath).maker, .nobody)
++        // Signed on this Mac, without a name.
++        let f = try Fixture()
++        defer { f.clean() }
++        try f.fm.copyItem(atPath: "/bin/echo", toPath: f.folder + "/echo")
++        XCTAssertEqual(Command.wait("/usr/bin/codesign", ["-f", "-s", "-", f.folder + "/echo"]).status, 0)
++        XCTAssertEqual(SignatureCheck.identity(f.folder + "/echo"), SignatureCheck.Identity(verdict: .nameless, maker: .nobody))
 +        XCTAssertEqual(SignatureCheck.finding("/x/A.app", .nameless)?.level, .notice)
 +        XCTAssertEqual(SignatureCheck.finding("/x/A.app", .revoked)?.level, .malware)
 +    }
@@ -6745,7 +6924,8 @@ index 2015270..c2894fc 100644
 +        XCTAssertEqual(report.findings.map(\.name), ["Password stealer"])
 +        XCTAssertEqual((report.findings[0].path as NSString).lastPathComponent, "four.tgz")
 +        XCTAssertTrue(report.findings[0].reason.contains("in2.tgz, in1.tgz, in0.tgz, x.sh"), report.findings[0].reason)
-+        XCTAssertEqual(report.count.unread, 1, "The fifth level is told")
++        XCTAssertEqual(report.count.unread, 1)
++        XCTAssertTrue(report.count.closed[0].contains("in0.tgz"), "The fifth level is told")
 +        // A name that lies, a kind that nothing opens here, and an archive of a million empty places.
 +        try f.fm.removeItem(atPath: f.folder + "/in/five.tgz")
 +        try f.fm.moveItem(atPath: f.folder + "/in/four.tgz", toPath: f.folder + "/in/four")
@@ -6753,8 +6933,8 @@ index 2015270..c2894fc 100644
 +        let bomb = await Command.run("/bin/sh", ["-c", "cd '\(f.folder)' && /usr/bin/truncate -s 9000000000 big 2>/dev/null || /usr/sbin/mkfile -n 9000m big; /usr/bin/bsdtar -czf in/bomb.tgz big; rm big"])
 +        XCTAssertEqual(bomb.status, 0, bomb.error)
 +        let second = await Examiner(library).run(Examiner.Order(roots: [f.folder + "/in"], parcels: [f.folder + "/in"], everything: true, fresh: true))
-+        XCTAssertEqual(second.opened, 0 + 0)
-+        XCTAssertEqual(second.count.unread, 2)
++        XCTAssertEqual(second.opened, 4, "The one with a name that says nothing, with everything inside")
++        XCTAssertEqual(second.count.closed.map { ($0 as NSString).lastPathComponent }.sorted(), ["Xcode.xip", "bomb.tgz"], "What was not read has a name")
 +        XCTAssertEqual(try f.fm.contentsOfDirectory(atPath: f.fm.temporaryDirectory.path).filter { $0.hasPrefix("Brisa-scan-") }, [])
 +    }
 +
@@ -7025,10 +7205,10 @@ index b8330a7..b7a9303 100644
      }
  
 diff --git a/BrisaUITests/SecurityFlowTests.swift b/BrisaUITests/SecurityFlowTests.swift
-index 2df8a6c..a31f8e0 100644
+index 2df8a6c..455bb89 100644
 --- a/BrisaUITests/SecurityFlowTests.swift
 +++ b/BrisaUITests/SecurityFlowTests.swift
-@@ -2,41 +2,148 @@ import XCTest
+@@ -2,41 +2,150 @@ import XCTest
  
  @MainActor
  final class SecurityFlowTests: FlowCase {
@@ -7111,6 +7291,8 @@ index 2df8a6c..a31f8e0 100644
 +        brisa.buttons["Put EICAR test file in quarantine"].click()
 +        XCTAssertTrue(brisa.buttons["security-undo"].waitForExistence(timeout: 10))
 +        XCTAssertFalse(fm.fileExists(atPath: app.path + "/Strange"))
++        XCTAssertEqual(text(brisa.staticTexts["security-title"]), "Taken care of")
++        brisa.buttons["security-closed"].click()
          sleep(1)
 +        capture(brisa, "63-security-quarantined")
 +        brisa.buttons["security-undo"].click()
@@ -7173,7 +7355,7 @@ index 2df8a6c..a31f8e0 100644
 +        try furnish(home, threats: true)
 +        let brisa = launch(home)
 +        brisa.buttons["nav-shield"].click()
-+        pane(brisa, "Opens alone")
++        pane(brisa, "Opens by itself")
 +        XCTAssertTrue(brisa.staticTexts["startup-title"].waitForExistence(timeout: 20))
 +        sleep(1)
 +        XCTAssertEqual(text(brisa.staticTexts["startup-title"]), "3 things to look at")
