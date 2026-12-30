@@ -1,5 +1,5 @@
 diff --git a/Brisa/App/BrisaApp.swift b/Brisa/App/BrisaApp.swift
-index 2aa196b..f548f62 100644
+index 2aa196b..473e3cc 100644
 --- a/Brisa/App/BrisaApp.swift
 +++ b/Brisa/App/BrisaApp.swift
 @@ -38,6 +38,7 @@ enum Destination: String, CaseIterable, Identifiable {
@@ -10,14 +10,6 @@ index 2aa196b..f548f62 100644
      /// The sheet with what Brisa may do on this Mac.
      var permissions = false
      var previous: [Destination] = []
-@@ -301,6 +302,7 @@ private struct WorkFeedback: ViewModifier {
-     func body(content: Content) -> some View {
-         content
-             .onChange(of: guardian.busy) { _, busy in
-+                guard !guardian.unattended else { return }
-                 let end: Cue = guardian.stopped ? .stop : guardian.findings.isEmpty ? .scanDone : .notice
-                 Soundboard.shared.play(busy ? .scanStart : end)
-             }
 diff --git a/Brisa/App/Engine.swift b/Brisa/App/Engine.swift
 index 74eee08..6b0b292 100644
 --- a/Brisa/App/Engine.swift
@@ -32,10 +24,10 @@ index 74eee08..6b0b292 100644
  
      /// The number in the menu bar is a setting, so it follows the settings.
 diff --git a/Brisa/Features/Security/SecurityParts.swift b/Brisa/Features/Security/SecurityParts.swift
-index e73a2a8..04cf286 100644
+index e73a2a8..03da0b9 100644
 --- a/Brisa/Features/Security/SecurityParts.swift
 +++ b/Brisa/Features/Security/SecurityParts.swift
-@@ -1,2 +1,617 @@
+@@ -1,2 +1,635 @@
  import BrisaCore
  import SwiftUI
 +
@@ -184,8 +176,17 @@ index e73a2a8..04cf286 100644
 +                    }
 +                }.accessibilityElement(children: .combine)
 +            }
++            if movable, let warning = Self.warning(finding, guardian) {
++                Note(warning, symbol: "macwindow", tint: finding.level.color).accessibilityIdentifier("case-open")
++            }
 +            actions
 +        }.padding(.leading, 44).padding(.trailing, 14).padding(.top, 2).padding(.bottom, 16)
++    }
++
++    /// What will happen to an app that is open.
++    static func warning(_ finding: Finding, _ guardian: Guardian) -> String? {
++        guard let name = guardian.running(finding) else { return nil }
++        return finding.level == .malware ? "“\(name)” is open. Brisa ends it at once." : "“\(name)” is open. Brisa asks it to quit first."
 +    }
 +
 +    private func answer(_ title: String, _ text: String) -> some View {
@@ -294,8 +295,10 @@ index e73a2a8..04cf286 100644
 +
 +struct LiveCard: View {
 +    @Environment(Sentinel.self) private var sentinel
++    private var working: Bool { sentinel.on && sentinel.trouble == nil }
 +    private var text: String {
 +        guard sentinel.on else { return "Nothing is checked until you ask. macOS goes on with its own protection." }
++        if let trouble = sentinel.trouble { return trouble + " Nothing is being checked now." }
 +        if let current = sentinel.current { return "Checking \(current)" }
 +        return sentinel.wide
 +            ? "Checks downloads, the Desktop, new apps and what starts to open by itself." : "Checks new apps and what starts to open by itself."
@@ -303,23 +306,24 @@ index e73a2a8..04cf286 100644
 +    var body: some View {
 +        VStack(alignment: .leading, spacing: 0) {
 +            HStack(spacing: 20) {
-+                LiveWind(on: sentinel.on, pulse: sentinel.checked).frame(width: 118, height: 66)
++                LiveWind(on: working, pulse: sentinel.checked).frame(width: 118, height: 66)
 +                VStack(alignment: .leading, spacing: 5) {
 +                    HStack(spacing: 10) {
 +                        Text("Live protection").font(Face.display(21))
-+                        Text(sentinel.on ? "On" : "Off").font(Face.text(13, .bold)).foregroundStyle(sentinel.on ? Ink.mint : Ink.gold).steady()
++                        Text(working ? "On" : sentinel.on ? "Not working" : "Off").font(Face.text(13, .bold)).foregroundStyle(working ? Ink.mint : Ink.gold).steady()
 +                            .accessibilityIdentifier("live-state")
 +                    }
 +                    Text(text).secondaryText(13).lineLimit(2).truncationMode(.middle)
 +                }
 +                Spacer(minLength: 8)
-+                if sentinel.on && sentinel.checked > 0 {
++                if sentinel.trouble != nil { Button("Try again") { sentinel.retry() }.buttonStyle(ActionStyle()).accessibilityIdentifier("live-retry") }
++                if working && sentinel.checked > 0 {
 +                    Fact("Today", sentinel.checked == 1 ? "1 checked" : "\(Fmt.count(sentinel.checked)) checked", tint: Ink.mint)
 +                }
 +                Button(sentinel.on ? "Turn off" : "Turn on") { sentinel.turn(!sentinel.on) }
 +                    .buttonStyle(ActionStyle(primary: !sentinel.on)).accessibilityIdentifier("live-switch")
 +            }.padding(.horizontal, 20).frame(height: 104)
-+            if sentinel.on && !sentinel.wide { more }
++            if working && !sentinel.wide { more }
 +        }.card()
 +    }
 +
@@ -392,7 +396,13 @@ index e73a2a8..04cf286 100644
 +
 +    private var title: String {
 +        if serious > 0 { return serious == 1 ? "1 thing to look at" : "\(serious) things to look at" }
-+        return "Nothing out of place"
++        // What nobody read is not in place, and not out of it.
++        return startup.closed.contains { $0 != Startup.loginItems } ? "Nothing odd in what was read" : "Nothing out of place"
++    }
++    private var closed: String {
++        let names = startup.closed.map { Fmt.path($0, home: guardian.home) }
++        let more = names.count > 3 ? " and \(names.count - 3) more" : ""
++        return "Not read: \(names.prefix(3).joined(separator: ", "))\(more). macOS or the administrator keeps it closed."
 +    }
 +    private var scope: String {
 +        var text = Fmt.items(startup.residents.count) + (startup.residents.count == 1 ? " that opens by itself" : " that open by themselves")
@@ -416,7 +426,7 @@ index e73a2a8..04cf286 100644
 +                        .buttonStyle(ActionStyle())
 +                }.padding(.top, 4)
 +                if !startup.closed.isEmpty {
-+                    Note("Not seen: \(startup.closed.joined(separator: ", ").lowercased()). macOS shows it only with full access.", symbol: "hand.raised", tint: Ink.gold)
++                    Note(closed, symbol: "hand.raised", tint: Ink.gold).help(startup.closed.joined(separator: "\n"))
 +                }
 +                ScrollView {
 +                    VStack(alignment: .leading, spacing: 18) {
@@ -456,7 +466,7 @@ index e73a2a8..04cf286 100644
 +            case .nobody: (item.script ? "A script" : "Not signed", Ink.muted)
 +            case .gone: ("Its program is gone", Ink.muted)
 +            case .changed, .revoked: ("Changed", Ink.gold)
-+            case .unknown: ("Runs a command", Ink.muted)
++            case .unknown: (startup.closed.contains(item.program ?? "") ? "Not read" : "Runs a command", Ink.muted)
 +            }
 +        return HStack(spacing: 12) {
 +            Circle().fill(item.off ? Ink.raised : color).frame(width: 8, height: 8)
@@ -654,10 +664,10 @@ index e73a2a8..04cf286 100644
 +    }
 +}
 diff --git a/Brisa/Features/Security/SecurityView.swift b/Brisa/Features/Security/SecurityView.swift
-index d49798f..d42f8f3 100644
+index d49798f..62deb7c 100644
 --- a/Brisa/Features/Security/SecurityView.swift
 +++ b/Brisa/Features/Security/SecurityView.swift
-@@ -14,42 +14,64 @@ struct CheckButton: View {
+@@ -14,42 +14,65 @@ struct CheckButton: View {
      }
  }
  
@@ -694,6 +704,7 @@ index d49798f..d42f8f3 100644
              if let problem = guardian.problem {
                  Note(problem, symbol: "exclamationmark.triangle", tint: Ink.coral)
              }
++            if let asking = guardian.asking { Note("Asking “\(asking)” to quit…", symbol: "clock", tint: Ink.gold) }
 +            if let done = guardian.done { DoneNote(done: done) }
              if guardian.busy {
                  progress.entrance()
@@ -727,7 +738,12 @@ index d49798f..d42f8f3 100644
          }
          .dropDestination(for: URL.self) { urls, _ in
              guard !guardian.busy else { return false }
-@@ -72,13 +94,17 @@ struct SecurityView: View {
+@@ -68,17 +91,21 @@ struct SecurityView: View {
+         } message: { finding in
+             Text(
+                 Fmt.path(Guardian.target(finding), home: library.home) + "\n\nIt stays in the Trash until you empty it."
+-                    + (finding.path.contains("/Library/Launch") ? " Restart the Mac to end what it already opened." : ""))
++                    + (CaseRow.warning(finding, guardian).map { " " + $0 } ?? ""))
          }
      }
  
@@ -748,7 +764,7 @@ index d49798f..d42f8f3 100644
          text += guardian.clam == nil ? "With ClamAV installed, chosen items are checked by it too. " : "ClamAV also checks the items you choose. "
          return text + "Nothing leaves the Mac. Pictures, video and large documents are left out of a wide scan. A clean result means that nothing known was found, not that the Mac is proven safe."
      }
-@@ -88,32 +114,56 @@ struct SecurityView: View {
+@@ -88,32 +115,56 @@ struct SecurityView: View {
      private var start: some View {
          ScrollView {
              VStack(alignment: .leading, spacing: 16) {
@@ -814,7 +830,7 @@ index d49798f..d42f8f3 100644
      private func card(_ symbol: String, _ title: String, _ text: String, _ id: String, _ run: @escaping () -> Void) -> some View {
          ChoiceCard(symbol: symbol, title: title, text: text, active: false, choose: run)
              .accessibilityIdentifier("scan-malware-" + id)
-@@ -121,18 +171,18 @@ struct SecurityView: View {
+@@ -121,18 +172,18 @@ struct SecurityView: View {
  
      /// The doors that macOS itself keeps. Brisa only reads them.
      private var protections: some View {
@@ -839,7 +855,7 @@ index d49798f..d42f8f3 100644
      }
  
      private func cell(_ shield: Shield) -> some View {
-@@ -140,70 +190,15 @@ struct SecurityView: View {
+@@ -140,70 +191,15 @@ struct SecurityView: View {
          let color: Color = on == nil ? Ink.muted : on == true ? Ink.mint : Ink.gold
          let word = on == nil ? "Unknown" : on == true ? "On" : "Off"
          return HStack(spacing: 10) {
@@ -915,7 +931,7 @@ index d49798f..d42f8f3 100644
      // MARK: While it runs
  
      private var progress: some View {
-@@ -220,7 +215,7 @@ struct SecurityView: View {
+@@ -220,7 +216,7 @@ struct SecurityView: View {
                          "Time",
                          Duration.seconds(max(0, Int(clock.date.timeIntervalSince(guardian.started)))).formatted(.time(pattern: .minuteSecond)))
                  }
@@ -924,7 +940,7 @@ index d49798f..d42f8f3 100644
              }.padding(.top, 18)
              Text(count.path.isEmpty ? " " : Fmt.path(count.path, home: library.home)).secondaryText(12).lineLimit(1)
                  .truncationMode(.middle).frame(maxWidth: 440).padding(.top, 10)
-@@ -232,19 +227,26 @@ struct SecurityView: View {
+@@ -232,19 +228,26 @@ struct SecurityView: View {
  
      // MARK: After
  
@@ -956,7 +972,7 @@ index d49798f..d42f8f3 100644
          if guardian.signed > 0 && guardian.untold == 0 {
              parts.append(guardian.signed == 1 ? "The app is signed." : "The \(Fmt.count(guardian.signed)) apps are signed.")
          } else if guardian.untold > 0 {
-@@ -254,55 +256,63 @@ struct SecurityView: View {
+@@ -254,34 +257,36 @@ struct SecurityView: View {
          return parts.joined(separator: " ")
      }
  
@@ -1015,13 +1031,7 @@ index d49798f..d42f8f3 100644
                  }
              }.lineLimit(1).padding(.top, 6)
              if guardian.partial {
-                 HStack(spacing: 10) {
--                    Note("Mail, Messages, Photos and data of other apps were left out. macOS only shows them with full access.", symbol: "hand.raised", tint: Ink.gold)
-+                    Note(
-+                        guardian.mode == .quick
-+                            ? "Downloads and the Desktop were left out. macOS opens them to Brisa only after you allow it."
-+                            : "Mail, Messages, Photos and data of other apps were left out. macOS only shows them with full access.", symbol: "hand.raised",
-+                        tint: Ink.gold)
+@@ -290,19 +295,21 @@ struct SecurityView: View {
                      Button("Give more access") { router.permissions = true }.buttonStyle(LinkStyle())
                  }
              }
@@ -1052,7 +1062,7 @@ index d49798f..d42f8f3 100644
                  Spacer()
                  Button("Done") { guardian.reset() }.buttonStyle(ActionStyle(primary: true))
                      .accessibilityIdentifier("security-done")
-@@ -310,6 +320,18 @@ struct SecurityView: View {
+@@ -310,6 +317,18 @@ struct SecurityView: View {
          }
      }
  
@@ -1071,7 +1081,7 @@ index d49798f..d42f8f3 100644
      private var place: String {
          switch guardian.mode {
          case .quick: "Quick scan"
-@@ -323,27 +345,6 @@ struct SecurityView: View {
+@@ -323,27 +342,6 @@ struct SecurityView: View {
          let name = (first as NSString).lastPathComponent
          return guardian.targets.count > 1 ? "\(name) and \(guardian.targets.count - 1) more" : name
      }
@@ -1100,10 +1110,10 @@ index d49798f..d42f8f3 100644
  
  extension Shield {
 diff --git a/Brisa/Services/Guardian.swift b/Brisa/Services/Guardian.swift
-index 3778cd4..d50bce7 100644
+index 3778cd4..7950358 100644
 --- a/Brisa/Services/Guardian.swift
 +++ b/Brisa/Services/Guardian.swift
-@@ -5,75 +5,711 @@ import Observation
+@@ -5,70 +5,718 @@ import Observation
  import Security
  import os
  
@@ -1229,7 +1239,7 @@ index 3778cd4..d50bce7 100644
 +            if parts.count > 2, let seconds = Int64(parts[1], radix: 16), seconds > 0 {
 +                lines.append("Arrived on \(Fmt.date(Date(timeIntervalSince1970: Double(seconds))))" + (parts[2].isEmpty ? "" : " with \(parts[2])"))
 +            }
-         }
++        }
 +        return lines
 +    }
 +
@@ -1239,11 +1249,9 @@ index 3778cd4..d50bce7 100644
 +        var data = Data(count: size)
 +        let got = data.withUnsafeMutableBytes { getxattr(path, name, $0.baseAddress, size, 0, XATTR_NOFOLLOW) }
 +        return got == size ? data : nil
-     }
- }
- 
--/// Looks for known malware with the rules Apple keeps on this Mac, checks who signed each app and, when the person has
--/// it, asks ClamAV too. It only reads, sends nothing, and moves nothing by itself.
++    }
++}
++
 +/// What Brisa knows about malware, from Apple and from its own rules.
 +struct Library: Sendable {
 +    let rules: MalwareRules
@@ -1256,8 +1264,8 @@ index 3778cd4..d50bce7 100644
 +    let left: Int
 +
 +    /// macOS keeps two copies and updates the first one more often.
-+    static func load(_ known: Library? = nil) -> Library? {
-+        let bundles = ["/private/var/protected/xprotect/XProtect.bundle", "/Library/Apple/System/Library/CoreServices/XProtect.bundle"]
++    static let places = ["/private/var/protected/xprotect/XProtect.bundle", "/Library/Apple/System/Library/CoreServices/XProtect.bundle"]
++    static func load(_ known: Library? = nil, from bundles: [String] = places) -> Library? {
 +        for bundle in bundles {
 +            let folder = bundle + "/Contents/Resources"
 +            let path = folder + "/XProtect.yara"
@@ -1733,39 +1741,53 @@ index 3778cd4..d50bce7 100644
 +
 +    /// What makes a finding the same as before: what was seen and what the file has now.
 +    static func mark(_ finding: Finding) -> String? {
-+        var text = Data((finding.evidence.filter { !$0.hasPrefix("Arrived on") } + [finding.name]).joined(separator: "\n").utf8)
-+        guard finding.path.hasPrefix("/") else { return digest(.sha256, text) }
-+        var files = [finding.path]
-+        if finding.path.hasSuffix(".app") {
-+            let programs = (try? FileManager.default.contentsOfDirectory(atPath: finding.path + "/Contents/MacOS"))?.sorted() ?? []
-+            files = [finding.path + "/Contents/Info.plist"] + programs.prefix(20).map { finding.path + "/Contents/MacOS/" + $0 }
-+        }
-+        for file in files {
-+            guard let handle = FileHandle(forReadingAtPath: file) else { continue }
-+            defer { try? handle.close() }
-+            var hash = SHA256()
-+            var bytes = 0
-+            while let part = try? handle.read(upToCount: 4_000_000), !part.isEmpty {
-+                hash.update(data: part)
-+                bytes += part.count
-+                if bytes > 2_000_000_000 { return nil }
++        // Where it came from is not what it is.
++        let seen = finding.evidence.filter { line in !["Arrived on", "Came from"].contains(where: line.hasPrefix) }
++        var hash = SHA256()
++        hash.update(data: Data((seen + [finding.name]).joined(separator: "\n").utf8))
++        guard finding.path.hasPrefix("/") else { return text(hash.finalize()) }
++        var info = stat()
++        guard lstat(finding.path, &info) == 0 else { return nil }
++        var files = [""]
++        if info.st_mode & S_IFMT == S_IFDIR {
++            // An app, a plug-in or a driver is all of its files. One that changes makes another thing.
++            guard let list = FileManager.default.enumerator(atPath: finding.path) else { return nil }
++            files = []
++            while let name = list.nextObject() as? String {
++                files.append("/" + name)
++                if files.count > 200_000 { return nil }
 +            }
-+            text.append(contentsOf: hash.finalize())
++            files.sort()
 +        }
-+        return digest(.sha256, text)
++        var bytes: Int64 = 0
++        for file in files {
++            let path = finding.path + file
++            guard lstat(path, &info) == 0 else { return nil }
++            hash.update(data: Data("\n\(file)\n\(info.st_mode)\n".utf8))
++            switch info.st_mode & S_IFMT {
++            case S_IFREG:
++                bytes += info.st_size
++                // What cannot be read whole cannot be known again.
++                guard bytes < 6_000_000_000, let handle = FileHandle(forReadingAtPath: path) else { return nil }
++                defer { try? handle.close() }
++                do { while let part = try handle.read(upToCount: 4_000_000), !part.isEmpty { hash.update(data: part) } } catch { return nil }
++            case S_IFLNK: hash.update(data: Data(((try? FileManager.default.destinationOfSymbolicLink(atPath: path)) ?? "").utf8))
++            default: break
++            }
++        }
++        return text(hash.finalize())
 +    }
-+    private static func digest(_ kind: MalwareRules.Digest, _ data: Data) -> String { data.withUnsafeBytes { digest(kind, $0) } }
++    private static func text(_ bytes: some Sequence<UInt8>) -> String {
++        let digits = Array("0123456789abcdef")
++        var result = ""
++        for byte in bytes {
++            result.append(digits[Int(byte >> 4)])
++            result.append(digits[Int(byte & 15)])
++        }
++        return result
++    }
 +
 +    static func digest(_ kind: MalwareRules.Digest, _ data: UnsafeRawBufferPointer) -> String {
-+        func text(_ bytes: some Sequence<UInt8>) -> String {
-+            let digits = Array("0123456789abcdef")
-+            var result = ""
-+            for byte in bytes {
-+                result.append(digits[Int(byte >> 4)])
-+                result.append(digits[Int(byte & 15)])
-+            }
-+            return result
-+        }
 +        switch kind {
 +        case .sha1:
 +            var hash = Insecure.SHA1()
@@ -1775,8 +1797,8 @@ index 3778cd4..d50bce7 100644
 +            var hash = SHA256()
 +            hash.update(bufferPointer: data)
 +            return text(hash.finalize())
-+        }
-+    }
+         }
+     }
 +
 +    // MARK: ClamAV
 +
@@ -1788,8 +1810,10 @@ index 3778cd4..d50bce7 100644
 +        add(answer.out.split(separator: "\n").compactMap { ClamAV.finding(String($0)) })
 +        return true
 +    }
-+}
-+
+ }
+ 
+-/// Looks for known malware with the rules Apple keeps on this Mac, checks who signed each app and, when the person has
+-/// it, asks ClamAV too. It only reads, sends nothing, and moves nothing by itself.
 +// MARK: The screen
 +
 +/// Looks for malware with what Apple keeps on this Mac and with the rules of Brisa, checks who made each app and what opens
@@ -1838,14 +1862,7 @@ index 3778cd4..d50bce7 100644
  
      private(set) var busy = false
      private(set) var stopping = false
-     private(set) var stopped = false
-     private(set) var mode = Mode.quick
-+    /// Nobody asked for this scan now, so it makes no sound.
-+    private(set) var unattended = false
-     private(set) var targets = [String]()
-     private(set) var count = ScanCount()
-     private(set) var stage = ""
-@@ -84,18 +720,27 @@ enum SignatureCheck {
+@@ -84,26 +732,45 @@ enum SignatureCheck {
      /// Folders macOS would ask about one by one were left out, because full access is off.
      private(set) var partial = false
      private(set) var opened = 0
@@ -1859,8 +1876,19 @@ index 3778cd4..d50bce7 100644
      private(set) var shields = [Shield: Bool]()
 +    /// Something is moving to or from the quarantine.
 +    private(set) var moving = false
++    /// An app that was asked to quit and did not answer yet.
++    private(set) var asking: String?
      var problem: String?
 +    var done: Done?
++
++    let home: String
++    let isolated: Bool
++    private let bundles: [String]
++    private let locker: Locker
++    private var examiner: Examiner?
++    private var preparing: Task<Void, Never>?
++    /// The live protection uses it to close what it left open, when Brisa quits.
++    var others = [Examiner]()
  
 -    private let home: String
 -    private let isolated: Bool
@@ -1868,29 +1896,27 @@ index 3778cd4..d50bce7 100644
 -    private var tool: Task<Command.Answer, Never>?
 -    /// Folders in use now, to close and delete them even when Brisa quits in the middle.
 -    private var folders = [String]()
-+    let home: String
-+    let isolated: Bool
-+    private let locker: Locker
-+    private var examiner: Examiner?
-+    private var preparing: Task<Void, Never>?
-+    /// The live protection uses it to close what it left open, when Brisa quits.
-+    var others = [Examiner]()
-+
 +    private var folder: String { home + "/Library/Application Support/Brisa/Security" }
  
-     init(home: String? = nil) {
+-    init(home: String? = nil) {
++    /// - Parameter bundles: where the rules of Apple are.
++    init(home: String? = nil, bundles: [String] = Library.places) {
++        self.bundles = bundles
          var folder = home
-@@ -104,6 +749,9 @@ enum SignatureCheck {
+         #if DEBUG
+             folder = folder ?? ProcessInfo.processInfo.environment["BRISA_TEST_HOME"]
          #endif
          isolated = folder != nil
          self.home = folder ?? FileManager.default.homeDirectoryForCurrentUser.path
-+        locker = Locker(self.home + "/Library/Application Support/Brisa/Security/Quarantine")
++        locker = Locker(
++            self.home + "/Library/Application Support/Brisa/Security/Quarantine", shared: isolated ? nil : Locker.system, home: self.home,
++            own: Bundle.main.bundleURL.path)
 +        startup = Startup(home: self.home, isolated: isolated)
 +        ledger = Ledger.load(self.home + "/Library/Application Support/Brisa/Security/ledger.json")
          if !isolated, let data = UserDefaults.standard.data(forKey: Self.key) {
              last = try? JSONDecoder().decode(Last.self, from: data)
          }
-@@ -111,53 +759,44 @@ enum SignatureCheck {
+@@ -111,53 +778,54 @@ enum SignatureCheck {
  
      // MARK: What it knows
  
@@ -1930,10 +1956,16 @@ index 3778cd4..d50bce7 100644
 -        let base = fm.temporaryDirectory.path
 -        for name in (try? fm.contentsOfDirectory(atPath: base)) ?? [] where name.hasPrefix("Brisa-scan-") {
 -            erase(base + "/" + name)
--        }
 +    private func read(again: Bool, quiet: Bool) async {
 +        await equip()
 +        await startup.refresh(library?.list, again: again, quiet: quiet) { [ledger] in ledger.trusts($0, mark: Examiner.mark) }
++        // What opened alone and was solved in its own place, as a line taken out of a file, no longer waits.
++        let still = Set(startup.findings.map(\.id))
++        let solved = ledger.waiting.filter { $0.source == .startup && !still.contains($0.id) }
++        if !solved.isEmpty {
++            ledger.waiting.removeAll(where: solved.contains)
++            save()
+         }
 +        loaded = true
      }
  
@@ -1954,10 +1986,13 @@ index 3778cd4..d50bce7 100644
 +        // Brisa stays open for weeks. The rules are read again when macOS updates them.
 +        let known = library
 +        let first = known == nil && !loaded
-+        let locker = locker
++        let (locker, bundles) = (locker, bundles)
 +        let (library, clam, kept) = await Task.detached(priority: .userInitiated) {
-+            if first { Examiner.sweep() }
-+            return (Library.load(known), ClamAV.places.first { FileManager.default.isExecutableFile(atPath: $0) }, locker.list())
++            if first {
++                Examiner.sweep()
++                locker.mend()
++            }
++            return (Library.load(known, from: bundles), ClamAV.places.first { FileManager.default.isExecutableFile(atPath: $0) }, locker.list())
 +        }.value
 +        self.library = library
 +        self.clam = clam
@@ -1974,7 +2009,7 @@ index 3778cd4..d50bce7 100644
      }
  
      /// Asks each tool of macOS whether its protection is on. None of them needs a password.
-@@ -178,66 +817,41 @@ enum SignatureCheck {
+@@ -178,66 +846,73 @@ enum SignatureCheck {
          } else {
              lines.append("No malware scan yet")
          }
@@ -2021,14 +2056,45 @@ index 3778cd4..d50bce7 100644
 -                let verdict = SignatureCheck.verdict(program)
 -                return OpenerState(opener: opener, signature: verdict == .good ? .signed : verdict == .unsigned ? .unsigned : .unknown)
 -            }
--        }
--    }
 +    func quick() { begin(.quick, .quick, partial: false) { self.usual(personal: true) } }
++
++    /// The quick scan, by schedule. It stays out of the screen, where the person may still have another result to decide, and
++    /// what it finds waits with what arrived. Without anybody in front of the Mac, macOS may not ask anything, so what it
++    /// would ask about stays out and is told, and no image is opened.
++    /// - Returns: what is new, or `nil` when it could not be done.
++    func patrol(personal: Bool) async -> [Finding]? {
++        guard !busy else { return nil }
++        await prepare(again: true, quiet: true)
++        guard let library else { return nil }
++        let began = Date()
++        let memory = await remember(library, again: false)
++        let examiner = Examiner(library, memory: memory, ledger: ledger)
++        others.append(examiner)
++        defer { others.removeAll { $0 === examiner } }
++        var seen = Set<String>()
++        let roots = usual(personal: personal).filter { FileManager.default.fileExists(atPath: $0) && seen.insert($0).inserted }
++        var order = Examiner.Order(roots: roots, skip: [locker.folder], parcels: ["\(home)/Downloads", "\(home)/Desktop"].filter(roots.contains))
++        order.images = false
++        let report = await examiner.run(order)
++        let alone = startup.findings.filter { $0.level != .notice }
++        let all = Self.merge(alone, report.findings)
++        ledger.add(
++            ScanRecord(
++                kind: .scheduled, date: began, seconds: Date().timeIntervalSince(began), count: report.count, findings: all, stopped: examiner.stopped, partial: !personal))
++        let known = Set(ledger.waiting.map(\.id))
++        let serious = all.filter { $0.level != .notice }
++        ledger.waiting = Array(Self.merge(ledger.waiting, serious).prefix(50))
++        save()
++        if !examiner.stopped {
++            last = Last(date: Date(), found: Self.cases(serious).count, full: false)
++            store()
+         }
++        keep(memory, whole: false)
++        return serious.filter { !known.contains($0.id) }
+     }
  
 -    // MARK: Scan
-+    /// Without anybody in front of the Mac, macOS may not ask anything: what it would ask about stays out, and is told.
-+    func scheduled(personal: Bool) { begin(.quick, .scheduled, partial: !personal) { self.usual(personal: personal) } }
- 
+-
 -    func quick() {
 -        begin(.quick) { [self] in
 -            var places: [String] = isolated ? [] : ["/Applications", "/Library/PrivilegedHelperTools"]
@@ -2063,7 +2129,7 @@ index 3778cd4..d50bce7 100644
  
      /// Folders with a permission of their own.
      private nonisolated static func guarded(_ home: String) -> [String] {
-@@ -266,26 +880,26 @@ enum SignatureCheck {
+@@ -266,7 +941,7 @@ enum SignatureCheck {
          if panel.runModal() == .OK { check(panel.urls.map(\.path)) }
      }
  
@@ -2071,9 +2137,8 @@ index 3778cd4..d50bce7 100644
 +    private func begin(_ mode: Mode, _ kind: ScanRecord.Kind, partial: Bool, again: Bool = false, _ places: @escaping @MainActor () -> [String]) {
          guard !busy else { return }
          reset()
-+        unattended = kind == .scheduled
          busy = true
-         self.mode = mode
+@@ -274,18 +949,17 @@ enum SignatureCheck {
          self.partial = partial
          started = Date()
          stage = "Getting ready"
@@ -2090,7 +2155,7 @@ index 3778cd4..d50bce7 100644
 -                // A link the person chose stands for what it shows.
 -                mode == .chosen ? Self.real($0) : $0
 -            }
-+            await prepare(again: true, quiet: kind == .scheduled)
++            await prepare(again: true)
 +            // A link the person chose stands for what it shows.
 +            var seen = Set<String>()
 +            let roots = places().filter { FileManager.default.fileExists(atPath: $0) }.map { mode == .chosen ? Examiner.real($0) : $0 }
@@ -2098,7 +2163,7 @@ index 3778cd4..d50bce7 100644
              targets = roots
              guard !roots.isEmpty else {
                  problem = "It is no longer here."
-@@ -295,234 +909,142 @@ enum SignatureCheck {
+@@ -295,234 +969,145 @@ enum SignatureCheck {
                  problem = "The malware rules of macOS could not be read. Update macOS and try again."
                  return
              }
@@ -2343,9 +2408,9 @@ index 3778cd4..d50bce7 100644
 +    /// What the start screen and the assistant say later.
 +    private func keep() {
 +        last = Last(date: finished ?? Date(), found: Self.cases(findings).count { $0.main.level != .notice }, full: mode == .full)
-+        if !isolated { UserDefaults.standard.set(try? JSONEncoder().encode(last), forKey: Self.key) }
++        store()
      }
- 
+-
 -    /// The parcels of the folders, and how many are too large to open.
 -    private nonisolated static func parcels(_ roots: [String]) -> (list: [(String, Parcel)], closed: Int) {
 -        let fm = FileManager.default
@@ -2372,9 +2437,8 @@ index 3778cd4..d50bce7 100644
 -            while let item = list.nextObject() as? URL { add(item.path) }
 -        }
 -        return (result, closed)
-+    func clearHistory() {
-+        ledger.records = []
-+        save()
++    private func store() {
++        if !isolated { UserDefaults.standard.set(try? JSONEncoder().encode(last), forKey: Self.key) }
      }
  
 -    /// Every app of a folder, at any depth, or the app itself.
@@ -2385,10 +2449,21 @@ index 3778cd4..d50bce7 100644
 -        var result = [String]()
 -        while let item = list.nextObject() as? URL, result.count < 300 { if item.pathExtension == "app" { result.append(item.path) } }
 -        return result
--    }
-+    // MARK: What arrived
++    func clearHistory() {
++        ledger.records = []
++        save()
+     }
  
 -    // MARK: ClamAV
++    // MARK: What arrived
+ 
+-    private func ask(_ program: String, _ roots: [String]) async {
+-        stage = "Asking ClamAV"
+-        let answer = await use(program, ["--recursive", "--infected", "--no-summary", "--"] + roots)
+-        // 0 means clean and 1 means found. With anything else it could not finish.
+-        guard answer.status == 0 || answer.status == 1 else {
+-            if !flag.withLock({ $0 }) { problem = "ClamAV did not finish. Its list of viruses may need an update, with freshclam." }
+-            return
 +    /// From the live protection. What was already waiting is not told again.
 +    /// - Returns: what is new.
 +    func receive(_ found: [Finding], from path: String, count: ScanCount, seconds: Double) -> [Finding] {
@@ -2406,14 +2481,7 @@ index 3778cd4..d50bce7 100644
 +        if !serious.isEmpty || !known.isEmpty { save() }
 +        return new
 +    }
- 
--    private func ask(_ program: String, _ roots: [String]) async {
--        stage = "Asking ClamAV"
--        let answer = await use(program, ["--recursive", "--infected", "--no-summary", "--"] + roots)
--        // 0 means clean and 1 means found. With anything else it could not finish.
--        guard answer.status == 0 || answer.status == 1 else {
--            if !flag.withLock({ $0 }) { problem = "ClamAV did not finish. Its list of viruses may need an update, with freshclam." }
--            return
++
 +    /// What left by itself is no longer waiting.
 +    func tidy() {
 +        // Looking into a personal folder could make macOS ask, when Brisa is not the app that was allowed.
@@ -2440,7 +2508,7 @@ index 3778cd4..d50bce7 100644
      }
  
      func reset() {
-@@ -532,72 +1054,37 @@ enum SignatureCheck {
+@@ -532,72 +1117,37 @@ enum SignatureCheck {
          finished = nil
          stopped = false
          problem = nil
@@ -2472,15 +2540,7 @@ index 3778cd4..d50bce7 100644
 -                else { return [] }
 -                return inside(path, depth - 1)
 -            }
-+    /// Several findings about one app are one thing to decide.
-+    nonisolated static func cases(_ findings: [Finding]) -> [Case] {
-+        var order = [String]()
-+        var groups = [String: [Finding]]()
-+        for finding in findings {
-+            let key = finding.source == .startup ? finding.id : target(finding)
-+            if groups[key] == nil { order.append(key) }
-+            groups[key, default: []].append(finding)
-         }
+-        }
 -        var seen = Set<String>()
 -        return roots.flatMap { root -> [String] in
 -            if root.hasSuffix(".app") { return [root] }
@@ -2496,12 +2556,8 @@ index 3778cd4..d50bce7 100644
 -        return Finding(
 -            path: item.opener.id, name: item.opener.label, level: .suspicious,
 -            reason: hidden ? "Opens by itself, from a folder where apps do not live." : "Opens by itself and is not signed.")
-+        return order.compactMap { key in
-+            guard let all = groups[key]?.sorted(by: { $0.level < $1.level }), let main = all.first else { return nil }
-+            return Case(target: target(main), main: main, others: Array(all.dropFirst()))
-+        }.sorted { $0.main.level == $1.main.level ? $0.target < $1.target : $0.main.level < $1.main.level }
-     }
- 
+-    }
+-
 -    private nonisolated static func digest(_ kind: MalwareRules.Digest, _ data: UnsafeRawBufferPointer) -> String {
 -        func text(_ bytes: some Sequence<UInt8>) -> String {
 -            let digits = Array("0123456789abcdef")
@@ -2521,15 +2577,27 @@ index 3778cd4..d50bce7 100644
 -            var hash = SHA256()
 -            hash.update(bufferPointer: data)
 -            return text(hash.finalize())
--        }
--    }
--
++    /// Several findings about one app are one thing to decide.
++    nonisolated static func cases(_ findings: [Finding]) -> [Case] {
++        var order = [String]()
++        var groups = [String: [Finding]]()
++        for finding in findings {
++            let key = finding.source == .startup ? finding.id : target(finding)
++            if groups[key] == nil { order.append(key) }
++            groups[key, default: []].append(finding)
+         }
++        return order.compactMap { key in
++            guard let all = groups[key]?.sorted(by: { $0.level < $1.level }), let main = all.first else { return nil }
++            return Case(target: target(main), main: main, others: Array(all.dropFirst()))
++        }.sorted { $0.main.level == $1.main.level ? $0.target < $1.target : $0.main.level < $1.main.level }
+     }
+ 
 -    // MARK: After the scan
 -
      /// Taking one file out of an app would only break it, so the whole app goes.
      nonisolated static func target(_ finding: Finding) -> String {
          var path = ""
-@@ -608,17 +1095,47 @@ enum SignatureCheck {
+@@ -608,29 +1158,201 @@ enum SignatureCheck {
          return finding.path
      }
  
@@ -2542,15 +2610,47 @@ index 3778cd4..d50bce7 100644
 +        return Locker.allows(target(finding), home: home, own: Bundle.main.bundleURL.path)
 +    }
 +
-+    /// An item that opens alone and the program it opens are the same threat.
++    /// An item that opens alone and the program it opens are the same threat. A program that only runs what others write, or
++    /// that has a known maker, is not: it stays, unless something was found in it too.
 +    func companions(_ finding: Finding) -> [String] {
 +        guard finding.source == .startup, let item = startup.residents.first(where: { $0.place == finding.path }), let program = item.program,
-+            ![.apple].contains(item.maker), FileManager.default.fileExists(atPath: program)
++            !Residents.isRunner(program), FileManager.default.fileExists(atPath: program)
 +        else { return [] }
-+        if case .known = item.maker, finding.level != .malware { return [] }
 +        let target = Self.target(Finding(path: program, name: "", level: .notice, reason: ""))
++        switch item.maker {
++        case .apple: return []
++        case .known, .unknown:
++            guard (findings + ledger.waiting).contains(where: { $0.source != .startup && $0.level == .malware && Self.target($0) == target }) else { return [] }
++        case .nobody, .changed, .revoked, .gone: break
++        }
 +        guard target != Self.target(finding), !Residents.isWorkshop(target), Locker.allows(target, home: home, own: Bundle.main.bundleURL.path) else { return [] }
 +        return [target]
++    }
++
++    /// What launchd keeps open because of this file, or with this program.
++    private func services(_ target: String) -> [Locker.Service] {
++        startup.residents.compactMap { item in
++            guard item.kind == .agent || item.kind == .daemon, item.place.hasSuffix(".plist"),
++                item.place == target || item.program == target || item.program?.hasPrefix(target + "/") == true
++            else { return nil }
++            return Locker.Service(target: (item.kind == .daemon ? "system/" : "gui/\(getuid())/") + item.name, file: item.place)
++        }
++    }
++
++    /// The app that is open from there now, to say what will happen to it.
++    func running(_ finding: Finding) -> String? {
++        ([Self.target(finding)] + companions(finding)).flatMap(Quarantine.apps).first.map { $0.localizedName ?? "The app" }
++    }
++
++    /// Known malware is ended when it moves, and has nothing to save. Any other app is asked to quit first.
++    /// - Returns: why it cannot go on.
++    private func quit(_ targets: [String], _ finding: Finding) async -> String? {
++        guard finding.level != .malware, let name = targets.flatMap(Quarantine.apps).first?.localizedName else { return nil }
++        asking = name
++        defer { asking = nil }
++        let left = await Quarantine.ask(targets)
++        guard let first = left.first else { return nil }
++        return "“\(first)” is still open, so nothing was moved. It may be asking you something. Quit it and try again."
 +    }
 +
 +    private func solved(_ targets: [String]) async {
@@ -2574,14 +2674,26 @@ index 3778cd4..d50bce7 100644
          }
          problem = nil
 +        moving = true
++        let services = services(target)
++        let now = finding.level == .malware
          Task {
+-            let failure = await Task.detached(priority: .userInitiated) { () -> String? in
 +            defer { moving = false }
-             let failure = await Task.detached(priority: .userInitiated) { () -> String? in
-+                Quarantine.quiet(target)
++            if let reason = await quit([target], finding) {
++                problem = reason
++                return
++            }
++            let (failure, ended) = await Task.detached(priority: .userInitiated) { () -> (String?, Bool) in
++                let before = Quarantine.open(target)
                  do {
-                     _ = try Mover.move(URL(fileURLWithPath: target), elevated: true)
-                     return nil
-@@ -628,9 +1145,94 @@ enum SignatureCheck {
+-                    _ = try Mover.move(URL(fileURLWithPath: target), elevated: true)
+-                    return nil
+-                } catch { return error.localizedDescription }
++                    let place = try Mover.move(URL(fileURLWithPath: target), elevated: true)
++                    return (nil, await Quarantine.end(before, [target] + (place.map { [$0.path] } ?? []), services: services, now: now))
++                } catch { return (error.localizedDescription, true) }
+             }.value
+             if let failure {
                  problem = failure
                  return
              }
@@ -2589,6 +2701,7 @@ index 3778cd4..d50bce7 100644
 -            if mode != .chosen { keep() }
 -            await prepare()
 +            await solved([target])
++            if !ended { problem = "“\((target as NSString).lastPathComponent)” is in the Trash, and it is still open. Restart the Mac to end it." }
 +        }
 +    }
 +
@@ -2605,20 +2718,38 @@ index 3778cd4..d50bce7 100644
 +        done = nil
 +        moving = true
 +        let locker = locker
++        let now = finding.level == .malware
++        let work = targets.map { ($0, services($0)) }
++        let name = running(finding)
 +        Task {
 +            defer { moving = false }
++            if let reason = await quit(targets, finding) {
++                problem = reason
++                return
++            }
 +            var kept = [Kept]()
-+            for target in targets {
-+                do { kept.append(try await Quarantine.take(target, finding, locker)) } catch {
++            var ended = true
++            for (target, services) in work {
++                let before = await Task.detached(priority: .userInitiated) { Quarantine.open(target) }.value
++                do {
++                    let item = try await Quarantine.take(target, finding, locker, services: services, now: now)
++                    kept.append(item)
++                    let places = [target, locker.place(item)]
++                    let good = await Task.detached(priority: .userInitiated) { await Quarantine.end(before, places, services: services, now: now) }.value
++                    ended = ended && good
++                } catch {
 +                    problem = (error as? Problem)?.text ?? error.localizedDescription
++                    if let name, !now { problem = (problem ?? "") + " “\(name)” was closed." }
 +                    break
 +                }
 +            }
 +            guard !kept.isEmpty else { return }
 +            self.kept = locker.list()
 +            await solved(kept.map(\.original))
-+            let name = kept[0].name
-+            done = Done(text: kept.count > 1 ? "“\(name)” and what it opens are in quarantine. They can no longer run." : "“\(name)” is in quarantine. It can no longer run.", kept: kept)
++            let first = "“\(kept[0].name)”"
++            var text = kept.count > 1 ? "\(first) and what it opens are in quarantine. They can no longer run." : "\(first) is in quarantine. It can no longer run."
++            if !ended { text = "\(first) is in quarantine, and what was open from it still runs. Restart the Mac to end it." }
++            done = Done(text: text, kept: kept)
          }
      }
 +
@@ -2680,10 +2811,11 @@ index 3778cd4..d50bce7 100644
 +    }
  }
 diff --git a/Brisa/Services/Quarantine.swift b/Brisa/Services/Quarantine.swift
-index 886f173..64fd808 100644
+index 886f173..277b5ea 100644
 --- a/Brisa/Services/Quarantine.swift
 +++ b/Brisa/Services/Quarantine.swift
-@@ -1,2 +1,70 @@
+@@ -1,2 +1,136 @@
++import AppKit
  import BrisaCore
 +import Darwin
  import Foundation
@@ -2691,62 +2823,127 @@ index 886f173..64fd808 100644
 +/// The steps around the quarantine that only the app can do: end what is open, and ask for the password of the
 +/// administrator when the item is not of the person.
 +enum Quarantine {
-+    /// Ends what the item keeps open, so that it is harmless now and not only after a restart.
-+    static func quiet(_ path: String) {
-+        if path.hasSuffix(".plist"), path.contains("/LaunchAgents/") {
-+            _ = Command.wait("/bin/launchctl", ["bootout", "gui/\(getuid())", path])
-+        }
-+        for (pid, start) in open(path) { _ = br_process_stop(pid, start, 1) }
++    struct Open: Sendable, Equatable {
++        let pid: Int32
++        /// Zero when macOS does not say it, as for a program of the administrator.
++        let start: Int64
++        let mine: Bool
 +    }
 +
-+    /// Programs of the person that run from this file, or from inside this folder.
-+    static func open(_ path: String) -> [(Int32, Int64)] {
++    // MARK: What is open
++
++    private static let readers: Set<String> = ["bash", "sh", "zsh", "ksh", "osascript", "perl", "ruby", "node", "php"]
++
++    /// Everything that runs from this file or from inside this folder, whoever opened it. A script runs inside another
++    /// program, and is known by what that program was asked to read.
++    static func open(_ path: String) -> [Open] {
 +        var pids = [Int32](repeating: 0, count: 8192)
 +        let count = Int(br_pids(&pids, Int32(pids.count)))
 +        var name = [CChar](repeating: 0, count: 4096)
-+        var found = [(Int32, Int64)]()
++        var found = [Open]()
++        func isInside(_ item: String) -> Bool { item == path || item.hasPrefix(path + "/") }
 +        for pid in pids.prefix(max(0, min(count, pids.count))) where pid > 1 && pid != getpid() {
 +            guard br_process_path(pid, &name, 4096) != 0 else { continue }
 +            let program = String(cString: name)
-+            guard program == path || program.hasPrefix(path + "/") else { continue }
 +            var sample = ProcessSample()
-+            guard br_process(pid, &sample, nil, 0) != 0, sample.uid == getuid() else { continue }
-+            found.append((pid, sample.start))
++            let known = br_process(pid, &sample, nil, 0) != 0
++            let mine = known && sample.uid == getuid()
++            var here = isInside(program)
++            let tool = (program as NSString).lastPathComponent
++            if !here, mine, readers.contains(tool) || tool.lowercased().hasPrefix("python") {
++                here = Startup.arguments(pid).dropFirst().first { !$0.hasPrefix("-") }.map(isInside) ?? false
++            }
++            if here { found.append(Open(pid: pid, start: known ? sample.start : 0, mine: mine)) }
 +        }
 +        return found
 +    }
 +
-+    static func take(_ path: String, _ finding: Finding, _ locker: Locker) async throws -> Kept {
++    private static func isAlive(_ item: Open) -> Bool {
++        var sample = ProcessSample()
++        return br_process(item.pid, &sample, nil, 0) != 0 && sample.start == item.start
++    }
++
++    /// Apps with a window or an icon that run from there.
++    @MainActor static func apps(_ path: String) -> [NSRunningApplication] {
++        NSWorkspace.shared.runningApplications.filter { app in
++            guard !app.isTerminated, app.processIdentifier != getpid(), let place = app.bundleURL?.path ?? app.executableURL?.path else { return false }
++            return place == path || place.hasPrefix(path + "/")
++        }
++    }
++
++    /// Asks each app to quit, as with ⌘Q, so that it can save what is open.
++    /// - Returns: the names of the ones that did not.
++    @MainActor static func ask(_ paths: [String], seconds: Double = 12) async -> [String] {
++        let open = paths.flatMap(apps)
++        guard !open.isEmpty else { return [] }
++        open.forEach { $0.terminate() }
++        let end = Date().addingTimeInterval(seconds)
++        while Date() < end, open.contains(where: { !$0.isTerminated }) { try? await Task.sleep(for: .milliseconds(200)) }
++        return open.filter { !$0.isTerminated }.map { $0.localizedName ?? "The app" }
++    }
++
++    /// Ends what was open there, after it was moved.
++    /// - Parameters:
++    ///   - before: what was open before the move, because the path changes with it.
++    ///   - now: at once, for known malware. The others are asked first.
++    /// - Returns: false when something is still open.
++    static func end(_ before: [Open], _ places: [String], services: [Locker.Service], now: Bool) async -> Bool {
++        for service in services where service.target.hasPrefix("gui/") { unload(service) }
++        let mine = before.filter(\.mine)
++        for item in mine { _ = br_process_stop(item.pid, item.start, now ? 1 : 0) }
++        for _ in 0..<20 {
++            if !mine.contains(where: isAlive), places.allSatisfy({ open($0).isEmpty }) { return true }
++            try? await Task.sleep(for: .milliseconds(200))
++        }
++        return false
++    }
++
++    /// Only when launchd really has it from that file: a false item may use the name of a good one.
++    private static func unload(_ service: Locker.Service) {
++        let answer = Command.wait("/bin/launchctl", ["print", service.target])
++        guard answer.status == 0, answer.out.split(separator: "\n").contains(where: { $0 == "\tpath = " + service.file }) else { return }
++        _ = Command.wait("/bin/launchctl", ["bootout", service.target])
++    }
++
++    // MARK: In and out
++
++    static func take(_ path: String, _ finding: Finding, _ locker: Locker, services: [Locker.Service], now: Bool) async throws -> Kept {
 +        do {
 +            let kept = try await Task.detached(priority: .userInitiated) {
 +                let kept = try locker.prepare(path, finding, origin: Origin.read(path))
-+                quiet(path)
-+                if !kept.elevated { try locker.take(kept) } else { try locker.admit(kept) }
++                if !kept.elevated { try locker.take(kept) }
 +                return kept
 +            }.value
 +            guard kept.elevated else { return kept }
-+            let failure = await Administrator.run(locker.script(takes: kept), reason: "Brisa puts “\(kept.name)” in quarantine.")
-+            guard failure == nil, locker.list().contains(where: { $0.id == kept.id }) else {
-+                locker.forget(kept)
-+                throw failure ?? Problem("macOS did not move it.")
-+            }
++            // Nothing is ended before the password: without it, everything stays as it was.
++            let script = try locker.script(takes: kept, services: services, force: now)
++            if let failure = await Administrator.run(script, reason: "Brisa puts “\(kept.name)” in quarantine.") { throw failure }
++            guard locker.list().contains(where: { $0.id == kept.id }) else { throw Problem("macOS did not move it.") }
 +            return kept
 +        } catch let error as LockerError { throw Problem(error.text) }
 +    }
 +
 +    static func restore(_ kept: Kept, _ locker: Locker) async throws {
-+        guard kept.elevated else {
-+            do { try await Task.detached(priority: .userInitiated) { try locker.restore(kept) }.value } catch let error as LockerError { throw Problem(error.text) }
-+            return
-+        }
-+        if let failure = await Administrator.run(locker.script(restores: kept), reason: "Brisa gives “\(kept.name)” back.") { throw failure }
-+        locker.forget(kept)
++        do {
++            guard kept.elevated else {
++                try await Task.detached(priority: .userInitiated) { try locker.restore(kept) }.value
++                return
++            }
++            let script = try locker.script(restores: kept)
++            if let failure = await Administrator.run(script, reason: "Brisa gives “\(kept.name)” back.") { throw failure }
++        } catch let error as LockerError { throw Problem(error.text) }
 +    }
 +
 +    static func discard(_ kept: Kept, _ locker: Locker) async throws {
++        do {
++            if kept.elevated, !locker.isLeaving(kept) {
++                let script = try locker.script(releases: kept, to: getuid())
++                if let failure = await Administrator.run(script, reason: "Brisa sends “\(kept.name)” to the Trash.") { throw failure }
++            }
++        } catch let error as LockerError { throw Problem(error.text) }
 +        try await Task.detached(priority: .userInitiated) {
 +            guard let path = locker.unwrap(kept) else { throw Problem("macOS did not allow it.") }
-+            do { _ = try Mover.move(URL(fileURLWithPath: path), elevated: true) } catch {
++            do { _ = try Mover.move(URL(fileURLWithPath: path)) } catch {
 +                locker.wrap(kept)
 +                throw Problem(error.localizedDescription)
 +            }
@@ -2755,10 +2952,10 @@ index 886f173..64fd808 100644
 +    }
 +}
 diff --git a/Brisa/Services/Sentinel.swift b/Brisa/Services/Sentinel.swift
-index 2ad5354..58b6b18 100644
+index 2ad5354..b858951 100644
 --- a/Brisa/Services/Sentinel.swift
 +++ b/Brisa/Services/Sentinel.swift
-@@ -1,9 +1,367 @@
+@@ -1,9 +1,393 @@
 +import AppKit
  import BrisaCore
 -import Foundation
@@ -2896,6 +3093,8 @@ index 2ad5354..58b6b18 100644
 +    static let key = "liveProtection"
 +
 +    private(set) var on = false
++    /// It is on and does not work, and why.
++    private(set) var trouble: String?
 +    /// Downloads and the Desktop too. They open only with a permission.
 +    private(set) var wide = false
 +    private(set) var asking = false
@@ -2937,7 +3136,10 @@ index 2ad5354..58b6b18 100644
 +    func turn(_ value: Bool) {
 +        on = value
 +        if guardian?.isolated != true { UserDefaults.standard.set(value, forKey: Self.key) }
-+        if value { watch() } else { rest() }
++        if value { watch() } else {
++            rest()
++            trouble = nil
++        }
 +    }
 +
 +    /// Asks macOS for Downloads and the Desktop, after a click.
@@ -2987,8 +3189,14 @@ index 2ad5354..58b6b18 100644
 +        places += [home + "/Applications", home + "/Library/LaunchAgents"]
 +        if wide { places += [home + "/Downloads", home + "/Desktop"] }
 +        let watcher = Watcher(places) { [weak self] list in Task { @MainActor in self?.take(list) } }
-+        guard watcher.start() else { return }
++        guard watcher.start() else {
++            trouble = "macOS did not let Brisa follow the folders."
++            return
++        }
 +        self.watcher = watcher
++        trouble = nil
++        // Without rules nothing can be compared. Better to know it now than when something arrives.
++        Task { await learn() }
 +        // An image is looked into when the person opens it. Reading a volume may need a permission, so only with full access.
 +        guard guardian.isolated || Doors.everything() else { return }
 +        mounts = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didMountNotification, object: nil, queue: .main) { [weak self] note in
@@ -2996,6 +3204,16 @@ index 2ad5354..58b6b18 100644
 +            Task { @MainActor in await self?.opened(volume) }
 +        }
 +    }
++
++    private func learn() async {
++        guard let guardian else { return }
++        await guardian.equip()
++        guard on, watcher != nil else { return }
++        trouble = guardian.library == nil ? "The malware rules of macOS could not be read." : nil
++    }
++
++    /// The person may try again.
++    func retry() { if on { watch() } }
 +
 +    private func opened(_ volume: String) async {
 +        let answer = await Command.run("/usr/bin/hdiutil", ["info", "-plist"])
@@ -3026,8 +3244,8 @@ index 2ad5354..58b6b18 100644
 +
 +    private func check(_ path: String) async {
 +        guard let guardian, FileManager.default.fileExists(atPath: path) else { return }
-+        await guardian.equip()
-+        guard let library = guardian.library else { return }
++        await learn()
++        guard let library = guardian.library else { return note(path, .unread) }
 +        let began = Date()
 +        // An app that updates itself brings back thousands of files that the last scan already read.
 +        var memory = memory(library)
@@ -3116,24 +3334,29 @@ index 2ad5354..58b6b18 100644
 +        let since = max(guardian.last?.date ?? .distantPast, store.object(forKey: Guardian.paceSince) as? Date ?? .distantPast)
 +        let info = ProcessInfo.processInfo
 +        // Not with a tired battery, and not while the Mac is hot.
-+        guard pace.due(since: since), !guardian.busy, guardian.finished == nil, !info.isLowPowerModeEnabled, info.thermalState.rawValue < 2 else { return }
-+        guardian.scheduled(personal: Doors.open())
-+        while guardian.busy { try? await Task.sleep(for: .seconds(2)) }
-+        let found = Guardian.cases(guardian.findings).filter { $0.main.level != .notice }
-+        let threats = found.count { $0.main.level == .malware }
++        guard pace.due(since: since), !info.isLowPowerModeEnabled, info.thermalState.rawValue < 2 else { return }
++        guard let new = await guardian.patrol(personal: Doors.open()) else { return }
++        report(new)
++    }
++
++    /// Whatever was found is told, once. What was already waiting is not said again.
++    func report(_ new: [Finding]) {
++        let cases = Guardian.cases(new)
++        guard let worst = cases.first else { return }
++        let threats = cases.count { $0.main.level == .malware }
++        let text = "Nothing was moved. Open Security to decide what to do."
 +        if threats > 0 {
-+            raise?(.urgent, threats == 1 ? "The scan found a threat" : "The scan found \(threats) threats", "Nothing was moved. Open Security to decide what to do.")
-+        } else if found.isEmpty {
-+            // Nothing to say, so the screen goes back to its beginning.
-+            guardian.reset()
++            raise?(.urgent, threats == 1 ? "The scan found a threat" : "The scan found \(threats) threats", text)
++        } else {
++            raise?(.warning, cases.count == 1 ? "The scan found something to look at" : "The scan found \(cases.count) things to look at", worst.main.name + ". " + text)
 +        }
 +    }
  }
 diff --git a/Brisa/Services/Startup.swift b/Brisa/Services/Startup.swift
-index 886f173..cf5d98f 100644
+index 886f173..b94185b 100644
 --- a/Brisa/Services/Startup.swift
 +++ b/Brisa/Services/Startup.swift
-@@ -1,2 +1,397 @@
+@@ -1,2 +1,435 @@
 +import AppKit
  import BrisaCore
 +import Darwin
@@ -3199,7 +3422,8 @@ index 886f173..cf5d98f 100644
 +        }.value
 +        residents = snapshot.residents
 +        others = snapshot.others
-+        closed = snapshot.closed
++        var seen = Set<String>()
++        closed = snapshot.closed.filter { seen.insert($0).inserted }
 +        places = snapshot.places
 +        programs = snapshot.programs
 +        self.trusted = trusted
@@ -3220,6 +3444,8 @@ index 886f173..cf5d98f 100644
 +    private final class Memory {
 +        let list: AppleList?
 +        private var known = [String: Tenant]()
++        /// Programs that open alone and that only the administrator can read.
++        private(set) var closed = [String]()
 +        init(_ list: AppleList?) { self.list = list }
 +        func look(_ path: String) -> Tenant {
 +            if let tenant = known[path] { return tenant }
@@ -3229,7 +3455,17 @@ index 886f173..cf5d98f 100644
 +        }
 +        private func read(_ path: String) -> Tenant {
 +            var folder: ObjCBool = false
-+            guard FileManager.default.fileExists(atPath: path, isDirectory: &folder) else { return Tenant(exists: false, maker: .gone) }
++            guard FileManager.default.fileExists(atPath: path, isDirectory: &folder) else {
++                var info = stat()
++                guard stat(path, &info) != 0, errno == EACCES || errno == EPERM else { return Tenant(exists: false, maker: .gone) }
++                // Inside a folder that is closed there is no way to know.
++                closed.append(path)
++                return Tenant(exists: true, maker: .unknown)
++            }
++            guard access(path, R_OK) == 0 else {
++                closed.append(path)
++                return Tenant(exists: true, maker: .unknown)
++            }
 +            var behavior: Behavior?
 +            var script = false
 +            if !folder.boolValue, let handle = FileHandle(forReadingAtPath: path) {
@@ -3253,6 +3489,7 @@ index 886f173..cf5d98f 100644
 +        launchd(home, isolated, memory, &all)
 +        terminal(home, isolated, &all)
 +        names(home, isolated, &all)
++        defer { all.closed += memory.closed }
 +        guard !isolated else { return all }
 +        background(memory, &all)
 +        timers(quiet, &all)
@@ -3266,17 +3503,39 @@ index 886f173..cf5d98f 100644
 +    private nonisolated static func contents(_ folder: String) -> [String] {
 +        ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).sorted()
 +    }
-+    private nonisolated static func text(_ path: String) -> String? {
-+        guard let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size]) as? Int, size > 0, size < 2_000_000 else { return nil }
-+        return FileManager.default.contents(atPath: path).map { String(decoding: $0, as: UTF8.self) }
++    /// The same, for the places where a closed door has to be told.
++    private nonisolated static func contents(_ folder: String, _ all: inout Snapshot) -> [String] {
++        if FileManager.default.fileExists(atPath: folder), access(folder, R_OK) != 0 { all.closed.append(folder) }
++        return contents(folder)
++    }
++    private nonisolated static func text(_ path: String, _ all: inout Snapshot) -> String? {
++        guard let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size]) as? Int, size > 0 else { return nil }
++        guard size < 2_000_000, let data = FileManager.default.contents(atPath: path) else {
++            all.closed.append(path)
++            return nil
++        }
++        return String(decoding: data, as: UTF8.self)
 +    }
 +
 +    private nonisolated static func launchd(_ home: String, _ isolated: Bool, _ memory: Memory, _ all: inout Snapshot) {
 +        for folder in folders(home, isolated) {
 +            all.places += 1
-+            for name in contents(folder) where name.hasSuffix(".plist") {
++            for name in contents(folder, &all) where name.hasSuffix(".plist") {
 +                let path = folder + "/" + name
-+                guard let plist = NSDictionary(contentsOfFile: path) as? [String: Any] else { continue }
++                guard let data = FileManager.default.contents(atPath: path) else {
++                    // It may have left between the list and now.
++                    guard FileManager.default.fileExists(atPath: path) else { continue }
++                    all.closed.append(path)
++                    all.residents.append(Residents.unread(path, closed: true))
++                    continue
++                }
++                // An empty file opens nothing.
++                guard !data.isEmpty else { continue }
++                guard let plist = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any] else {
++                    all.closed.append(path)
++                    all.residents.append(Residents.unread(path, closed: false))
++                    continue
++                }
 +                all.residents.append(Residents.launch(path, plist, look: memory.look))
 +            }
 +        }
@@ -3288,7 +3547,7 @@ index 886f173..cf5d98f 100644
 +        if !isolated { files += ["/etc/zshrc", "/etc/zprofile", "/etc/zshenv", "/etc/zlogin", "/etc/bashrc", "/etc/profile"] }
 +        all.places += 1
 +        for path in files {
-+            guard let text = text(path) else { continue }
++            guard let text = text(path, &all) else { continue }
 +            let item = Residents.script(path, text, kind: .shell)
 +            // Almost everybody has one. Only the odd ones are shown.
 +            if item.finding != nil { all.residents.append(item) }
@@ -3298,7 +3557,7 @@ index 886f173..cf5d98f 100644
 +    private nonisolated static func names(_ home: String, _ isolated: Bool, _ all: inout Snapshot) {
 +        let path = isolated ? home + "/hosts" : "/etc/hosts"
 +        all.places += 1
-+        if let text = text(path) { all.others += Detours.hosts(text, place: path) }
++        if let text = text(path, &all) { all.others += Detours.hosts(text, place: path) }
 +    }
 +
 +    // MARK: What macOS keeps
@@ -3333,6 +3592,8 @@ index 886f173..cf5d98f 100644
 +        func encode(with coder: NSCoder) {}
 +    }
 +
++    nonisolated static let loginItems = "the items that apps registered in Login Items"
++
 +    struct Registered: Sendable {
 +        let name, identifier, program: String?
 +        let words: [String]
@@ -3362,7 +3623,7 @@ index 886f173..cf5d98f 100644
 +
 +    private nonisolated static func background(_ memory: Memory, _ all: inout Snapshot) {
 +        guard let items = registered() else {
-+            all.closed.append("Items that apps registered in Login Items")
++            all.closed.append(loginItems)
 +            return
 +        }
 +        all.places += 1
@@ -3390,7 +3651,7 @@ index 886f173..cf5d98f 100644
 +        }
 +        for folder in ["/etc/periodic/daily", "/etc/periodic/weekly", "/etc/periodic/monthly", "/usr/local/etc/periodic/daily"] {
 +            for name in contents(folder) where Int(name.prefix(3)) == nil || folder.hasPrefix("/usr/local") {
-+                if let text = text(folder + "/" + name) { all.residents.append(Residents.script(folder + "/" + name, text, kind: .boot)) }
++                if let text = text(folder + "/" + name, &all) { all.residents.append(Residents.script(folder + "/" + name, text, kind: .boot)) }
 +            }
 +        }
 +    }
@@ -3398,11 +3659,11 @@ index 886f173..cf5d98f 100644
 +    private nonisolated static func boot(_ home: String, _ memory: Memory, _ all: inout Snapshot) {
 +        all.places += 1
 +        for path in ["/etc/rc.local", "/etc/launchd.conf", "/etc/daily.local", "/etc/weekly.local", "/etc/monthly.local"] {
-+            if let text = text(path) { all.residents.append(Residents.script(path, text, kind: .boot)) }
++            if let text = text(path, &all) { all.residents.append(Residents.script(path, text, kind: .boot)) }
 +        }
 +        for name in contents("/Library/StartupItems") where !name.hasPrefix(".") {
 +            let path = "/Library/StartupItems/\(name)/\(name)"
-+            if let text = text(path) { all.residents.append(Residents.script(path, text, kind: .boot)) }
++            if let text = text(path, &all) { all.residents.append(Residents.script(path, text, kind: .boot)) }
 +        }
 +        let window = NSDictionary(contentsOfFile: "/Library/Preferences/com.apple.loginwindow.plist")
 +        for key in ["LoginHook", "LogoutHook"] {
@@ -3422,7 +3683,7 @@ index 886f173..cf5d98f 100644
 +            ("/Library/Audio/Plug-Ins/HAL", false), ("/Library/Internet Plug-Ins", false), ("/Library/Extensions", true),
 +        ]
 +        for (folder, deep) in inside {
-+            for name in contents(folder) where !name.hasPrefix(".") && name.contains(".") {
++            for name in contents(folder, &all) where !name.hasPrefix(".") && name.contains(".") {
 +                let path = folder + "/" + name
 +                let maker = memory.look(path).maker
 +                guard maker != .apple else { continue }
@@ -3435,7 +3696,7 @@ index 886f173..cf5d98f 100644
 +                all.residents.append(Resident(kind: .plugin, name: name, place: path, program: path, maker: maker, finding: finding))
 +            }
 +        }
-+        if let text = text(home + "/.ssh/authorized_keys") {
++        if let text = text(home + "/.ssh/authorized_keys", &all) {
 +            let keys = text.split(separator: "\n").filter { !$0.hasPrefix("#") && $0.contains(" ") }
 +            if !keys.isEmpty {
 +                all.others.append(
@@ -4578,10 +4839,10 @@ index 0000000..8df45c8
 +}
 diff --git a/BrisaCore/Sources/BrisaCore/Locker.swift b/BrisaCore/Sources/BrisaCore/Locker.swift
 new file mode 100644
-index 0000000..1267d0d
+index 0000000..ed378ee
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/Locker.swift
-@@ -0,0 +1,203 @@
+@@ -0,0 +1,371 @@
 +import FileProbe
 +import Foundation
 +
@@ -4600,10 +4861,13 @@ index 0000000..1267d0d
 +    /// The site it came from and the program that brought it, when macOS wrote it down.
 +    public let origin: [String]
 +    public var name: String { (original as NSString).lastPathComponent }
++    /// What goes back: reading, writing and running, and never the right to act as another user. The note may have been
++    /// changed by somebody, so whatever it says has to be a possible value.
++    var bits: Int { mode & 0o777 }
 +}
 +
 +public enum LockerError: Error, Equatable, Sendable {
-+    case protected, gone, linked, occupied, noFolder, otherDisk, notAllowed, failed(String)
++    case protected, gone, linked, occupied, noFolder, otherDisk, notAllowed, leaving, failed(String)
 +    public var text: String {
 +        switch self {
 +        case .protected: "macOS needs it, so it stays."
@@ -4613,31 +4877,87 @@ index 0000000..1267d0d
 +        case .noFolder: "The folder where it was is no longer here."
 +        case .otherDisk: "It is on another disk, where there is no quarantine. Move it to the Trash."
 +        case .notAllowed: "macOS did not allow it."
++        case .leaving: "It was already on its way to the Trash. Finish that instead."
 +        case .failed(let text): text
 +        }
 +    }
 +}
 +
-+/// The quarantine: a folder that only the person can open. What comes in loses every permission, so that it can neither run
-+/// nor be read, and waits there until the person gives it back or sends it to the Trash. Brisa never erases it.
++/// The quarantine. What comes in loses every permission, so that it can neither run nor be read, and waits there until the
++/// person gives it back or sends it to the Trash. Brisa never erases it.
++///
++/// There are two. What is of the person waits in a folder of the person. What is of the administrator waits in a folder where
++/// only the administrator writes, with its note: any program of the person could change a note in the first one, and going
++/// back with the password would then put any file in any place.
 +public struct Locker: Sendable {
++    /// The one of the person.
 +    public let folder: String
-+    public init(_ folder: String) { self.folder = folder }
++    /// The one of the administrator. Everybody can read the notes, and nobody can change them.
++    let shared: String?
++    private let home: String
++    private let own: String?
++    public static let system = "/Library/Application Support/Brisa"
 +
-+    public func place(_ kept: Kept) -> String { folder + "/" + kept.id.uuidString + "/item" }
-+    private func note(_ id: UUID) -> String { folder + "/" + id.uuidString + "/note.json" }
++    /// - Parameter own: the place of Brisa itself, which never enters.
++    public init(_ folder: String, shared: String? = nil, home: String, own: String? = nil) {
++        self.folder = folder
++        self.shared = shared
++        self.home = home
++        self.own = own
++    }
 +
-+    /// Newest first. A folder without its note is left alone.
++    private var store: String { (shared ?? "/nowhere") + "/Quarantine" }
++    private func box(_ kept: Kept) -> String { (kept.elevated ? store : folder) + "/" + kept.id.uuidString }
++
++    /// Where the item is now. On its way to the Trash it has its own name again.
++    public func place(_ kept: Kept) -> String {
++        let usual = box(kept) + "/item"
++        let named = leaving(kept)
++        return !Self.exists(usual) && Self.exists(named) ? named : usual
++    }
++    private func leaving(_ kept: Kept) -> String {
++        // The note has a name of its own there.
++        let name = kept.name == "note.json" || kept.name.isEmpty ? "item.json" : kept.name
++        return box(kept) + (kept.elevated ? "/out/" : "/") + name
++    }
++    private func note(_ kept: Kept) -> String { box(kept) + "/note.json" }
++
++    private static func exists(_ path: String) -> Bool {
++        var info = stat()
++        return lstat(path, &info) == 0
++    }
++    /// Only the administrator could have written it.
++    private static func isGuarded(_ path: String) -> Bool {
++        var info = stat()
++        return lstat(path, &info) == 0 && info.st_uid == 0 && info.st_mode & 0o022 == 0 && info.st_mode & S_IFMT != S_IFLNK
++    }
++
++    /// Newest first. A folder without its note is left alone, and so is a note that asks for something that never enters here.
 +    public func list() -> [Kept] {
++        var all = notes(in: folder).filter { !$0.elevated }
++        if let shared, Self.isGuarded(shared), Self.isGuarded(store) {
++            all += notes(in: store).filter { $0.elevated && Self.isGuarded(box($0)) && Self.isGuarded(note($0)) }
++        }
++        return all.filter { Self.allows($0.original, home: home, own: own) && Self.exists(place($0)) }.sorted { $0.date > $1.date }
++    }
++    private func notes(in folder: String) -> [Kept] {
 +        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
 +        let decoder = JSONDecoder()
-+        return names.compactMap { name -> Kept? in
-+            guard let id = UUID(uuidString: name), let data = FileManager.default.contents(atPath: note(id)),
-+                let kept = try? decoder.decode(Kept.self, from: data), kept.id == id, Scope.valid(kept.original)
++        return names.compactMap { name in
++            guard let id = UUID(uuidString: name), let data = FileManager.default.contents(atPath: folder + "/" + name + "/note.json"), data.count < 1_000_000,
++                let kept = try? decoder.decode(Kept.self, from: data), kept.id == id
 +            else { return nil }
-+            var info = BrisaStat()
-+            return br_info(-1, place(kept), &info) == 0 ? kept : nil
-+        }.sorted { $0.date > $1.date }
++            return kept
++        }
++    }
++
++    /// Closes again what was on its way to the Trash when Brisa ended. Once, when it opens.
++    public func mend() {
++        for kept in list() where !kept.elevated {
++            var info = stat()
++            let place = place(kept)
++            if lstat(place, &info) == 0, info.st_mode & 0o777 != 0 || place != box(kept) + "/item" { wrap(kept) }
++        }
 +    }
 +
 +    /// Never the system, never Brisa, never a whole folder of the person.
@@ -4670,6 +4990,21 @@ index 0000000..1267d0d
 +            elevated: br_writable(parent) == 0 || !mine, origin: origin)
 +    }
 +
++    /// Never through a link: what is behind it is another file.
++    private static func set(_ mode: Int, _ path: String) -> Bool {
++        var info = stat()
++        guard lstat(path, &info) == 0 else { return false }
++        guard info.st_mode & S_IFMT != S_IFLNK else {
++            errno = EMLINK
++            return false
++        }
++        #if canImport(Darwin)
++            return fchmodat(AT_FDCWD, path, mode_t(mode), AT_SYMLINK_NOFOLLOW) == 0
++        #else
++            return chmod(path, mode_t(mode)) == 0
++        #endif
++    }
++
 +    private static func size(_ folder: String) -> Int64 {
 +        guard let list = FileManager.default.enumerator(atPath: folder) else { return 0 }
 +        var sum: Int64 = 0
@@ -4681,32 +5016,34 @@ index 0000000..1267d0d
 +        return sum
 +    }
 +
-+    /// The folder of one item, with its note. The note comes first: if something fails in the middle, it is known what was there.
++    /// The folder of one item of the person, with its note. The note comes first: if something fails in the middle, it is known
++    /// what was there.
 +    public func admit(_ kept: Kept) throws(LockerError) {
++        guard !kept.elevated else { throw .notAllowed }
 +        let fm = FileManager.default
 +        do {
 +            try fm.createDirectory(atPath: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
 +            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
-+            try fm.createDirectory(atPath: folder + "/" + kept.id.uuidString, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-+            try JSONEncoder().encode(kept).write(to: URL(fileURLWithPath: note(kept.id)), options: .atomic)
-+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: note(kept.id))
++            try fm.createDirectory(atPath: box(kept), withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
++            try JSONEncoder().encode(kept).write(to: URL(fileURLWithPath: note(kept)), options: .atomic)
++            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: note(kept))
 +        } catch { throw .failed("The quarantine could not be opened. " + error.localizedDescription) }
 +    }
 +
 +    /// Takes away the note and the empty folder. Anything still inside keeps both where they are.
 +    public func forget(_ kept: Kept) {
-+        var info = BrisaStat()
-+        guard br_info(-1, place(kept), &info) == ENOENT else { return }
-+        unlink(note(kept.id))
-+        rmdir(folder + "/" + kept.id.uuidString)
++        guard !kept.elevated, !Self.exists(place(kept)) else { return }
++        unlink(note(kept))
++        rmdir(box(kept))
 +    }
 +
 +    /// Moves an item in. For the ones of the administrator there is `script(takes:)`.
 +    public func take(_ kept: Kept) throws(LockerError) {
++        guard Self.allows(kept.original, home: home, own: own) else { throw .protected }
 +        try admit(kept)
 +        do throws(LockerError) {
 +            try Self.move(kept.original, place(kept))
-+            guard chmod(place(kept), 0) == 0 else { throw .notAllowed }
++            guard Self.set(0, place(kept)) else { throw .notAllowed }
 +        } catch {
 +            forget(kept)
 +            throw error
@@ -4715,32 +5052,38 @@ index 0000000..1267d0d
 +
 +    /// Gives it back, as it was. Never on top of something else.
 +    public func restore(_ kept: Kept) throws(LockerError) {
++        guard !kept.elevated else { throw .notAllowed }
++        guard Self.allows(kept.original, home: home, own: own) else { throw .protected }
 +        let place = place(kept)
-+        guard chmod(place, mode_t(kept.mode)) == 0 else { throw errno == ENOENT ? .gone : .notAllowed }
++        guard Self.exists(place) else { throw .gone }
++        guard Self.set(kept.bits, place) else { throw errno == EMLINK ? .linked : .notAllowed }
 +        do throws(LockerError) { try Self.move(place, kept.original) } catch {
-+            chmod(place, 0)
++            _ = Self.set(0, place)
 +            throw error
 +        }
 +        forget(kept)
 +    }
 +
-+    /// With its own name and permissions again, still inside, ready to go to the Trash.
++    /// With its own name and permissions again, still inside, ready to go to the Trash. It stays in the list until it leaves.
 +    public func unwrap(_ kept: Kept) -> String? {
 +        let place = place(kept)
-+        // Of the administrator: the Finder asks for the password, and the name stays.
-+        guard chmod(place, mode_t(kept.mode)) == 0 else { return kept.elevated ? place : nil }
-+        guard kept.name != "note.json", !kept.name.isEmpty else { return place }
-+        let named = (place as NSString).deletingLastPathComponent + "/" + kept.name
-+        do throws(LockerError) { try Self.move(place, named) } catch { return place }
++        // The one of the administrator was prepared with the password, by `script(releases:)`.
++        if kept.elevated { return place == leaving(kept) ? place : nil }
++        guard Self.set(kept.bits, place) else { return nil }
++        let named = leaving(kept)
++        if place != named { do throws(LockerError) { try Self.move(place, named) } catch { return place } }
 +        return named
 +    }
 +    /// It did not go: closed again.
 +    public func wrap(_ kept: Kept) {
++        guard !kept.elevated else { return }
++        let usual = box(kept) + "/item"
 +        let place = place(kept)
-+        let named = (place as NSString).deletingLastPathComponent + "/" + kept.name
-+        if kept.name != "note.json" { try? Self.move(named, place) }
-+        chmod(place, 0)
++        if place != usual { try? Self.move(place, usual) }
++        _ = Self.set(0, self.place(kept))
 +    }
++    /// It waits with its own name, and no password is needed anymore.
++    public func isLeaving(_ kept: Kept) -> Bool { place(kept) == leaving(kept) }
 +
 +    private static func move(_ from: String, _ to: String) throws(LockerError) {
 +        func open(_ path: String, _ missing: LockerError) throws(LockerError) -> Int32 {
@@ -4767,29 +5110,115 @@ index 0000000..1267d0d
 +    /// One word for the shell, whatever is in the name.
 +    static func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 +
-+    /// Runs with the password of the administrator. `mv -n` never replaces anything, and the last line proves that it moved.
-+    public func script(takes kept: Kept) -> String {
-+        let from = Self.quoted(kept.original)
-+        let to = Self.quoted(place(kept))
-+        var lines = [String]()
-+        if kept.original.hasPrefix("/Library/LaunchDaemons/") { lines.append("/bin/launchctl bootout system \(from) 2>/dev/null || true") }
-+        lines += ["[ ! -L \(from) ] && [ ! -e \(to) ] || exit 3", "/bin/mv -n \(from) \(to)", "/bin/chmod 000 \(to)", "[ -e \(to) ] && [ ! -e \(from) ]"]
++    /// A program that macOS keeps open: its name for launchd, and the property list it came from.
++    public struct Service: Sendable, Equatable {
++        public let target, file: String
++        public init(target: String, file: String) {
++            self.target = target
++            self.file = file
++        }
++    }
++
++    /// The folder where only the administrator writes, checked from the first to the last. Everything after works inside it,
++    /// or inside a folder that was entered and compared: a path that changes in the middle leads nowhere.
++    private func opening(_ kept: Kept) -> [String] {
++        [
++            "set -u", "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "umask 022", "stop() { echo \"$1\" >&2; exit 3; }",
++            // Never enters a folder that a link shows. The two families of `mv` say it in another way.
++            "flags=-hn; if mv --version >/dev/null 2>&1; then flags=-nT; fi",
++            "store=\(Self.quoted(shared ?? "/nowhere"))", "box=\"$store/Quarantine/\(kept.id.uuidString)\"",
++            "safe() { [ -d \"$1\" ] && [ ! -L \"$1\" ] && [ -O \"$1\" ]; }",
++        ]
++    }
++    private func entering(_ kept: Kept) -> [String] {
++        let parent = (kept.original as NSString).deletingLastPathComponent
++        return [
++            "name=\(Self.quoted("./" + kept.name))", "cd \(Self.quoted(parent)) 2>/dev/null || stop 'The folder where it was is no longer here.'",
++            "[ \"$(pwd -P)\" = \(Self.quoted(parent)) ] || stop 'Its path has a link, so Brisa does not touch it.'",
++        ]
++    }
++
++    /// Runs with the password of the administrator.
++    /// - Parameters:
++    ///   - services: what launchd keeps open because of it. Only when it really came from that file: a false item may use the
++    ///     name of a good one.
++    ///   - force: ends every program that runs from it.
++    public func script(takes kept: Kept, services: [Service] = [], force: Bool = false) throws(LockerError) -> String {
++        guard kept.elevated, shared != nil, Self.allows(kept.original, home: home, own: own) else { throw .protected }
++        // Everybody on this Mac can read this note. Where the file came from is only of the person.
++        let secret = ["Came from", "Arrived on"]
++        let finding = Finding(
++            path: kept.finding.path, name: kept.finding.name, level: kept.finding.level, reason: kept.finding.reason, source: kept.finding.source,
++            harm: kept.finding.harm, evidence: kept.finding.evidence.filter { line in !secret.contains(where: line.hasPrefix) })
++        let open = Kept(
++            id: kept.id, original: kept.original, finding: finding, date: kept.date, bytes: kept.bytes, folder: kept.folder, mode: kept.bits, elevated: true, origin: [])
++        guard let data = try? JSONEncoder().encode(open) else { throw .failed("The note could not be written.") }
++        var lines = opening(kept)
++        lines += [
++            "for part in \"$store\" \"$store/Quarantine\"; do",
++            "  [ -e \"$part\" ] || [ -L \"$part\" ] || mkdir \"$part\"", "  safe \"$part\" || stop 'The quarantine is not safe.'", "  chmod 755 \"$part\"", "done",
++            // What already went to the Trash leaves its empty folder.
++            "for old in \"$store/Quarantine\"/*; do",
++            "  if [ ! -e \"$old/item\" ] && [ -z \"$(ls -A \"$old/out\" 2>/dev/null)\" ]; then rm -f \"$old/note.json\"; rmdir \"$old/out\" \"$old\" 2>/dev/null; fi", "done",
++        ]
++        lines += entering(kept)
++        lines += [
++            "[ -e \"$name\" ] && [ ! -L \"$name\" ] || stop 'It is no longer here.'", "mkdir \"$box\" || stop 'The quarantine did not open.'",
++            "printf '%s' \(Self.quoted(String(decoding: data, as: UTF8.self))) > \"$box/note.json\"", "mv $flags \"$name\" \"$box/item\"",
++            // It may have become a link after the question. A link goes back, and what it shows is never touched.
++            "if [ -L \"$box/item\" ]; then mv $flags \"$box/item\" \"$name\"; fi",
++            "if [ ! -e \"$box/item\" ] || [ -L \"$box/item\" ]; then rm -f \"$box/note.json\"; rmdir \"$box\"; stop 'It changed in the meantime.'; fi",
++            "chmod 000 \"$box/item\"",
++        ]
++        for service in services {
++            let (target, line) = (Self.quoted(service.target), Self.quoted("\tpath = " + service.file))
++            lines.append("if launchctl print \(target) 2>/dev/null | grep -qxF \(line); then launchctl bootout \(target) >/dev/null 2>&1; fi")
++        }
++        if force {
++            lines += [
++                "from=\(Self.quoted(kept.original))", "ps -axo pid=,comm= | while read -r id program; do",
++                "  case \"$program\" in \"$from\"|\"$from\"/*) kill -9 \"$id\" 2>/dev/null;; esac", "done",
++            ]
++        }
++        lines.append("exit 0")
 +        return lines.joined(separator: "\n") + "\n"
 +    }
-+    public func script(restores kept: Kept) -> String {
-+        let from = Self.quoted(place(kept))
-+        let to = Self.quoted(kept.original)
-+        return [
-+            "[ ! -L \(from) ] && [ -e \(from) ] && [ ! -e \(to) ] || exit 3", "/bin/chmod \(String(kept.mode, radix: 8)) \(from)", "/bin/mv -n \(from) \(to)",
-+            "[ -e \(to) ] && [ ! -e \(from) ]",
-+        ].joined(separator: "\n") + "\n"
++
++    /// Gives it back. The note was written by the administrator, and what it asks is checked again.
++    public func script(restores kept: Kept) throws(LockerError) -> String {
++        guard kept.elevated, shared != nil, Self.allows(kept.original, home: home, own: own) else { throw .protected }
++        guard !isLeaving(kept) else { throw .leaving }
++        var lines = opening(kept) + ["safe \"$store\" && safe \"$store/Quarantine\" && safe \"$box\" || stop 'The quarantine is not safe.'"]
++        lines.append("[ -e \"$box/item\" ] && [ ! -L \"$box/item\" ] || stop 'It is no longer here.'")
++        lines += entering(kept)
++        lines += [
++            "[ ! -e \"$name\" ] && [ ! -L \"$name\" ] || stop 'Another item is already in the original place.'",
++            "chmod \(String(kept.bits, radix: 8)) \"$box/item\"", "mv $flags \"$box/item\" \"$name\"",
++            "if [ -e \"$box/item\" ]; then chmod 000 \"$box/item\"; stop 'It did not go back.'; fi", "rm -f \"$box/note.json\"", "rmdir \"$box\"", "exit 0",
++        ]
++        return lines.joined(separator: "\n") + "\n"
++    }
++
++    /// Hands it to the person, who can then send it to the Trash. The names inside are given while nobody else can enter, and
++    /// the folder around them comes last.
++    public func script(releases kept: Kept, to user: UInt32) throws(LockerError) -> String {
++        guard kept.elevated, shared != nil else { throw .protected }
++        let name = (leaving(kept) as NSString).lastPathComponent
++        var lines = opening(kept) + ["safe \"$store\" && safe \"$store/Quarantine\" && safe \"$box\" || stop 'The quarantine is not safe.'"]
++        lines += [
++            "[ -e \"$box/item\" ] && [ ! -L \"$box/item\" ] || stop 'It is no longer here.'", "[ -d \"$box/out\" ] || mkdir \"$box/out\"",
++            "safe \"$box/out\" || stop 'The quarantine is not safe.'", "chmod 700 \"$box/out\"", "out=\"$box/out\"/\(Self.quoted(name))",
++            "mv $flags \"$box/item\" \"$out\"", "[ -e \"$out\" ] || stop 'It did not leave.'", "chmod -R a-s,u+rwX \"$out\"", "chown -hR \(user) \"$out\"",
++            "chown \(user) \"$box/out\"", "exit 0",
++        ]
++        return lines.joined(separator: "\n") + "\n"
 +    }
 +}
 diff --git a/BrisaCore/Sources/BrisaCore/MalwareRules.swift b/BrisaCore/Sources/BrisaCore/MalwareRules.swift
-index 7a82f1c..bb6915d 100644
+index 7a82f1c..9083a00 100644
 --- a/BrisaCore/Sources/BrisaCore/MalwareRules.swift
 +++ b/BrisaCore/Sources/BrisaCore/MalwareRules.swift
-@@ -6,9 +6,25 @@ public struct MalwareRules: Sendable {
+@@ -6,10 +6,27 @@ public struct MalwareRules: Sendable {
      public enum Digest: Sendable { case sha1, sha256 }
      public typealias Hasher = @Sendable (Digest, UnsafeRawBufferPointer) -> String
  
@@ -4809,14 +5238,55 @@ index 7a82f1c..bb6915d 100644
 +        }
 +    }
 +
-+    /// One byte to compare, one of several bytes, a gap, or a choice between sequences.
++    /// One byte to compare, one of several bytes, a gap, a gap without an end, or a choice between sequences.
      indirect enum Step: Sendable {
          case byte(value: UInt8, mask: UInt8)
 +        case one(Bytes)
          case jump(Int, Int)
++        case far(Int)
          case choice([[Step]])
      }
-@@ -65,9 +81,19 @@ public struct MalwareRules: Sendable {
+     struct Pattern: Sendable {
+@@ -18,11 +35,28 @@ public struct MalwareRules: Sendable {
+         let fullword: Bool
+     }
+     struct Form: Sendable {
++        /// The pattern as it was written, to join it with others.
++        let whole: [Step]
++        /// Until the first gap without an end.
+         let steps: [Step]
++        /// What comes after each gap without an end, with the shortest length of the gap.
++        let tails: [(gap: Int, form: Form)]
+         /// The bytes before the first gap, with the mask above the value. Most places fail here, at once.
+         let head: [UInt16]
+-        init(_ steps: [Step]) {
++        init(_ whole: [Step]) {
++            self.whole = whole
++            var parts: [(gap: Int, steps: [Step])] = [(0, [])]
++            for step in whole {
++                if case .far(let gap) = step {
++                    // Two gaps in a row are one.
++                    if parts.count > 1, parts[parts.count - 1].steps.isEmpty { parts[parts.count - 1].gap += gap } else { parts.append((gap, [])) }
++                } else {
++                    parts[parts.count - 1].steps.append(step)
++                }
++            }
++            let steps = parts[0].steps
+             self.steps = steps
++            tails = parts.dropFirst().map { ($0.gap, Form($0.steps)) }
+             var head = [UInt16]()
+             for step in steps {
+                 guard case .byte(let value, let mask) = step else { break }
+@@ -42,7 +76,7 @@ public struct MalwareRules: Sendable {
+                 var parts = [[Step]]()
+                 for choice in choices {
+                     guard let inner = all(choice) else { return nil }
+-                    parts += inner.map(\.steps)
++                    parts += inner.map(\.whole)
+                 }
+                 guard lines.count * parts.count <= 4096 else { return nil }
+                 lines = lines.flatMap { line in parts.map { line + $0 } }
+@@ -65,9 +99,19 @@ public struct MalwareRules: Sendable {
          case found(Int), at(Int, Node), within(Int, Node, Node), count(Int)
          case of(need: Int, [Int])
          case rule(Int)
@@ -4836,7 +5306,7 @@ index 7a82f1c..bb6915d 100644
          let hidden: Bool
          let condition: Node
      }
-@@ -77,7 +103,11 @@ public struct MalwareRules: Sendable {
+@@ -77,7 +121,11 @@ public struct MalwareRules: Sendable {
      /// Patterns whose places matter, as in `#a > 2`.
      private let counted: Set<Int>
      private let index: Index
@@ -4849,11 +5319,12 @@ index 7a82f1c..bb6915d 100644
      public var count: Int { rules.count { !$0.hidden } }
      /// Patterns that no table helps to find. For the tests, because they decide the speed.
      var loose: Int { index.loose.count }
-@@ -85,10 +115,11 @@ public struct MalwareRules: Sendable {
+@@ -85,19 +133,86 @@ public struct MalwareRules: Sendable {
      public init(_ source: String) {
          var parser = Parser(source)
          parser.run()
-+        mark = source.utf8.reduce(0xCBF2_9CE4_8422_2325) { ($0 ^ UInt64($1)) &* 0x100_0000_01B3 }
++        // The number changes when the engine reads the same rules in another way.
++        mark = source.utf8.reduce(0xCBF2_9CE4_8422_2325 ^ 2) { ($0 ^ UInt64($1)) &* 0x100_0000_01B3 }
          rules = parser.rules
          patterns = parser.patterns
          counted = parser.counted
@@ -4862,17 +5333,86 @@ index 7a82f1c..bb6915d 100644
          index = Index(parser.patterns)
      }
  
-@@ -98,6 +129,9 @@ public struct MalwareRules: Sendable {
-         var state = State(data: data, found: index.search(data, patterns, counted), rules: self, hasher: hasher)
-         return rules.indices.filter { !rules[$0].hidden && state.holds($0) }.map { rules[$0].name }
+-    /// Names of the rules that match. `hasher` is called only when a rule reaches a comparison of hashes.
+-    public func matches(_ data: UnsafeRawBufferPointer, hasher: @escaping Hasher) -> [String] {
+-        guard data.count > 0 else { return [] }
+-        var state = State(data: data, found: index.search(data, patterns, counted), rules: self, hasher: hasher)
+-        return rules.indices.filter { !rules[$0].hidden && state.holds($0) }.map { rules[$0].name }
++    /// - Parameters:
++    ///   - stop: asked while a file is read, because one file can take long.
++    ///   - hasher: called only when a rule reaches a comparison of hashes.
++    public func answer(_ data: UnsafeRawBufferPointer, stop: () -> Bool = { false }, hasher: @escaping Hasher) -> Answer {
++        guard data.count > 0 else { return Answer(names: [], whole: true) }
++        return withoutActuallyEscaping(stop) { stop in
++            let effort = Effort(data.count, stop: stop)
++            let found = index.search(data, patterns, counted, effort)
++            guard !effort.stopped else { return Answer(names: [], whole: false) }
++            var state = State(data: data, found: found, rules: self, effort: effort, hasher: hasher)
++            let names = rules.indices.filter { !rules[$0].hidden && state.holds($0) && state.isSure($0) }.map { rules[$0].name }
++            return Answer(names: names, whole: effort.whole)
++        }
++    }
++
++    /// Names of the rules that match, for whoever has all the time.
++    public func matches(_ data: UnsafeRawBufferPointer, hasher: @escaping Hasher) -> [String] { answer(data, hasher: hasher).names }
++
++    public struct Answer: Sendable, Equatable {
++        public let names: [String]
++        /// Every rule had its answer. A file can be made so that comparing it never ends, and then this is false: what was
++        /// found is true, and what was not found means nothing.
++        public let whole: Bool
      }
++
++    /// How much one file may cost. Honest files need a small part of it.
++    final class Effort {
++        private(set) var spent = 0
++        private let most: Int
++        private let share: Int
++        private var each = [Int: Int]()
++        /// Patterns that were given up, because they alone took too much.
++        private(set) var given = Set<Int>()
++        private(set) var stopped = false
++        private(set) var over = false
++        private var next = Effort.pause
++        private let stop: () -> Bool
++        private static let pause = 8_000_000
++        var whole: Bool { given.isEmpty && !over && !stopped }
++
++        init(_ size: Int, stop: @escaping () -> Bool) {
++            most = 1_500_000_000 + size * 40
++            share = most / 5
++            self.stop = stop
++        }
++
++        /// - Returns: false when it is time to leave.
++        @inline(__always) func spend(_ cost: Int) -> Bool {
++            spent &+= cost
++            return spent < next || look()
++        }
++        /// The slow comparisons, which are the ones that somebody can multiply.
++        /// - Returns: false when it is time to leave this pattern.
++        func spend(_ cost: Int, on pattern: Int) -> Bool {
++            let all = (each[pattern] ?? 0) + cost
++            each[pattern] = all
++            if all > share { given.insert(pattern) }
++            return spend(cost) && all <= share
++        }
++        private func look() -> Bool {
++            if !stopped, stop() { stopped = true }
++            if spent > most { over = true }
++            // Once it is time to leave, every question after has the same answer.
++            next = stopped || over ? .min : spent + Self.pause
++            return !stopped && !over
++        }
++        func tire() { over = true }
++    }
 +
 +    /// How Apple calls it, when it says so.
 +    func about(_ name: String) -> String? { rules.first { $0.name == name }?.about }
  }
  
  // MARK: Reading the rules
-@@ -111,9 +145,13 @@ extension MalwareRules {
+@@ -111,9 +226,13 @@ extension MalwareRules {
          var rules = [Rule]()
          var patterns = [Pattern]()
          var counted = Set<Int>()
@@ -4887,7 +5427,7 @@ index 7a82f1c..bb6915d 100644
  
          init(_ source: String) { text = Array(source.utf8) }
  
-@@ -133,13 +171,14 @@ extension MalwareRules {
+@@ -133,13 +252,14 @@ extension MalwareRules {
                  let start = at
                  let kept = (patterns.count, counted)
                  do {
@@ -4904,7 +5444,7 @@ index 7a82f1c..bb6915d 100644
                      at = start
                      skipBody()
                  }
-@@ -218,7 +257,19 @@ extension MalwareRules {
+@@ -218,7 +338,19 @@ extension MalwareRules {
  
          private mutating func skipBody() {
              var depth = 0
@@ -4925,7 +5465,7 @@ index 7a82f1c..bb6915d 100644
                  if word == "{" { depth += 1 }
                  if word == "}" {
                      depth -= 1
-@@ -231,6 +282,8 @@ extension MalwareRules {
+@@ -231,6 +363,8 @@ extension MalwareRules {
  
          private mutating func body() throws -> Node {
              local = []
@@ -4934,7 +5474,7 @@ index 7a82f1c..bb6915d 100644
              while let word = peek(), word != "{" { _ = next() }
              try expect("{")
              if peek() == "meta" {
-@@ -239,7 +292,9 @@ extension MalwareRules {
+@@ -239,7 +373,9 @@ extension MalwareRules {
                  while let word = peek(), word != "strings", word != "condition" {
                      _ = next()
                      try expect("=")
@@ -4945,7 +5485,7 @@ index 7a82f1c..bb6915d 100644
                  }
              }
              if peek() == "strings" {
-@@ -270,7 +325,12 @@ extension MalwareRules {
+@@ -270,7 +406,12 @@ extension MalwareRules {
              case 34:
                  guard let word = next() else { throw Unsupported() }
                  plain = try Self.unescape(Array(word.utf8.dropFirst()))
@@ -4959,24 +5499,19 @@ index 7a82f1c..bb6915d 100644
              }
              var words = Set<String>()
              while let word = peek(), ["ascii", "wide", "nocase", "fullword", "private", "xor", "base64", "base64wide"].contains(word) {
-@@ -288,11 +348,14 @@ extension MalwareRules {
+@@ -288,8 +429,9 @@ extension MalwareRules {
                  let wide = words.contains("wide")
                  steps = wide && words.contains("ascii") ? [.choice([form(false), form(true)])] : form(wide)
              }
 -            guard !steps.isEmpty, let forms = Form.all(steps) else { throw Unsupported() }
 -            local.append((name, patterns.count))
-+            guard !steps.isEmpty, let forms = Form.all(steps), !forms.contains(where: { $0.steps.isEmpty }) else { throw Unsupported() }
++            guard !steps.isEmpty, let forms = Form.all(steps), !forms.contains(where: { form in form.steps.isEmpty || form.tails.contains { $0.form.steps.isEmpty } }) else { throw Unsupported() }
 +            // A pattern without a name gets one that no condition can write.
 +            local.append((name == "$" ? "$\u{0}\(patterns.count)" : name, patterns.count))
              patterns.append(Pattern(forms: forms, fullword: words.contains("fullword")))
          }
  
-+        private static let far = 16_000_000
-+
-         private mutating func hex(until end: UInt8) throws -> [Step] {
-             var steps = [Step]()
-             func digit(_ byte: UInt8) -> UInt8? { Character(UnicodeScalar(byte)).hexDigitValue.map(UInt8.init) }
-@@ -315,8 +378,13 @@ extension MalwareRules {
+@@ -315,8 +457,14 @@ extension MalwareRules {
                      }
                      at += 1
                      let sides = String(decoding: range, as: UTF8.self).split(separator: "-", omittingEmptySubsequences: false)
@@ -4984,15 +5519,16 @@ index 7a82f1c..bb6915d 100644
 -                    else { throw Unsupported() }
 +                    guard sides.count <= 2, let low = sides[0].isEmpty && sides.count == 2 ? 0 : Int(sides[0]) else { throw Unsupported() }
 +                    if sides.count == 2, sides[1].isEmpty {
-+                        // Without an end, as in `[4-]`. It has to stop somewhere, and no program has its parts so far apart.
-+                        steps.append(.jump(low, max(low, Self.far)))
++                        // Without an end, as in `[4-]`.
++                        guard low <= 1_000_000 else { throw Unsupported() }
++                        steps.append(.far(low))
 +                        continue
 +                    }
 +                    guard let high = sides.count == 1 ? low : Int(sides[1]), high >= low, high <= 4096 else { throw Unsupported() }
                      steps.append(.jump(low, high))
                  case 40:
                      var choices = [[Step]]()
-@@ -324,7 +392,7 @@ extension MalwareRules {
+@@ -324,7 +472,7 @@ extension MalwareRules {
                          at += 1
                          choices.append(try hex(until: 41))
                      } while text[at - 1] != 41
@@ -5001,7 +5537,7 @@ index 7a82f1c..bb6915d 100644
                  default:
                      guard at + 1 < text.count else { throw Unsupported() }
                      let pair = (byte, text[at + 1])
-@@ -347,6 +415,22 @@ extension MalwareRules {
+@@ -347,6 +495,22 @@ extension MalwareRules {
              }
          }
  
@@ -5024,7 +5560,7 @@ index 7a82f1c..bb6915d 100644
          private static func unescape(_ raw: [UInt8]) throws -> [UInt8] {
              var out = [UInt8]()
              var i = 0
-@@ -412,6 +496,7 @@ extension MalwareRules {
+@@ -412,6 +576,7 @@ extension MalwareRules {
          }
  
          private func id(_ name: String) throws -> Int {
@@ -5032,7 +5568,7 @@ index 7a82f1c..bb6915d 100644
              guard let match = local.first(where: { $0.name == "$" + name.dropFirst() }) else { throw Unsupported() }
              return match.id
          }
-@@ -443,6 +528,8 @@ extension MalwareRules {
+@@ -443,6 +608,8 @@ extension MalwareRules {
                  return inside
              }
              if word.hasPrefix("\"") { return .text(word.dropFirst().lowercased()) }
@@ -5041,7 +5577,7 @@ index 7a82f1c..bb6915d 100644
              if word == "all" || word == "any" || word == "none" {
                  try expect("of")
                  let ids = try set()
-@@ -478,6 +565,15 @@ extension MalwareRules {
+@@ -478,6 +645,15 @@ extension MalwareRules {
                  counted.insert(id)
                  return .count(id)
              }
@@ -5057,7 +5593,7 @@ index 7a82f1c..bb6915d 100644
              switch word {
              case "filesize": return .filesize
              case "true", "false": return .bool(word == "true")
-@@ -502,6 +598,53 @@ extension MalwareRules {
+@@ -502,6 +678,53 @@ extension MalwareRules {
              }
          }
  
@@ -5111,7 +5647,7 @@ index 7a82f1c..bb6915d 100644
          private static func number(_ word: String) -> Int64? {
              if word.hasPrefix("0x") { return Int64(word.dropFirst(2), radix: 16) }
              if word.hasSuffix("KB") { return Int64(word.dropLast(2)).map { $0 * 1024 } }
-@@ -511,6 +654,219 @@ extension MalwareRules {
+@@ -511,23 +734,253 @@ extension MalwareRules {
      }
  }
  
@@ -5331,7 +5867,91 @@ index 7a82f1c..bb6915d 100644
  // MARK: Looking in the file
  
  extension MalwareRules.Form {
-@@ -551,6 +907,9 @@ extension MalwareRules.Form {
++    /// The last place where each tail may start, looked for once in each file. Going through a gap without an end again and
++    /// again would take hours in a file made for that.
++    final class Tails {
++        fileprivate var last = [Int: Int]()
++        fileprivate let effort: MalwareRules.Effort
++        fileprivate let pattern: Int
++        init(_ effort: MalwareRules.Effort, _ pattern: Int) {
++            self.effort = effort
++            self.pattern = pattern
++        }
++    }
++
+     /// Whether the pattern is at this place. Gaps try every length they allow.
+-    func matches(_ data: UnsafeRawBufferPointer, at start: Int, fullword: Bool) -> Bool {
++    /// - Parameter cost: grows with the work that the place gave.
++    func matches(_ data: UnsafeRawBufferPointer, at start: Int, fullword: Bool, _ known: Tails?, _ cost: inout Int) -> Bool {
+         guard start + head.count <= data.count else { return false }
+         var place = start
+         for wanted in head {
+             guard UInt16(data[place]) & (wanted >> 8) == wanted & 0xFF else { return false }
+             place += 1
+         }
+-        if head.count < steps.count && !fullword {
++        if head.count < steps.count && !fullword && tails.isEmpty {
+             var budget = 400
+-            if let found = Self.quick(steps, head.count, data, place, &budget) { return found }
++            let found = Self.quick(steps, head.count, data, place, &budget)
++            cost += 400 - max(0, budget)
++            if let found { return found }
+         }
+-        let ends = head.count == steps.count ? [place] : Self.ends(steps[head.count...], data, [place])
+-        guard fullword else { return !ends.isEmpty }
++        let ends = head.count == steps.count ? [place] : Self.ends(steps[head.count...], data, [place], &cost)
++        guard let nearest = ends.min() else { return false }
++        if let known, !tails.isEmpty { return nearest + tails[0].gap <= last(0, data, known) }
++        guard fullword else { return true }
+         func letter(_ place: Int) -> Bool {
+             guard place >= 0, place < data.count else { return false }
+             switch data[place] {
+@@ -538,6 +991,44 @@ extension MalwareRules.Form {
+         return !letter(start - 1) && ends.contains { !letter($0) }
+     }
+ 
++    /// The last place where the tail of this number is, with all the ones after it, or -1.
++    private func last(_ number: Int, _ data: UnsafeRawBufferPointer, _ known: Tails) -> Int {
++        if let place = known.last[number] { return place }
++        let tail = tails[number].form
++        // Whatever starts after the next one starts too late.
++        var limit = data.count
++        if number + 1 < tails.count {
++            let after = last(number + 1, data, known)
++            limit = after < 0 ? -1 : after - tails[number + 1].gap
++        }
++        var place = min(limit, data.count - 1)
++        let first = tail.head.first
++        var cost = 0
++        while place >= 0 {
++            cost += 1
++            if first == nil || UInt16(data[place]) & (first! >> 8) == first! & 0xFF, tail.starts(at: place, data), tail.ends(from: place, data, &cost).contains(where: { $0 <= limit }) {
++                break
++            }
++            place -= 1
++            guard cost > 4_000_000 else { continue }
++            if !known.effort.spend(cost, on: known.pattern) { place = -1 }
++            cost = 0
++        }
++        _ = known.effort.spend(cost, on: known.pattern)
++        known.last[number] = place
++        return place
++    }
++
++    private func starts(at start: Int, _ data: UnsafeRawBufferPointer) -> Bool {
++        guard start + head.count <= data.count else { return false }
++        for (index, wanted) in head.enumerated() where UInt16(data[start + index]) & (wanted >> 8) != wanted & 0xFF { return false }
++        return true
++    }
++    private func ends(from start: Int, _ data: UnsafeRawBufferPointer, _ cost: inout Int) -> [Int] {
++        let place = start + head.count
++        return head.count == steps.count ? [place] : Self.ends(steps[head.count...], data, [place], &cost)
++    }
++
+     /// Tries one gap after the other, which is enough almost always. Gives up with `nil` when it takes too long.
+     private static func quick(
+         _ steps: [MalwareRules.Step], _ first: Int, _ data: UnsafeRawBufferPointer, _ start: Int, _ budget: inout Int
+@@ -551,6 +1042,9 @@ extension MalwareRules.Form {
              case .byte(let value, let mask):
                  guard place < data.count, data[place] & mask == value else { return false }
                  place += 1
@@ -5341,7 +5961,30 @@ index 7a82f1c..bb6915d 100644
              case .jump(let low, let high):
                  if low == high {
                      place += low
-@@ -585,6 +944,13 @@ extension MalwareRules.Form {
+@@ -562,7 +1056,7 @@ extension MalwareRules.Form {
+                     }
+                     return false
+                 }
+-            case .choice: return nil
++            case .choice, .far: return nil
+             }
+             index += 1
+         }
+@@ -572,11 +1066,12 @@ extension MalwareRules.Form {
+     /// Every place where the steps may end, from every place where they may start. All of them advance together: trying
+     /// one gap after the other would take for ever in code, where the same bytes come again and again.
+     private static func ends(
+-        _ steps: ArraySlice<MalwareRules.Step>, _ data: UnsafeRawBufferPointer, _ starts: [Int]
++        _ steps: ArraySlice<MalwareRules.Step>, _ data: UnsafeRawBufferPointer, _ starts: [Int], _ cost: inout Int
+     ) -> [Int] {
+         var places = starts
+         var index = steps.startIndex
+         while index < steps.endIndex, !places.isEmpty {
++            cost += places.count
+             switch steps[index] {
+             case .byte(let value, let mask):
+                 var kept = 0
+@@ -585,6 +1080,13 @@ extension MalwareRules.Form {
                      kept += 1
                  }
                  places.removeLast(places.count - kept)
@@ -5355,15 +5998,127 @@ index 7a82f1c..bb6915d 100644
              case .jump(let low, let high):
                  // The next byte is looked at already here, so that most of the gap is never kept.
                  var next: (value: UInt8, mask: UInt8)?
-@@ -736,10 +1102,18 @@ extension MalwareRules {
+@@ -595,6 +1097,7 @@ extension MalwareRules.Form {
+                     let first = max(from, place + low)
+                     let last = min(place + high, data.count)
+                     guard first <= last else { continue }
++                    cost += last - first + 1
+                     if let next {
+                         for spot in first...last where spot < data.count && data[spot] & next.mask == next.value {
+                             reached.append(spot + 1)
+@@ -606,7 +1109,7 @@ extension MalwareRules.Form {
+                 }
+                 places = reached
+                 if next != nil { index += 1 }
+-            case .choice: return []  // Written out before.
++            case .choice, .far: return []  // Written out and cut before.
+             }
+             index += 1
+         }
+@@ -703,50 +1206,105 @@ extension MalwareRules {
+             return (keys, best.run.count, best.nearest, best.farthest)
+         }
+ 
+-        func search(_ data: UnsafeRawBufferPointer, _ patterns: [Pattern], _ counted: Set<Int>) -> Found {
++        func search(_ data: UnsafeRawBufferPointer, _ patterns: [Pattern], _ counted: Set<Int>, _ effort: Effort) -> Found {
+             var found = Found(seen: [Bool](repeating: false, count: patterns.count))
+-            func check(_ id: Int, _ form: Int, _ start: Int) {
+-                guard start >= 0, patterns[id].forms[form].matches(data, at: start, fullword: patterns[id].fullword) else { return }
++            var tails = [Int: Form.Tails]()
++            // Counted here first: asking for each place would cost more than the place.
++            var small = 0
++            var some = false
++            func check(_ id: Int, _ number: Int, _ start: Int) {
++                guard start >= 0 else { return }
++                let form = patterns[id].forms[number]
++                var known: Form.Tails?
++                if !form.tails.isEmpty {
++                    let key = id << 16 | number
++                    known = tails[key] ?? Form.Tails(effort, id)
++                    tails[key] = known
++                }
++                var cost = 0
++                let there = form.matches(data, at: start, fullword: patterns[id].fullword, known, &cost)
++                if cost < 300 {
++                    small &+= cost
++                } else {
++                    _ = effort.spend(cost, on: id)
++                    some = !effort.given.isEmpty
++                }
++                guard there else { return }
+                 found.seen[id] = true
+                 guard counted.contains(id), (found.places[id]?.count ?? 0) < 10_000 else { return }
+                 found.places[id, default: []].insert(start)
+             }
+-            func check(_ hits: [Hit], _ place: Int) {
++            /// - Returns: false when it is time to leave.
++            func check(_ hits: [Hit], _ place: Int) -> Bool {
+                 for hit in hits where !found.seen[hit.pattern] || counted.contains(hit.pattern) {
+-                    for start in max(0, place - hit.farthest)...max(0, place - hit.nearest) { check(hit.pattern, hit.form, start) }
++                    if some, effort.given.contains(hit.pattern) { continue }
++                    let first = max(0, place - hit.farthest)
++                    let last = max(0, place - hit.nearest)
++                    for start in first...last { check(hit.pattern, hit.form, start) }
++                    small &+= last - first + 1
++                }
++                guard small > 500_000 || some || effort.over || effort.stopped else { return true }
++                defer { small = 0 }
++                return effort.spend(small)
++            }
++            /// Reads the file in parts, so that a stop never waits for the end.
++            func parts(_ count: Int, _ read: (Range<Int>) -> Bool) {
++                var start = 0
++                while start < count {
++                    let end = min(count, start + 4_000_000)
++                    guard read(start..<end), effort.spend(end - start) else { return }
++                    start = end
+                 }
+             }
+             if data.count >= 4 {
+                 filter.withUnsafeBufferPointer { filter in
+-                    for place in 0...(data.count - 4) {
+-                        let key = UInt32(littleEndian: data.loadUnaligned(fromByteOffset: place, as: UInt32.self))
+-                        let slot = Self.slot(key)
+-                        if filter[slot >> 6] & Self.bit(slot) != 0, let hits = table[key] { check(hits, place) }
++                    parts(data.count - 3) { part in
++                        for place in part {
++                            let key = UInt32(littleEndian: data.loadUnaligned(fromByteOffset: place, as: UInt32.self))
++                            let slot = Self.slot(key)
++                            if filter[slot >> 6] & Self.bit(slot) != 0, let hits = table[key], !check(hits, place) { return false }
++                        }
++                        return true
+                     }
+                 }
+             }
+-            if !pairs.isEmpty && data.count >= 2 {
++            if !pairs.isEmpty && data.count >= 2 && !effort.over && !effort.stopped {
+                 pairFilter.withUnsafeBufferPointer { filter in
+-                    for place in 0...(data.count - 2) {
+-                        let high = Int(data[place + 1]) << 8
+-                        let key = high | Int(data[place])
+-                        if filter[key >> 6] & Self.bit(key) != 0, let hits = pairs[key] { check(hits, place) }
++                    parts(data.count - 1) { part in
++                        for place in part {
++                            let high = Int(data[place + 1]) << 8
++                            let key = high | Int(data[place])
++                            if filter[key >> 6] & Self.bit(key) != 0, let hits = pairs[key], !check(hits, place) { return false }
++                        }
++                        return true
+                     }
+                 }
              }
              for (id, number) in loose where !found.seen[id] || counted.contains(id) {
++                guard !effort.over && !effort.stopped else { break }
                  let form = patterns[id].forms[number]
++                let once = !counted.contains(id)
 +                // With a choice of bytes at the start there is no byte to look for.
 +                if form.head.isEmpty {
-+                    for place in 0..<data.count {
-+                        check(id, number, place)
-+                        if found.seen[id] && !counted.contains(id) { break }
++                    parts(data.count) { part in
++                        for place in part {
++                            check(id, number, place)
++                            if (once && found.seen[id]) || effort.given.contains(id) { return false }
++                        }
++                        return !effort.over && !effort.stopped
 +                    }
 +                    continue
 +                }
@@ -5371,24 +6126,93 @@ index 7a82f1c..bb6915d 100644
                  let offset = form.head.firstIndex { $0 >> 8 != 0 } ?? 0
 -                let mask = form.head.isEmpty ? 0 : UInt8(form.head[offset] >> 8)
 -                let value = form.head.isEmpty ? 0 : UInt8(truncatingIfNeeded: form.head[offset])
+-                var place = offset
+-                while place < data.count {
+-                    if data[place] & mask == value {
 +                let mask = UInt8(form.head[offset] >> 8)
 +                let value = UInt8(truncatingIfNeeded: form.head[offset])
-                 var place = offset
-                 while place < data.count {
-                     if data[place] & mask == value {
-@@ -759,6 +1133,11 @@ extension MalwareRules {
++                parts(data.count) { part in
++                    for place in part where place >= offset && data[place] & mask == value {
+                         check(id, number, place - offset)
+-                        if found.seen[id] && !counted.contains(id) { break }
++                        if (once && found.seen[id]) || effort.given.contains(id) { return false }
+                     }
+-                    place += 1
++                    return !effort.over && !effort.stopped
+                 }
+             }
+             return found
+@@ -757,13 +1315,23 @@ extension MalwareRules {
+         let data: UnsafeRawBufferPointer
+         let found: Found
          let rules: MalwareRules
++        let effort: Effort
          let hasher: Hasher
          private var known = [Int: Bool]()
++        /// Several rules ask for the hash of the same part.
++        private var hashes = [String: String]()
++        private var tails = [Int: Form.Tails]()
 +        /// The places of a pattern in order, only for the rules that ask for one by its number.
 +        private var ordered = [Int: [Int]]()
 +        private var turns = [Int64]()
 +        /// A rule may never keep the scan busy for ever.
 +        private var budget = 200_000
  
-         init(data: UnsafeRawBufferPointer, found: Found, rules: MalwareRules, hasher: @escaping Hasher) {
+-        init(data: UnsafeRawBufferPointer, found: Found, rules: MalwareRules, hasher: @escaping Hasher) {
++        init(data: UnsafeRawBufferPointer, found: Found, rules: MalwareRules, effort: Effort, hasher: @escaping Hasher) {
              self.data = data
-@@ -794,6 +1173,25 @@ extension MalwareRules {
+             self.found = found
+             self.rules = rules
++            self.effort = effort
+             self.hasher = hasher
+         }
+ 
+@@ -774,6 +1342,26 @@ extension MalwareRules {
+             return value
+         }
+ 
++        /// A pattern that was given up may be in the file all the same. A rule that asks for something not to be there, or
++        /// counts how many there are, cannot be believed then. The others can: what they found is there.
++        func isSure(_ id: Int) -> Bool { effort.whole || isSure(rules.rules[id].condition, turned: false) }
++        private func isSure(_ node: Node, turned: Bool) -> Bool {
++            let unknown: (Int) -> Bool = { effort.over || effort.given.contains($0) }
++            switch node {
++            case .all(let parts), .any(let parts), .several(_, let parts): return parts.allSatisfy { isSure($0, turned: turned) }
++            case .not(let part): return isSure(part, turned: true)
++            case .found(let id), .at(let id, _): return !turned || !unknown(id)
++            case .of(_, let ids): return !turned || !ids.contains(where: unknown)
++            case .count(let id), .within(let id, _, _), .place(let id, _): return !unknown(id)
++            case .compare(_, let left, let right), .math(_, let left, let right): return isSure(left, turned: true) && isSure(right, turned: true)
++            case .loop(let need, let from, let to, let body): return [need, from, to, body].allSatisfy { isSure($0, turned: true) }
++            case .rule(let id): return isSure(rules.rules[id].condition, turned: turned)
++            case .read(_, _, let place): return isSure(place, turned: true)
++            case .hash(_, let start, let size): return isSure(start, turned: true) && isSure(size, turned: true)
++            case .number, .text, .filesize, .bool, .turn: return true
++            }
++        }
++
+         private mutating func truth(_ node: Node) -> Bool {
+             switch node {
+             case .all(let parts):
+@@ -788,18 +1376,52 @@ extension MalwareRules {
+             case .at(let id, let place):
+                 guard let place = number(place), place >= 0, place < data.count else { return false }
+                 let pattern = rules.patterns[id]
+-                return pattern.forms.contains { $0.matches(data, at: Int(place), fullword: pattern.fullword) }
++                for (number, form) in pattern.forms.enumerated() {
++                    var tail: Form.Tails?
++                    if !form.tails.isEmpty {
++                        tail = tails[id << 16 | number] ?? Form.Tails(effort, id)
++                        tails[id << 16 | number] = tail
++                    }
++                    var cost = 1
++                    let there = form.matches(data, at: Int(place), fullword: pattern.fullword, tail, &cost)
++                    guard effort.spend(cost, on: id) else { return there }
++                    if there { return true }
++                }
++                return false
+             case .within(let id, let low, let high):
+                 guard let low = number(low), let high = number(high) else { return false }
                  return found.places[id]?.contains { Int64($0) >= low && Int64($0) <= high } == true
              case .of(let need, let ids): return ids.count { found.seen[$0] } >= need
              case .rule(let id): return holds(id)
@@ -5404,7 +6228,10 @@ index 7a82f1c..bb6915d 100644
 +                var count: Int64 = 0
 +                for value in from...to {
 +                    budget -= 1
-+                    guard budget > 0 else { return false }
++                    guard budget > 0 else {
++                        effort.tire()
++                        return false
++                    }
 +                    turns.append(value)
 +                    if truth(body) { count += 1 }
 +                    turns.removeLast()
@@ -5414,7 +6241,16 @@ index 7a82f1c..bb6915d 100644
              case .compare(let sign, .hash(let kind, let start, let size), .text(let expected)):
                  guard let start = number(start), let size = number(size), start >= 0, size >= 0, start <= data.count,
                      size <= Int64(data.count) - start
-@@ -816,9 +1214,15 @@ extension MalwareRules {
+                 else { return false }
+-                let part = UnsafeRawBufferPointer(rebasing: data[Int(start)..<Int(start + size)])
+-                return (hasher(kind, part) == expected) == (sign == "==")
++                let key = "\(kind) \(start) \(size)"
++                if hashes[key] == nil { hashes[key] = hasher(kind, UnsafeRawBufferPointer(rebasing: data[Int(start)..<Int(start + size)])) }
++                return (hashes[key] == expected) == (sign == "==")
+             case .compare(let sign, let left, let right):
+                 guard let left = number(left), let right = number(right) else { return false }
+                 switch sign {
+@@ -816,9 +1438,15 @@ extension MalwareRules {
              }
          }
  
@@ -5432,7 +6268,7 @@ index 7a82f1c..bb6915d 100644
              case .count(let id): return Int64(found.places[id]?.count ?? 0)
              case .read(let bytes, let big, let place):
 diff --git a/BrisaCore/Sources/BrisaCore/MalwareScan.swift b/BrisaCore/Sources/BrisaCore/MalwareScan.swift
-index 4868a5c..b87420c 100644
+index 4868a5c..b535594 100644
 --- a/BrisaCore/Sources/BrisaCore/MalwareScan.swift
 +++ b/BrisaCore/Sources/BrisaCore/MalwareScan.swift
 @@ -2,35 +2,63 @@ import FileProbe
@@ -5569,7 +6405,7 @@ index 4868a5c..b87420c 100644
      public static func check(
          file path: String, rules: MalwareRules, hasher: @escaping MalwareRules.Hasher, everything: Bool = false,
 -        count: inout ScanCount
-+        memory: ScanMemory? = nil, count: inout ScanCount
++        memory: ScanMemory? = nil, stop: () -> Bool = { false }, count: inout ScanCount
      ) -> [Finding] {
          count.seen += 1
          let folder = br_root((path as NSString).deletingLastPathComponent)
@@ -5602,7 +6438,7 @@ index 4868a5c..b87420c 100644
              return []
          }
          // The large ones go one at a time, so that the memory never holds several of them.
-@@ -121,33 +200,71 @@ public enum MalwareScan {
+@@ -121,33 +200,74 @@ public enum MalwareScan {
          defer { if large { heavy.unlock() } }
          // Copied to memory: a file that shrinks while it is mapped would end the app.
          let size = Int(before.bytes)
@@ -5639,7 +6475,10 @@ index 4868a5c..b87420c 100644
 +                    harm: .sample, evidence: ["It is the text that every scanner agreed to recognize"])
 +            ]
 +        }
-+        var found = rules.matches(data, hasher: hasher).map { finding($0, rules.about($0), path) }
++        let answer = rules.answer(data, stop: stop, hasher: hasher)
++        var found = answer.names.map { finding($0, rules.about($0), path) }
++        // Somebody stopped, or the file was made so that comparing it never ends. It is not called clean.
++        if !answer.whole && done == size { count.miss(path) }
 +        if speaks(name, content, data, everything: everything), let behavior = Habits.judge(data) {
 +            found.append(
 +                Finding(
@@ -5648,7 +6487,7 @@ index 4868a5c..b87420c 100644
          }
 -        return rules.matches(data, hasher: hasher).map {
 -            Finding(path: path, name: $0, level: .malware, reason: "Matches a malware rule of Apple.")
-+        if found.isEmpty, done == size, let memory {
++        if found.isEmpty, answer.whole, done == size, let memory {
 +            // Only what is still the same after it was read whole.
 +            var after = BrisaStat()
 +            if br_info(handle, nil, &after) == 0, after.modified == before.modified, after.changed == before.changed, after.bytes == before.bytes {
@@ -5683,16 +6522,16 @@ index 4868a5c..b87420c 100644
          stop: @escaping @Sendable () -> Bool = { false },
          progress: @escaping @Sendable (ScanCount, [Finding]) -> Void = { _, _ in }
      ) -> (count: ScanCount, findings: [Finding]) {
-@@ -163,7 +280,7 @@ public enum MalwareScan {
+@@ -163,7 +283,7 @@ public enum MalwareScan {
                      var count = ScanCount()
                      var findings = [Finding]()
                      for index in stride(from: worker, to: files.count, by: workers) where !stop() {
 -                        findings += pooled { check(file: files[index], rules: rules, hasher: hasher, everything: everything, count: &count) }
-+                        findings += pooled { check(file: files[index], rules: rules, hasher: hasher, everything: everything, memory: memory, count: &count) }
++                        findings += pooled { check(file: files[index], rules: rules, hasher: hasher, everything: everything, memory: memory, stop: stop, count: &count) }
                          count.path = files[index]
                      }
                      board.add(count, findings)
-@@ -174,30 +291,30 @@ public enum MalwareScan {
+@@ -174,30 +294,30 @@ public enum MalwareScan {
                  if batch.count >= 256 { flush() }
              }
              flush()
@@ -5733,7 +6572,7 @@ index 4868a5c..b87420c 100644
          let wanted = Set(keys)
          var more = true
          while more && !stop() {
-@@ -236,12 +353,7 @@ public enum MalwareScan {
+@@ -236,12 +356,7 @@ public enum MalwareScan {
          func add(_ part: ScanCount, _ new: [Finding]) {
              lock.lock()
              defer { lock.unlock() }
@@ -5747,7 +6586,7 @@ index 4868a5c..b87420c 100644
              findings += new
              guard !new.isEmpty || Date().timeIntervalSince(last) > 0.15 else { return }
              last = Date()
-@@ -258,7 +370,8 @@ public enum ClamAV {
+@@ -258,7 +373,8 @@ public enum ClamAV {
          guard line.hasSuffix(" FOUND"), let cut = line.range(of: ": ", options: .backwards) else { return nil }
          let name = line[cut.upperBound...].dropLast(6)
          guard line.hasPrefix("/"), !name.isEmpty else { return nil }
@@ -6068,10 +6907,10 @@ index 0533156..f989e0c 100644
  
 diff --git a/BrisaCore/Sources/BrisaCore/Residents.swift b/BrisaCore/Sources/BrisaCore/Residents.swift
 new file mode 100644
-index 0000000..4f45633
+index 0000000..e51b7bc
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/Residents.swift
-@@ -0,0 +1,260 @@
+@@ -0,0 +1,278 @@
 +import Foundation
 +
 +/// Something that opens, runs or acts on this Mac without anybody asking at that moment.
@@ -6180,8 +7019,15 @@ index 0000000..4f45633
 +    // MARK: launchd
 +
 +    private static let runners: Set<String> = [
-+        "sh", "bash", "zsh", "ksh", "dash", "csh", "tcsh", "osascript", "python", "python3", "perl", "ruby", "node", "curl", "env", "php", "caffeinate", "nohup",
++        "sh", "bash", "zsh", "ksh", "dash", "csh", "tcsh", "osascript", "python", "python3", "perl", "ruby", "node", "curl", "env", "php", "caffeinate", "nohup", "java", "deno", "bun", "swift", "tclsh", "expect",
 +    ]
++
++    /// A program that only runs what others write, as `python3.12`. It is not to blame for what it reads.
++    public static func isRunner(_ path: String) -> Bool {
++        let name = (path as NSString).lastPathComponent.lowercased()
++        return runners.contains(name)
++            || ["python", "ruby", "perl", "php", "node"].contains { name.hasPrefix($0) && name.dropFirst($0.count).allSatisfy { $0.isNumber || $0 == "." || $0 == "-" } }
++    }
 +
 +    /// An item of LaunchAgents or LaunchDaemons, or one that an app registered with macOS.
 +    /// - Parameters:
@@ -6194,8 +7040,7 @@ index 0000000..4f45633
 +        let first = program ?? words.first
 +        // `/bin/sh /Users/me/x.sh`: what matters is the script.
 +        let runner = first.map { ($0 as NSString).lastPathComponent.lowercased() } ?? ""
-+        // `python3.12` too.
-+        let isRunner = runners.contains(runner) || ["python", "ruby", "perl"].contains { runner.hasPrefix($0) && runner.dropFirst($0.count).allSatisfy { $0.isNumber || $0 == "." } }
++        let isRunner = first.map(isRunner) ?? false
 +        let target = isRunner ? words.dropFirst().first { $0.hasPrefix("/") && !$0.contains(" ") } ?? first : first
 +        let tenant = target.flatMap { $0.hasPrefix("/") ? look($0) : nil }
 +        var signs = [String]()
@@ -6276,6 +7121,18 @@ index 0000000..4f45633
 +        return judge(
 +            kind: path.contains("/LaunchDaemons/") ? .daemon : .agent, name: plist["Label"] as? String ?? file, place: path, program: program,
 +            words: words, environment: environment, off: plist["Disabled"] as? Bool == true, look: look)
++    }
++
++    /// An item that Brisa cannot read. macOS reads it all the same, so it may never pass for a good one.
++    /// - Parameter closed: macOS or the administrator keeps it closed. Otherwise it opened, and is not a list that Brisa knows.
++    public static func unread(_ path: String, closed: Bool) -> Resident {
++        let name = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
++        let text = closed ? "Only the administrator can read it, and macOS opens it all the same" : "It is not written as macOS asks, so Brisa could not read it"
++        return Resident(
++            kind: path.contains("/LaunchDaemons/") ? .daemon : .agent, name: name, place: path,
++            finding: Finding(
++                path: path, name: name, level: closed ? .suspicious : .notice, reason: "Brisa could not read what it opens.", source: .startup, harm: .startup,
++                evidence: [text, "Nobody knows what it opens"]))
 +    }
 +
 +    // MARK: Texts that run alone
@@ -6460,10 +7317,10 @@ index 0000000..4708f7c
 +}
 diff --git a/BrisaCore/Tests/BrisaCoreTests/HabitTests.swift b/BrisaCore/Tests/BrisaCoreTests/HabitTests.swift
 new file mode 100644
-index 0000000..f0b778c
+index 0000000..3dd073d
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/HabitTests.swift
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,106 @@
 +import XCTest
 +
 +@testable import BrisaCore
@@ -6561,10 +7418,12 @@ index 0000000..f0b778c
 +    func testScriptsOfThisMachine() throws {
 +        guard let folders = ProcessInfo.processInfo.environment["BRISA_CORPUS"] else { throw XCTSkip("Only when asked") }
 +        let began = Date()
-+        let rules = MalwareRules(OwnRules.source)
-+        XCTAssertEqual(rules.count, OwnRules.all.count)
++        XCTAssertEqual(MalwareRules(OwnRules.source).count, OwnRules.all.count)
++        // With the rules of Apple too, on a Mac, or with other ones: `BRISA_RULES=/file`.
++        let path = ProcessInfo.processInfo.environment["BRISA_RULES"] ?? "/Library/Apple/System/Library/CoreServices/XProtect.bundle/Contents/Resources/XProtect.yara"
++        let rules = MalwareRules(((try? String(contentsOfFile: path, encoding: .utf8)) ?? "") + "\n" + OwnRules.source)
 +        let result = MalwareScan.run(folders.split(separator: ":").map(String.init), rules: rules, hasher: { _, _ in "" })
-+        print("Corpus: \(result.count.seen) files, \(result.count.read) read, \(result.count.bytes / 1_000_000) MB in \(Date().timeIntervalSince(began)) s")
++        print("Corpus: \(rules.count) rules, \(result.count.seen) files, \(result.count.read) read, \(result.count.bytes / 1_000_000) MB in \(Date().timeIntervalSince(began)) s, not read \(result.count.unread) \(result.count.closed)")
 +        for finding in result.findings { print("Corpus: \(finding.level) \(finding.name) \(finding.path) \(finding.evidence)") }
 +    }
 +}
@@ -6631,10 +7490,10 @@ index 351149b..bdefc96 100644
      /// The words of each tool of macOS 15.
 diff --git a/BrisaCore/Tests/BrisaCoreTests/ProtectionTests.swift b/BrisaCore/Tests/BrisaCoreTests/ProtectionTests.swift
 new file mode 100644
-index 0000000..80d73df
+index 0000000..5d40ad8
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/ProtectionTests.swift
-@@ -0,0 +1,348 @@
+@@ -0,0 +1,625 @@
 +import CSQLite
 +import XCTest
 +
@@ -6648,10 +7507,217 @@ index 0000000..80d73df
 +
 +    // MARK: Quarantine
 +
++    private func locker(_ f: Fixture) -> Locker { Locker(f.home + "/quarantine", shared: f.home + "/shared", home: f.home, own: "/Applications/Brisa.app") }
++    private func shell(_ script: String) throws -> Int32 {
++        let process = Process()
++        process.executableURL = URL(fileURLWithPath: "/bin/sh")
++        process.arguments = ["-c", script]
++        process.currentDirectoryURL = FileManager.default.temporaryDirectory
++        process.standardError = FileHandle.nullDevice
++        try process.run()
++        process.waitUntilExit()
++        return process.terminationStatus
++    }
++    /// A note written by a program of the person, with something beside it.
++    private func forge(_ locker: Locker, _ original: String, mode: Int, elevated: Bool, in store: String) throws -> Kept {
++        let kept = Kept(id: UUID(), original: original, finding: finding(original), date: Date(), bytes: 1, folder: false, mode: mode, elevated: elevated, origin: [])
++        let box = store + "/" + kept.id.uuidString
++        try FileManager.default.createDirectory(atPath: box, withIntermediateDirectories: true)
++        try JSONEncoder().encode(kept).write(to: URL(fileURLWithPath: box + "/note.json"))
++        try "planted".write(toFile: box + "/item", atomically: true, encoding: .utf8)
++        return kept
++    }
++
++    /// The quarantine of the person can be changed by any program of the person. Nothing written there may become an order
++    /// for the administrator, or put an impossible permission back.
++    func testAForgedNoteIsNotAnOrder() throws {
++        let f = try Fixture()
++        defer { f.clean() }
++        let locker = locker(f)
++        let bad = try forge(locker, "/private/etc/zshenv", mode: 0o4755, elevated: true, in: locker.folder)
++        let daemon = try forge(locker, "/Library/LaunchDaemons/x.plist", mode: 0o4755, elevated: true, in: locker.folder)
++        let system = try forge(locker, "/usr/bin/true", mode: 0o644, elevated: false, in: locker.folder)
++        XCTAssertEqual(locker.list(), [])
++        for kept in [bad, system] {
++            XCTAssertThrowsError(try locker.script(restores: kept))
++            XCTAssertThrowsError(try locker.script(takes: kept))
++            XCTAssertThrowsError(try locker.restore(kept))
++        }
++        // Even asked by hand, the script never looks at the folder of the person, and never gives the right to act as another.
++        let script = try locker.script(restores: daemon)
++        XCTAssertFalse(script.contains(locker.folder))
++        XCTAssertTrue(script.contains("chmod 755 \"$box/item\""))
++        XCTAssertNotEqual(try shell(script), 0)
++        // Of the person: whatever the note says, it is a possible permission and nothing ends.
++        for (mode, want) in [(-1, 0o777), (0o4755, 0o755), (Int.max, 0o777), (Int.min, 0)] {
++            let kept = try forge(locker, f.folder + "/back", mode: mode, elevated: false, in: locker.folder)
++            XCTAssertEqual(locker.list(), [kept])
++            try locker.restore(kept)
++            XCTAssertEqual(self.mode(f.folder + "/back"), want)
++            try f.fm.removeItem(atPath: f.folder + "/back")
++        }
++        // The item became a link: what it shows is another file, and stays as it is.
++        try f.file("victim", text: "x")
++        chmod(f.folder + "/victim", 0o600)
++        let linked = try forge(locker, f.folder + "/back", mode: 0o777, elevated: false, in: locker.folder)
++        try f.fm.removeItem(atPath: locker.place(linked))
++        try f.fm.createSymbolicLink(atPath: locker.place(linked), withDestinationPath: f.folder + "/victim")
++        XCTAssertThrowsError(try locker.restore(linked)) { XCTAssertEqual($0 as? LockerError, .linked) }
++        XCTAssertEqual(mode(f.folder + "/victim"), 0o600)
++    }
++
++    /// What is of the administrator, with the scripts that the password opens. They need the administrator here too.
++    func testScriptsOfTheAdministrator() throws {
++        guard getuid() == 0 else { throw XCTSkip("Only the administrator can write there") }
++        let f = try Fixture()
++        defer { f.clean() }
++        let locker = locker(f)
++        let path = f.folder + "/it's; touch oops $(touch oops).plist"
++        /// Of another account, so that it is not of the person of the test.
++        func plant(_ path: String, _ text: String = "x") throws {
++            try text.write(toFile: path, atomically: true, encoding: .utf8)
++            chmod(path, 0o4755)
++            chown(path, 12345, 12345)
++            chmod(path, 0o4755)
++        }
++        try plant(path)
++        let first = Finding(path: path, name: "Test", level: .malware, reason: "x", evidence: ["Bad", "Came from example.com", "Arrived on Monday"])
++        let kept = try locker.prepare(path, first, origin: ["Came from example.com"])
++        XCTAssertTrue(kept.elevated)
++        XCTAssertThrowsError(try locker.take(kept), "It never enters the folder of the person")
++        XCTAssertEqual(try shell(locker.script(takes: kept, services: [Locker.Service(target: "system/x", file: path)], force: true)), 0)
++        XCTAssertFalse(f.fm.fileExists(atPath: path))
++        XCTAssertFalse(f.fm.fileExists(atPath: f.folder + "/oops"))
++        let listed = try XCTUnwrap(locker.list().first)
++        XCTAssertEqual(listed.original, path)
++        XCTAssertEqual(mode(locker.place(listed)), 0)
++        XCTAssertEqual(mode(f.home + "/shared/Quarantine"), 0o755)
++        XCTAssertEqual(listed.finding.evidence, ["Bad"], "Everybody can read this note, so the site stays out")
++        XCTAssertEqual(listed.origin, [])
++        // Back, only when the place is free, and without the right to act as another user.
++        try plant(path, "other")
++        XCTAssertNotEqual(try shell(locker.script(restores: listed)), 0)
++        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "other")
++        XCTAssertEqual(mode(locker.place(listed)), 0)
++        try f.fm.removeItem(atPath: path)
++        XCTAssertEqual(try shell(locker.script(restores: listed)), 0)
++        XCTAssertEqual(mode(path), 0o755)
++        XCTAssertEqual(locker.list(), [])
++        // To the Trash: with one password it becomes of the person, and stays in the list until it leaves.
++        let again = try locker.prepare(path, first)
++        XCTAssertEqual(try shell(locker.script(takes: again)), 0)
++        XCTAssertNil(locker.unwrap(again), "Not before the password")
++        XCTAssertEqual(try shell(locker.script(releases: again, to: 12345)), 0)
++        XCTAssertEqual(locker.list().map(\.id), [again.id])
++        let out = try XCTUnwrap(locker.unwrap(again))
++        XCTAssertEqual((out as NSString).lastPathComponent, (path as NSString).lastPathComponent)
++        XCTAssertEqual(try f.fm.attributesOfItem(atPath: out)[.ownerAccountID] as? NSNumber, 12345)
++        XCTAssertEqual(mode(out), 0o600)
++        XCTAssertThrowsError(try locker.script(restores: again), "The person could have changed it") { XCTAssertEqual($0 as? LockerError, .leaving) }
++        try f.fm.removeItem(atPath: out)
++        XCTAssertEqual(locker.list(), [])
++        // The next one cleans the empty folder of the last one.
++        try plant(path)
++        let last = try locker.prepare(path, first)
++        XCTAssertEqual(try shell(locker.script(takes: last)), 0)
++        XCTAssertEqual(try f.fm.contentsOfDirectory(atPath: f.home + "/shared/Quarantine"), [last.id.uuidString])
++        // Somebody else wrote the note, or can write it: it is not believed.
++        let note = f.home + "/shared/Quarantine/" + last.id.uuidString + "/note.json"
++        chown(note, 12345, 12345)
++        XCTAssertEqual(locker.list(), [])
++        chown(note, 0, 0)
++        XCTAssertEqual(locker.list().count, 1)
++        chmod(f.home + "/shared/Quarantine", 0o777)
++        XCTAssertEqual(locker.list(), [])
++        _ = try forge(locker, "/Library/LaunchDaemons/x.plist", mode: 0o644, elevated: false, in: f.home + "/shared/Quarantine")
++        chmod(f.home + "/shared/Quarantine", 0o755)
++        XCTAssertEqual(locker.list().map(\.id), [last.id])
++    }
++
++    /// Between the question and the password somebody puts a link in the way. Another file never pays for it.
++    func testALinkInTheWayStopsTheAdministrator() throws {
++        guard getuid() == 0 else { throw XCTSkip("Only the administrator can write there") }
++        let f = try Fixture()
++        defer { f.clean() }
++        let locker = locker(f)
++        func setUp() throws -> Kept {
++            for name in ["place", "aside", "important"] { try? f.fm.removeItem(atPath: f.folder + "/" + name) }
++            try f.dir("place")
++            try f.dir("important")
++            for path in ["place/x", "important/x"] {
++                try f.file(path, text: path)
++                chmod(f.folder + "/" + path, 0o644)
++                chown(f.folder + "/" + path, 12345, 12345)
++            }
++            return try locker.prepare(f.folder + "/place/x", finding(f.folder + "/place/x"))
++        }
++        func swap() throws {
++            try f.fm.moveItem(atPath: f.folder + "/place", toPath: f.folder + "/aside")
++            try f.fm.createSymbolicLink(atPath: f.folder + "/place", withDestinationPath: f.folder + "/important")
++        }
++        func isWhole() throws -> Bool { try mode(f.folder + "/important/x") == 0o644 && String(contentsOfFile: f.folder + "/important/x", encoding: .utf8) == "important/x" }
++        // The folder.
++        var kept = try setUp()
++        try swap()
++        XCTAssertNotEqual(try shell(locker.script(takes: kept)), 0)
++        XCTAssertTrue(try isWhole())
++        XCTAssertEqual(locker.list(), [])
++        // The file itself.
++        kept = try setUp()
++        try f.fm.removeItem(atPath: f.folder + "/place/x")
++        try f.fm.createSymbolicLink(atPath: f.folder + "/place/x", withDestinationPath: f.folder + "/important/x")
++        XCTAssertNotEqual(try shell(locker.script(takes: kept)), 0)
++        XCTAssertTrue(try isWhole())
++        // On the way back: the folder, and a link to a folder with the name of the file.
++        kept = try setUp()
++        XCTAssertEqual(try shell(locker.script(takes: kept)), 0)
++        try f.fm.removeItem(atPath: f.folder + "/important/x")
++        try swap()
++        XCTAssertNotEqual(try shell(locker.script(restores: kept)), 0)
++        XCTAssertEqual(try f.fm.contentsOfDirectory(atPath: f.folder + "/important"), [])
++        try f.fm.removeItem(atPath: f.folder + "/place")
++        try f.fm.moveItem(atPath: f.folder + "/aside", toPath: f.folder + "/place")
++        try f.fm.createSymbolicLink(atPath: f.folder + "/place/x", withDestinationPath: f.folder + "/important")
++        XCTAssertNotEqual(try shell(locker.script(restores: kept)), 0)
++        // The same link, put there after the script looked: `mv` alone may not enter it.
++        let blind = try locker.script(restores: kept).split(separator: "\n").filter { !$0.contains("Another item is already") }.joined(separator: "\n")
++        XCTAssertNotEqual(try shell(blind), 0)
++        XCTAssertEqual(try f.fm.contentsOfDirectory(atPath: f.folder + "/important"), [])
++        XCTAssertEqual(mode(locker.place(kept)), 0, "It stays closed")
++        // The quarantine of the administrator itself may not be a link.
++        try f.fm.moveItem(atPath: f.home + "/shared", toPath: f.home + "/moved")
++        try f.fm.createSymbolicLink(atPath: f.home + "/shared", withDestinationPath: f.home + "/moved")
++        XCTAssertNotEqual(try shell(locker.script(restores: kept)), 0)
++        XCTAssertEqual(locker.list(), [])
++    }
++
++    /// Brisa ended between giving the name back and the Trash. The item is still in the list, and is closed again.
++    func testNothingIsLostOnTheWayToTheTrash() throws {
++        let f = try Fixture()
++        defer { f.clean() }
++        let locker = locker(f)
++        for name in ["evil.sh", "note.json"] {
++            try f.file(name, text: "x")
++            chmod(f.folder + "/" + name, 0o755)
++            let kept = try locker.prepare(f.folder + "/" + name, finding("x"))
++            try locker.take(kept)
++            let named = try XCTUnwrap(locker.unwrap(kept))
++            XCTAssertEqual(mode(named), 0o755)
++            XCTAssertEqual(locker.list(), [kept], "Still in the list, with its own name")
++            XCTAssertTrue(locker.isLeaving(kept))
++            locker.mend()
++            XCTAssertEqual(mode(locker.place(kept)), 0)
++            XCTAssertFalse(locker.isLeaving(kept))
++            try locker.restore(kept)
++            XCTAssertEqual(mode(f.folder + "/" + name), 0o755)
++        }
++        XCTAssertEqual(try f.fm.contentsOfDirectory(atPath: locker.folder), [])
++    }
++
 +    func testQuarantineTakesTheWayToRunAndGivesEverythingBack() throws {
 +        let f = try Fixture()
 +        defer { f.clean() }
-+        let locker = Locker(f.home + "/quarantine")
++        let locker = locker(f)
 +        try f.dir("Bad.app/Contents/MacOS")
 +        try f.file("Bad.app/Contents/MacOS/Bad", text: "#!/bin/sh\n")
 +        chmod(f.folder + "/Bad.app/Contents/MacOS/Bad", 0o755)
@@ -6682,7 +7748,7 @@ index 0000000..80d73df
 +    func testQuarantineRefusesWhatItShould() throws {
 +        let f = try Fixture()
 +        defer { f.clean() }
-+        let locker = Locker(f.home + "/quarantine")
++        let locker = locker(f)
 +        let home = "/Users/me"
 +        for path in ["/System/x", "/usr/bin/true", "/etc/hosts", home, "/Users", "/Applications", home + "/Library", home + "/Downloads", "/Library/LaunchDaemons", "/Applications/Brisa.app", "/a/../b", "relative"] {
 +            XCTAssertFalse(Locker.allows(path, home: home, own: "/Applications/Brisa.app"), path)
@@ -6712,44 +7778,25 @@ index 0000000..80d73df
 +        XCTAssertEqual(locker.list(), [])
 +    }
 +
-+    /// The scripts that run with the password of the administrator, tried here with a shell and without it.
-+    func testScriptsOfTheAdministratorMoveOnlyWhatTheySay() throws {
-+        let f = try Fixture()
-+        defer { f.clean() }
-+        let locker = Locker(f.home + "/quarantine")
-+        let path = f.folder + "/it's; touch oops $(touch oops).plist"
-+        try "x".write(toFile: path, atomically: true, encoding: .utf8)
-+        chmod(path, 0o644)
-+        let kept = try locker.prepare(path, finding(path))
-+        try locker.admit(kept)
-+        func run(_ script: String) throws -> Int32 {
-+            let process = Process()
-+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
-+            process.arguments = ["-c", script]
-+            process.currentDirectoryURL = URL(fileURLWithPath: f.folder)
-+            try process.run()
-+            process.waitUntilExit()
-+            return process.terminationStatus
++    /// For the machine of the validation, which runs them with `sudo` on the real folders of the Mac.
++    func testScriptsForTheRealFolders() throws {
++        guard let folder = ProcessInfo.processInfo.environment["BRISA_SCRIPTS"] else { throw XCTSkip("Only when asked") }
++        let path = "/Library/LaunchDaemons/org.brisa.test.plist"
++        let locker = Locker(folder + "/quarantine", shared: Locker.system, home: "/Users/nobody", own: nil)
++        guard let id = ProcessInfo.processInfo.environment["BRISA_KEPT"] else {
++            let kept = Kept(id: UUID(), original: path, finding: finding(path), date: Date(), bytes: 1, folder: false, mode: 0o644, elevated: true, origin: [])
++            let service = Locker.Service(target: "system/org.brisa.test", file: path)
++            try locker.script(takes: kept, services: [service], force: true).write(toFile: folder + "/take.sh", atomically: true, encoding: .utf8)
++            try locker.script(restores: kept).write(toFile: folder + "/restore.sh", atomically: true, encoding: .utf8)
++            try locker.script(releases: kept, to: getuid()).write(toFile: folder + "/release.sh", atomically: true, encoding: .utf8)
++            return
 +        }
-+        XCTAssertEqual(try run(locker.script(takes: kept)), 0)
-+        XCTAssertEqual(mode(locker.place(kept)), 0)
-+        XCTAssertFalse(f.fm.fileExists(atPath: path))
-+        try "other".write(toFile: path, atomically: true, encoding: .utf8)
-+        XCTAssertNotEqual(try run(locker.script(restores: kept)), 0, "Never on top of something else")
-+        try f.fm.removeItem(atPath: path)
-+        XCTAssertEqual(try run(locker.script(restores: kept)), 0)
-+        XCTAssertEqual(mode(path), 0o644)
-+        XCTAssertFalse(f.fm.fileExists(atPath: f.folder + "/oops"))
-+        if let folder = ProcessInfo.processInfo.environment["BRISA_SCRIPTS"] {
-+            // For the machine of the validation, which runs them with the real folder of the Mac.
-+            let daemon = Kept(
-+                id: UUID(), original: "/Library/LaunchDaemons/org.brisa.test.plist", finding: finding("x"), date: Date(), bytes: 1, folder: false, mode: 0o644,
-+                elevated: true, origin: [])
-+            let real = Locker(folder + "/quarantine")
-+            try real.admit(daemon)
-+            try real.script(takes: daemon).write(toFile: folder + "/take.sh", atomically: true, encoding: .utf8)
-+            try real.script(restores: daemon).write(toFile: folder + "/restore.sh", atomically: true, encoding: .utf8)
-+        }
++        // After the script, without the administrator: it is in the list, and nobody of the person can change it.
++        let kept = try XCTUnwrap(locker.list().first { $0.original == path })
++        print("Kept: \(kept.id) \(locker.place(kept)) leaving \(locker.isLeaving(kept)) \(id)")
++        XCTAssertFalse(FileManager.default.isWritableFile(atPath: Locker.system + "/Quarantine"))
++        XCTAssertFalse(FileManager.default.isReadableFile(atPath: Locker.system + "/Quarantine/" + kept.id.uuidString + "/item"))
++        XCTAssertEqual(locker.unwrap(kept) != nil, id == "leaving")
 +    }
 +
 +    // MARK: Trust and history
@@ -6939,6 +7986,95 @@ index 0000000..80d73df
 +        XCTAssertEqual(rules.rules.map(\.name), ["Two", "Four"])
 +    }
 +
++    // MARK: Files made so that a scan never ends
++
++    private func seconds(_ body: () -> Void) -> Double {
++        let start = Date()
++        body()
++        return Date().timeIntervalSince(start)
++    }
++    private func repeated(_ text: String, _ size: Int) -> [UInt8] {
++        let part = Array(text.utf8)
++        var data = [UInt8]()
++        data.reserveCapacity(size + part.count)
++        while data.count < size { data += part }
++        return data
++    }
++
++    /// The beginning of a pattern again and again, before a gap without an end. Going through the gap each time took a
++    /// minute and a half for 4 MB. It is looked for once, from the end.
++    func testAGapWithoutAnEndIsReadOnce() {
++        let rules = MalwareRules(
++            """
++            rule Far { strings: $a = { 41 42 43 44 [4-] 45 46 47 48 } condition: $a }
++            rule Chain { strings: $a = { 41 42 43 44 [-] 45 46 [2-6] 47 [-] 49 4A } condition: $a }
++            """)
++        var data = repeated("ABCD", 32_000_000)
++        func names() -> MalwareRules.Answer { data.withUnsafeBytes { rules.answer($0) { _, _ in "" } } }
++        var answer = names()
++        let spent = seconds { answer = names() }
++        print("Limits: 32 MB of the same beginning in \(spent) s")
++        XCTAssertLessThan(spent, 10)
++        XCTAssertEqual(answer, MalwareRules.Answer(names: [], whole: true), "The answer is complete, and not a limit")
++        data += Array("EFGH".utf8)
++        XCTAssertEqual(names().names, ["Far"])
++        data += Array("EF..G...IJ".utf8)
++        XCTAssertEqual(names().names, ["Far", "Chain"])
++        data.removeLast(3)
++        XCTAssertEqual(names().names, ["Far"], "The last part of the chain is missing")
++    }
++
++    /// Gaps with an end can be multiplied too. That pattern is given up, the others are not, and the file is not called clean.
++    func testOnePatternThatTakesTooMuchIsGivenUp() throws {
++        let slow = "{ 41 42 43 44 [0-4000] 45 [0-4000] 45 [0-4000] 45 [0-4000] 46 }"
++        let rules = MalwareRules(
++            """
++            rule Slow { strings: $a = \(slow) condition: $a }
++            rule Other { strings: $b = "a marker at the end" condition: $b }
++            rule Both { strings: $a = \(slow) $b = "a marker at the end" condition: any of them }
++            rule Without { strings: $a = \(slow) $b = "a marker at the end" condition: $b and not $a }
++            rule Few { strings: $a = \(slow) $b = "a marker at the end" condition: $b and #a < 2 }
++            """)
++        let data = repeated("ABCDEEEEEEE", 24_000_000) + Array("a marker at the end".utf8)
++        var answer = MalwareRules.Answer(names: [], whole: true)
++        let spent = seconds { answer = data.withUnsafeBytes { rules.answer($0) { _, _ in "" } } }
++        print("Limits: a pattern that takes too much, \(spent) s, \(answer)")
++        XCTAssertLessThan(spent, 60)
++        XCTAssertFalse(answer.whole)
++        XCTAssertEqual(answer.names, ["Other", "Both"], "What was found is true. What asks for something not to be there is not said")
++        // A scan counts it as not read, and reads it again the next time.
++        let f = try Fixture()
++        defer { f.clean() }
++        try Data(data).write(to: URL(fileURLWithPath: f.folder + "/tired"))
++        let clean = MalwareRules("rule Slow { strings: $a = \(slow) condition: $a }")
++        let memory = ScanMemory(rules: clean.mark)
++        var count = ScanCount()
++        XCTAssertEqual(MalwareScan.check(file: f.folder + "/tired", rules: clean, hasher: { _, _ in "" }, everything: true, memory: memory, count: &count), [])
++        XCTAssertEqual(count.closed, [f.folder + "/tired"])
++        XCTAssertEqual(memory.count, 0)
++    }
++
++    /// A stop, or the ten minutes of what arrives, does not wait for the end of a file.
++    func testAStopIsHeardInTheMiddleOfAFile() throws {
++        let rules = MalwareRules("rule Slow { strings: $a = { 41 42 43 44 [0-4000] 45 [0-4000] 45 [0-4000] 45 [0-4000] 46 } condition: $a }")
++        let data = repeated("ABCDEEEEEEE", 60_000_000)
++        let end = Date().addingTimeInterval(0.3)
++        var answer = MalwareRules.Answer(names: ["x"], whole: true)
++        let spent = seconds { answer = data.withUnsafeBytes { rules.answer($0, stop: { Date() > end }) { _, _ in "" } } }
++        XCTAssertLessThan(spent, 2)
++        XCTAssertEqual(answer, MalwareRules.Answer(names: [], whole: false))
++        let f = try Fixture()
++        defer { f.clean() }
++        try Data(data).write(to: URL(fileURLWithPath: f.folder + "/long"))
++        let limit = Date().addingTimeInterval(0.5)
++        var result = (count: ScanCount(), findings: [Finding]())
++        let scan = seconds {
++            result = MalwareScan.run([f.folder], rules: rules, hasher: { _, _ in "" }, everything: true, stop: { Date() > limit })
++        }
++        XCTAssertLessThan(scan, 3)
++        XCTAssertEqual(result.count.closed, [f.folder + "/long"])
++    }
++
 +    // MARK: The five rules that were left out
 +
 +    func testLoopsPlacesAndExpressions() {
@@ -6985,10 +8121,10 @@ index 0000000..80d73df
 +}
 diff --git a/BrisaCore/Tests/BrisaCoreTests/ResidentTests.swift b/BrisaCore/Tests/BrisaCoreTests/ResidentTests.swift
 new file mode 100644
-index 0000000..a2861c6
+index 0000000..1998f4f
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/ResidentTests.swift
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,144 @@
 +import XCTest
 +
 +@testable import BrisaCore
@@ -7042,6 +8178,22 @@ index 0000000..a2861c6
 +        let hidden = item(["Label": "org.x", "ProgramArguments": ["/bin/bash", "-c", HabitTests.pasted]], maker: .apple)
 +        XCTAssertEqual(level(hidden), .malware)
 +        XCTAssertEqual(level(item(["Label": "o", "Program": "/a/b.sh"], script: true, behavior: Habits.judge(HabitTests.thief))), .malware)
++    }
++
++    /// macOS opens an item that only the administrator can read. Brisa cannot, and may not call it good.
++    func testAnItemThatCannotBeReadIsWorthALook() {
++        let closed = Residents.unread("/Library/LaunchDaemons/com.example.x.plist", closed: true)
++        XCTAssertEqual(closed.finding?.level, .suspicious)
++        XCTAssertEqual(closed.kind, .daemon)
++        XCTAssertEqual(closed.name, "com.example.x")
++        XCTAssertEqual(Residents.unread("/Users/me/Library/LaunchAgents/a.plist", closed: false).finding?.level, .notice)
++    }
++
++    func testProgramsThatRunWhatOthersWrite() {
++        for path in ["/bin/sh", "/usr/bin/osascript", "/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12", "/opt/homebrew/bin/node", "/x/Python", "/x/perl5.34"] {
++            XCTAssertTrue(Residents.isRunner(path), path)
++        }
++        for path in ["/Users/me/.x/update", "/x/pythonic", "/x/shell", "/x/nodes"] { XCTAssertFalse(Residents.isRunner(path), path) }
 +    }
 +
 +    func testTablesOfCron() {
@@ -7118,10 +8270,10 @@ index 0000000..a2861c6
 +    }
 +}
 diff --git a/BrisaTests/SecurityTests.swift b/BrisaTests/SecurityTests.swift
-index 2015270..753e441 100644
+index 2015270..9163c8d 100644
 --- a/BrisaTests/SecurityTests.swift
 +++ b/BrisaTests/SecurityTests.swift
-@@ -1,4 +1,425 @@
+@@ -1,4 +1,613 @@
 +import BrisaCore
 +import Darwin
 +import SwiftUI
@@ -7320,7 +8472,7 @@ index 2015270..753e441 100644
 +        XCTAssertEqual(guardian.findings, [])
 +        let kept = try XCTUnwrap(guardian.kept.first)
 +        XCTAssertEqual(kept.original, app)
-+        let locker = Locker(f.home + "/Library/Application Support/Brisa/Security/Quarantine")
++        let locker = Locker(f.home + "/Library/Application Support/Brisa/Security/Quarantine", home: f.home)
 +        XCTAssertEqual(mode(locker.place(kept)), 0)
 +        XCTAssertThrowsError(try Process.run(URL(fileURLWithPath: locker.place(kept) + "/Contents/MacOS/Waiting"), arguments: ["1"]))
 +        // It was a mistake: it comes back, and is not said again while it stays the same.
@@ -7389,7 +8541,195 @@ index 2015270..753e441 100644
 +        XCTAssertEqual(guardian.startup.findings.count, 1)
 +    }
 +
++    /// An app that is open may have something to save. It is asked to quit, and if it does not, nothing moves and the person
++    /// is told. Only known malware is ended at once.
++    func testAnOpenAppIsAskedToQuitFirst() async throws {
++        let f = try Fixture()
++        defer { f.clean() }
++        func app(_ name: String, quits: Bool) async throws -> String {
++            let path = f.folder + "/\(name).app"
++            let answer = await Command.run("/usr/bin/osacompile", ["-s", "-o", path, "-e", "on run", "-e", "end run"] + (quits ? [] : ["-e", "on quit", "-e", "end quit"]))
++            XCTAssertEqual(answer.status, 0, answer.error)
++            let open = await Command.run("/usr/bin/open", ["-n", "-g", path])
++            XCTAssertEqual(open.status, 0, open.error)
++            try await wait { Quarantine.apps(path).first?.isFinishedLaunching == true }
++            return path
++        }
++        func finding(_ path: String, _ level: Finding.Level) -> Finding { Finding(path: path, name: "Test", level: level, reason: "", source: .signature) }
++        let guardian = Guardian(home: f.home)
++        await guardian.prepare()
++        // It refuses.
++        let stubborn = try await app("BrisaStubborn", quits: false)
++        XCTAssertEqual(guardian.running(finding(stubborn, .suspicious)), "BrisaStubborn")
++        for act in [guardian.isolate, guardian.remove] {
++            act(finding(stubborn, .suspicious))
++            XCTAssertTrue(guardian.moving)
++            try await wait { !guardian.moving }
++            XCTAssertEqual(guardian.problem?.contains("still open, so nothing was moved"), true, guardian.problem ?? "no words")
++            XCTAssertTrue(f.fm.fileExists(atPath: stubborn))
++            XCTAssertEqual(Quarantine.apps(stubborn).count, 1, "It was not ended")
++        }
++        // Known malware has nothing to save.
++        guardian.isolate(finding(stubborn, .malware))
++        try await wait { !guardian.moving }
++        XCTAssertNil(guardian.problem)
++        XCTAssertEqual(guardian.done?.text, "“BrisaStubborn.app” is in quarantine. It can no longer run.")
++        XCTAssertEqual(Quarantine.apps(guardian.kept[0].original).count, 0)
++        XCTAssertEqual(Quarantine.open(stubborn), [])
++        // One that quits when it is asked.
++        let polite = try await app("BrisaPolite", quits: true)
++        guardian.isolate(finding(polite, .suspicious))
++        try await wait { !guardian.moving }
++        XCTAssertNil(guardian.problem)
++        XCTAssertFalse(f.fm.fileExists(atPath: polite))
++        XCTAssertEqual(guardian.kept.count, 2)
++    }
++
++    /// The program that only runs what others write is not taken, and neither are its other windows.
++    func testAnInterpreterIsNotAThreat() async throws {
++        let f = try Fixture()
++        defer { f.clean() }
++        let agents = f.home + "/Library/LaunchAgents"
++        let tools = f.home + "/Library/tools"
++        for folder in [agents, tools] { try f.fm.createDirectory(atPath: folder, withIntermediateDirectories: true) }
++        try f.fm.copyItem(atPath: "/bin/echo", toPath: tools + "/python3.12")
++        XCTAssertEqual(Command.wait("/usr/bin/codesign", ["-f", "-s", "-", tools + "/python3.12"]).status, 0)
++        NSDictionary(dictionary: ["Label": "org.x", "ProgramArguments": [tools + "/python3.12", "-c", Self.thief]]).write(toFile: agents + "/org.x.plist", atomically: true)
++        let guardian = Guardian(home: f.home)
++        await guardian.prepare()
++        let finding = try XCTUnwrap(guardian.startup.findings.first)
++        XCTAssertEqual(finding.level, .malware)
++        XCTAssertEqual(guardian.companions(finding), [])
++        guardian.isolate(finding)
++        try await wait { !guardian.moving && !guardian.kept.isEmpty }
++        XCTAssertEqual(guardian.kept.map(\.name), ["org.x.plist"])
++        XCTAssertTrue(f.fm.fileExists(atPath: tools + "/python3.12"))
++    }
++
++    /// Trust is for a plug-in as it is now, with everything inside.
++    func testATrustedFolderIsAllOfItsFiles() throws {
++        let f = try Fixture()
++        defer { f.clean() }
++        try f.dir("Wind.saver/Contents/MacOS")
++        try f.file("Wind.saver/Contents/MacOS/Wind", text: "one")
++        let finding = Finding(path: f.folder + "/Wind.saver", name: "Wind.saver", level: .notice, reason: "", source: .startup, evidence: ["Nobody signed it"])
++        let first = try XCTUnwrap(Examiner.mark(finding))
++        XCTAssertEqual(Examiner.mark(finding), first)
++        try f.file("Wind.saver/Contents/MacOS/Wind", text: "two")
++        let second = try XCTUnwrap(Examiner.mark(finding))
++        XCTAssertNotEqual(second, first, "Another program took its place")
++        try f.file("Wind.saver/Contents/new", text: "")
++        XCTAssertNotEqual(Examiner.mark(finding), second)
++        chmod(f.folder + "/Wind.saver/Contents/new", 0)
++        XCTAssertNil(Examiner.mark(finding), "What cannot be read cannot be trusted")
++        XCTAssertNil(Examiner.mark(Finding(path: f.folder + "/gone", name: "", level: .notice, reason: "")))
++    }
++
++    // MARK: What could not be read, and what was solved
++
++    func testAnItemThatCannotBeReadIsTold() async throws {
++        let f = try Fixture()
++        defer { f.clean() }
++        let agents = f.home + "/Library/LaunchAgents"
++        try f.fm.createDirectory(atPath: agents, withIntermediateDirectories: true)
++        let path = agents + "/com.example.closed.plist"
++        NSDictionary(dictionary: ["Label": "com.example.closed", "Program": "/usr/bin/true"]).write(toFile: path, atomically: true)
++        chmod(path, 0)
++        try "not a list".write(toFile: agents + "/com.example.odd.plist", atomically: true, encoding: .utf8)
++        try "#!/bin/sh\n".write(toFile: f.home + "/closed.sh", atomically: true, encoding: .utf8)
++        chmod(f.home + "/closed.sh", 0o100)
++        NSDictionary(dictionary: ["Label": "com.example.script", "Program": f.home + "/closed.sh"]).write(toFile: agents + "/com.example.script.plist", atomically: true)
++        let guardian = Guardian(home: f.home)
++        await guardian.prepare()
++        let startup = guardian.startup
++        XCTAssertEqual(startup.closed.sorted(), [path, agents + "/com.example.odd.plist", f.home + "/closed.sh"].sorted())
++        XCTAssertEqual(startup.findings.map(\.name), ["com.example.closed", "com.example.odd"])
++        XCTAssertEqual(startup.findings.map(\.level), [.suspicious, .notice])
++        XCTAssertEqual(startup.residents.count, 3)
++        chmod(f.home + "/closed.sh", 0o600)
++    }
++
++    /// The scan by schedule leaves the screen alone, tells what is new and only once, and what is solved no longer waits.
++    func testScanByScheduleTellsAndIsNotStopped() async throws {
++        let f = try Fixture()
++        defer { f.clean() }
++        try f.file("a.sh", text: "#!/bin/sh\n")
++        let settings = f.home + "/.zshrc"
++        try "sudo() {\n read -s -p 'Password:' p\n echo $p >> /tmp/.p\n}\n".write(toFile: settings, atomically: true, encoding: .utf8)
++        let guardian = Guardian(home: f.home)
++        guardian.quick()
++        try await wait { !guardian.busy }
++        let shown = guardian.findings
++        XCTAssertNotNil(guardian.finished, "The person did not press Done")
++        let sentinel = Sentinel()
++        var alerts = [String]()
++        sentinel.guardian = guardian
++        sentinel.raise = { level, title, _ in alerts.append("\(level) \(title)") }
++        let first = await guardian.patrol(personal: true)
++        XCTAssertEqual(first?.map(\.name), ["A false sudo"])
++        sentinel.report(first ?? [])
++        XCTAssertEqual(alerts, ["warning The scan found something to look at"])
++        XCTAssertEqual(guardian.findings, shown, "The screen is as it was")
++        XCTAssertNotNil(guardian.finished)
++        XCTAssertEqual(guardian.ledger.records.first?.kind, .scheduled)
++        let second = await guardian.patrol(personal: true)
++        XCTAssertEqual(second, [], "It waits already, and is not said again")
++        sentinel.report([])
++        XCTAssertEqual(alerts.count, 1)
++        XCTAssertEqual(guardian.ledger.waiting.map(\.name), ["A false sudo"])
++        // The person takes the lines out.
++        try "export A=1\n".write(toFile: settings, atomically: true, encoding: .utf8)
++        await guardian.prepare(again: true)
++        XCTAssertEqual(guardian.ledger.waiting, [])
++    }
++
 +    // MARK: Live protection
++
++    /// Without the rules nothing can be compared, and the screen may not say that everything is fine.
++    func testLiveProtectionSaysWhenItDoesNotWork() async throws {
++        let f = try Fixture()
++        defer { f.clean() }
++        let sentinel = Sentinel()
++        sentinel.guardian = Guardian(home: f.home, bundles: ["/nowhere"])
++        sentinel.start()
++        try await wait(20) { sentinel.trouble != nil }
++        XCTAssertTrue(sentinel.on)
++        XCTAssertEqual(sentinel.trouble, "The malware rules of macOS could not be read.")
++        sentinel.guardian = Guardian(home: f.home)
++        sentinel.retry()
++        try await wait(20) { sentinel.guardian?.library != nil }
++        XCTAssertNil(sentinel.trouble)
++        sentinel.turn(false)
++    }
++
++    /// A file made of the beginning of a rule, again and again. It took hours, and nothing after it was checked.
++    func testAFileMadeToTireDoesNotStopTheNextOne() async throws {
++        let f = try Fixture()
++        defer { f.clean() }
++        let guardian = Guardian(home: f.home)
++        await guardian.prepare()
++        let sentinel = Sentinel()
++        var alerts = 0
++        sentinel.guardian = guardian
++        sentinel.raise = { _, _, _ in alerts += 1 }
++        sentinel.start()
++        defer { sentinel.turn(false) }
++        let hex = "488B3D00000000488B3500000000488D050000000048890000488D0000000000488D00000000004C8D00000000004C8D00000000004C8B000000000031C041FFD74989C4488B0000000000488B000000000041FFD7488B35000000004889C741FFD7480000004C8B35000000004889DF4C89F641FFD74989C54C8900004C89E74C89F641FFD74585ED0F84A1000000488B000000000048890000488B000000000048894DC04489E948894DC84531ED4531FF48895DA8"
++        let part = stride(from: 0, to: hex.count, by: 2).map { UInt8(hex.dropFirst($0).prefix(2), radix: 16)! }
++        var data = Data([0xCF, 0xFA, 0xED, 0xFE])
++        while data.count < 20_000_000 { data.append(contentsOf: part) }
++        let tired = f.home + "/tired"
++        try data.write(to: URL(fileURLWithPath: tired))
++        try Self.thief.write(toFile: f.home + "/next.sh", atomically: true, encoding: .utf8)
++        try await Task.sleep(for: .seconds(1.5))
++        _ = await Command.run("/bin/mv", [tired, f.folder + "/a tired one"])
++        try await Task.sleep(for: .seconds(4))
++        _ = await Command.run("/bin/mv", [f.home + "/next.sh", f.folder + "/next.sh"])
++        let began = Date()
++        try await wait(50) { alerts == 1 }
++        print("Limits: the next file was told after \(Date().timeIntervalSince(began)) s")
++        XCTAssertEqual(sentinel.checked, 2)
++    }
 +
 +    func testWhatArrivesIsCheckedWhenItArrives() async throws {
 +        let f = try Fixture()
@@ -7526,7 +8866,7 @@ index 2015270..753e441 100644
 +        defer { process.terminate() }
 +        usleep(200_000)
 +        XCTAssertEqual(Startup.arguments(process.processIdentifier).last, "61.5")
-+        XCTAssertEqual(Quarantine.open("/bin/sleep").contains { $0.0 == process.processIdentifier }, true)
++        XCTAssertEqual(Quarantine.open("/bin/sleep").contains { $0.pid == process.processIdentifier && $0.mine }, true)
 +    }
 +
 +    /// Scripts and programs of tools, to measure false alarms and speed: only when the machine of the test asks.
