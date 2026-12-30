@@ -3128,7 +3128,7 @@ index 2ad5354..fb5e11f 100644
 +    }
  }
 diff --git a/Brisa/Services/Startup.swift b/Brisa/Services/Startup.swift
-index 886f173..a6297db 100644
+index 886f173..cf5d98f 100644
 --- a/Brisa/Services/Startup.swift
 +++ b/Brisa/Services/Startup.swift
 @@ -1,2 +1,397 @@
@@ -3179,7 +3179,7 @@ index 886f173..a6297db 100644
 +        if !again, let date, Date().timeIntervalSince(date) < 60 { return }
 +        let (home, isolated) = (home, isolated)
 +        let known = quiet ? residents.filter { $0.kind == .timer } : []
-+        let (snapshot, trusted) = await Task.detached(priority: .userInitiated) { () -> (Snapshot, Int) in
++        let (snapshot, trusted) = await Task.detached(priority: quiet ? .utility : .userInitiated) { () -> (Snapshot, Int) in
 +            var all = Self.read(home: home, isolated: isolated, list: list, quiet: quiet)
 +            all.residents += known
 +            var count = 0
@@ -5430,7 +5430,7 @@ index 7a82f1c..bb6915d 100644
              case .count(let id): return Int64(found.places[id]?.count ?? 0)
              case .read(let bytes, let big, let place):
 diff --git a/BrisaCore/Sources/BrisaCore/MalwareScan.swift b/BrisaCore/Sources/BrisaCore/MalwareScan.swift
-index 4868a5c..ed54715 100644
+index 4868a5c..b87420c 100644
 --- a/BrisaCore/Sources/BrisaCore/MalwareScan.swift
 +++ b/BrisaCore/Sources/BrisaCore/MalwareScan.swift
 @@ -2,35 +2,63 @@ import FileProbe
@@ -5512,10 +5512,34 @@ index 4868a5c..ed54715 100644
          if !other.path.isEmpty { sum.path = other.path }
          return sum
      }
-@@ -79,25 +109,50 @@ public enum MalwareScan {
+@@ -79,25 +109,74 @@ public enum MalwareScan {
  
      private static let heavy = NSLock()
  
++    /// Memory for one file. The large ones are asked from the system and given back at once: on macOS 26 the usual way keeps
++    /// what was used for later, and a scan would end with gigabytes that nobody needs.
++    private final class Room {
++        let start: UnsafeMutableRawPointer
++        private let size: Int
++        private let mapped: Bool
++        init?(_ size: Int) {
++            self.size = size
++            mapped = size > 65_536
++            guard mapped else {
++                start = .allocate(byteCount: max(1, size), alignment: 16)
++                return
++            }
++            #if canImport(Darwin)
++                let flags = MAP_PRIVATE | MAP_ANON
++            #else
++                let flags = Int32(MAP_PRIVATE) | Int32(MAP_ANONYMOUS)
++            #endif
++            guard let place = mmap(nil, size, PROT_READ | PROT_WRITE, flags, -1, 0), place != MAP_FAILED else { return nil }
++            start = place
++        }
++        deinit { if mapped { munmap(start, size) } else { start.deallocate() } }
++    }
++
 +    /// Files that run when they are opened, or that somebody asks the person to run.
 +    private static let scripts: Set<String> = ["sh", "bash", "zsh", "ksh", "csh", "command", "tool", "scpt", "applescript", "py", "pl", "rb"]
 +    /// Texts to read. They often show commands, and never run them.
@@ -5567,7 +5591,7 @@ index 4868a5c..ed54715 100644
              return []
          }
          defer { close(handle) }
-@@ -112,7 +167,7 @@ public enum MalwareScan {
+@@ -112,7 +191,7 @@ public enum MalwareScan {
              return []
          }
          guard before.bytes <= largest else {
@@ -5576,18 +5600,20 @@ index 4868a5c..ed54715 100644
              return []
          }
          // The large ones go one at a time, so that the memory never holds several of them.
-@@ -121,33 +176,68 @@ public enum MalwareScan {
+@@ -121,33 +200,71 @@ public enum MalwareScan {
          defer { if large { heavy.unlock() } }
          // Copied to memory: a file that shrinks while it is mapped would end the app.
          let size = Int(before.bytes)
 -        let memory = UnsafeMutableRawBufferPointer.allocate(byteCount: size, alignment: 16)
 -        defer { memory.deallocate() }
-+        let room = UnsafeMutableRawBufferPointer.allocate(byteCount: size, alignment: 16)
-+        defer { room.deallocate() }
++        guard let room = Room(size) else {
++            count.miss(path)
++            return []
++        }
          var done = 0
          while done < size {
 -            let part = pread(handle, memory.baseAddress! + done, size - done, off_t(done))
-+            let part = pread(handle, room.baseAddress! + done, size - done, off_t(done))
++            let part = pread(handle, room.start + done, size - done, off_t(done))
              if part <= 0 { break }
              done += part
          }
@@ -5601,7 +5627,8 @@ index 4868a5c..ed54715 100644
 -        let data = UnsafeRawBufferPointer(rebasing: UnsafeRawBufferPointer(memory)[0..<done])
 +        // The rest of the file did not come. What came is checked, and the file is not called clean.
 +        if done < size { count.miss(path) }
-+        let data = UnsafeRawBufferPointer(rebasing: UnsafeRawBufferPointer(room)[0..<done])
++        let data = UnsafeRawBufferPointer(start: room.start, count: done)
++        defer { withExtendedLifetime(room) {} }
          if done <= 200, String(decoding: data, as: UTF8.self).hasPrefix(sample) {
 -            return [Finding(path: path, name: "EICAR test file", level: .malware, reason: "Harmless. It only checks that the scan works.")]
 +            return [
@@ -5654,7 +5681,7 @@ index 4868a5c..ed54715 100644
          stop: @escaping @Sendable () -> Bool = { false },
          progress: @escaping @Sendable (ScanCount, [Finding]) -> Void = { _, _ in }
      ) -> (count: ScanCount, findings: [Finding]) {
-@@ -163,7 +253,7 @@ public enum MalwareScan {
+@@ -163,7 +280,7 @@ public enum MalwareScan {
                      var count = ScanCount()
                      var findings = [Finding]()
                      for index in stride(from: worker, to: files.count, by: workers) where !stop() {
@@ -5663,7 +5690,7 @@ index 4868a5c..ed54715 100644
                          count.path = files[index]
                      }
                      board.add(count, findings)
-@@ -174,30 +264,30 @@ public enum MalwareScan {
+@@ -174,30 +291,30 @@ public enum MalwareScan {
                  if batch.count >= 256 { flush() }
              }
              flush()
@@ -5704,7 +5731,7 @@ index 4868a5c..ed54715 100644
          let wanted = Set(keys)
          var more = true
          while more && !stop() {
-@@ -236,12 +326,7 @@ public enum MalwareScan {
+@@ -236,12 +353,7 @@ public enum MalwareScan {
          func add(_ part: ScanCount, _ new: [Finding]) {
              lock.lock()
              defer { lock.unlock() }
@@ -5718,7 +5745,7 @@ index 4868a5c..ed54715 100644
              findings += new
              guard !new.isEmpty || Date().timeIntervalSince(last) > 0.15 else { return }
              last = Date()
-@@ -258,7 +343,8 @@ public enum ClamAV {
+@@ -258,7 +370,8 @@ public enum ClamAV {
          guard line.hasSuffix(" FOUND"), let cut = line.range(of: ": ", options: .backwards) else { return nil }
          let name = line[cut.upperBound...].dropLast(6)
          guard line.hasPrefix("/"), !name.isEmpty else { return nil }
