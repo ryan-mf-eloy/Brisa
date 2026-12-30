@@ -34,7 +34,7 @@ jobs:
           kill $TEST $LOOP 2>/dev/null || true
           grep -E "error: -|Test Case|Executed" beside/test.log | head -20
           xcrun xcresulttool export attachments --path beside.xcresult --output-path beside/screenshots || true
-          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service, client, auth_value, hex(csreq) from access where client like '%brisa%'"
+          for DB in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do echo "in $DB"; sudo sqlite3 "$DB" "select service, client, client_type, auth_value, hex(csreq) from access where client like '%risa%'"; done
           cp ~/Library/Logs/DiagnosticReports/Brisa* beside/ 2>/dev/null || true
       - if: always()
         uses: actions/upload-artifact@v4
@@ -53,7 +53,7 @@ jobs:
           kill $TEST $LOOP 2>/dev/null || true
           grep -E "error: -|Test Case|Executed" dragged/test.log | head -20
           xcrun xcresulttool export attachments --path dragged.xcresult --output-path dragged/screenshots || true
-          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service, client, auth_value, hex(csreq) from access where client like '%brisa%'"
+          for DB in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do echo "in $DB"; sudo sqlite3 "$DB" "select service, client, client_type, auth_value, hex(csreq) from access where client like '%risa%'"; done
           cp ~/Library/Logs/DiagnosticReports/Brisa* dragged/ 2>/dev/null || true
       - if: always()
         uses: actions/upload-artifact@v4
@@ -75,7 +75,7 @@ jobs:
           kill $TEST $LOOP 2>/dev/null || true
           grep -E "error: -|Test Case|Executed" again/test.log | head -20
           xcrun xcresulttool export attachments --path again.xcresult --output-path again/screenshots || true
-          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service, client, auth_value, hex(csreq) from access where client like '%brisa%'"
+          for DB in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do echo "in $DB"; sudo sqlite3 "$DB" "select service, client, client_type, auth_value, hex(csreq) from access where client like '%risa%'"; done
           cp ~/Library/Logs/DiagnosticReports/Brisa* again/ 2>/dev/null || true
       - if: always()
         uses: actions/upload-artifact@v4

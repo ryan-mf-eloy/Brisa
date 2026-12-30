@@ -460,7 +460,8 @@ final class CleanupFlowTests: XCTestCase {
         let reopen = settings.buttons["Quit & Reopen"].firstMatch
         XCTAssertTrue(reopen.waitForExistence(timeout: 15), "The app is in the list with its switch on")
         screen("88-guide-added")
-        reopen.click()
+        // The button exists in the Touch Bar too, where a test cannot press it. It is also the one of Return.
+        settings.typeKey(.return, modifierFlags: [])
         // Brisa closes with its sheet open, comes back by itself and shows the sheet again.
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 15))
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
@@ -485,9 +486,12 @@ final class CleanupFlowTests: XCTestCase {
         let settings = XCUIApplication(bundleIdentifier: "com.apple.systempreferences")
         settings.terminate()
         let app = launch(try temporaryHome())
-        app.buttons["settings"].click()
-        XCTAssertTrue(app.buttons["review-permissions"].waitForExistence(timeout: 10))
-        app.buttons["review-permissions"].click()
+        // The sheet opens by itself when the app was added in the time before.
+        if !app.buttons["permissions-done"].waitForExistence(timeout: 3) {
+            app.buttons["settings"].click()
+            XCTAssertTrue(app.buttons["review-permissions"].waitForExistence(timeout: 10))
+            app.buttons["review-permissions"].click()
+        }
         XCTAssertTrue(app.buttons["allow-apps"].waitForExistence(timeout: 5))
         app.buttons["allow-apps"].click()
         let tile = app.descendants(matching: .any)["guide-app"].firstMatch
