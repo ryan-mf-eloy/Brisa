@@ -359,7 +359,7 @@ import SystemConfiguration
         let readers = ["osascript", "bash", "sh", "zsh", "curl", "python3", "Python", "perl", "ruby"]
         for pid in pids.prefix(max(0, min(count, pids.count))) where pid > 1 && pid != getpid() {
             guard br_process_path(pid, &name, 4096) != 0 else { continue }
-            let path = String(cString: name)
+            let path = String(decoding: name.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
             guard !path.isEmpty, !path.hasPrefix(own) else { continue }
             all.programs += 1
             let words = readers.contains((path as NSString).lastPathComponent) ? arguments(pid) : []

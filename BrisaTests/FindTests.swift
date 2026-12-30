@@ -243,6 +243,8 @@ final class FindTests: XCTestCase {
     }
 
     func testTheIndexOfMacOSFindsAFileOfTheTest() async throws {
+        // The index may take a minute to see a new file.
+        executionTimeAllowance = 120
         let on = await Spotlight.isOn()
         guard on else { throw XCTSkip("Spotlight is off on this machine") }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
