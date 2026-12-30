@@ -275,7 +275,8 @@ enum WireProbe {
         order.load = performance
         order.programs = performance && (working || pressed) && awake - (used?.at ?? -.infinity) >= Self.seldom
         order.space = groups.contains(.hardware) && awake - spaceAt >= (roomy ? Self.rarely : Self.seldom)
-        order.network = connection && (awake - networkAt >= Self.seldom || AlertRules.troubled(link))
+        let follows = AlertRules.troubled(link) || rules.waitsForTunnel
+        order.network = connection && (follows || awake - networkAt >= Self.seldom)
         order.wires = connection
         let source = source
         let answer = await Task.detached(priority: .utility) { [order] in source.read(order) }.value

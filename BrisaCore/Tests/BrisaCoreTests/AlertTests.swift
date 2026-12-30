@@ -371,8 +371,11 @@ final class AlertTests: XCTestCase {
         mac.run(120) { $0.link = .fine }
         XCTAssertEqual(mac.titles, [], "It was not on for long")
         mac.run(300) { $0.link = with }
+        XCTAssertFalse(mac.rules.waitsForTunnel)
         mac.run(15) { $0.link = .fine }
+        XCTAssertTrue(mac.rules.waitsForTunnel)
         mac.run(60) { $0.link = with }
+        XCTAssertFalse(mac.rules.waitsForTunnel)
         XCTAssertEqual(mac.titles, [], "It connected again by itself")
         mac.run(60) { $0.link = .fine }
         XCTAssertEqual(mac.titles, ["“Work VPN” is off"])

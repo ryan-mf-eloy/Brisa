@@ -150,6 +150,8 @@ public struct AlertRules: Sendable {
     }
 
     public private(set) var memory: AlertMemory
+    /// A VPN went away a moment ago. The next looks tell whether it comes back.
+    public var waitsForTunnel: Bool { !missing.isEmpty }
     public var muted = Set<String>()
     private var episodes = [String: Episode]()
     /// Seconds each program has been stuck, by its number.
