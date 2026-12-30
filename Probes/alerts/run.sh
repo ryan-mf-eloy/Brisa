@@ -46,3 +46,10 @@ edit('Brisa/Features/MenuBar/MenuPanel.swift', [('''        .onAppear { Engine.s
 P
 build && tests BrisaUITests/AlertsFlowTests/testNotificationsOfMacOS
 log show --last 6m --predicate 'process == "Brisa" AND eventMessage CONTAINS "BRISADIAG"' --style compact | cut -c1-260 | tail -40
+for f in ~/Library/Logs/DiagnosticReports/Brisa*.ips; do [ -f "$f" ] && python3 - "$f" <<'P'
+import json,sys
+t=open(sys.argv[1]).read().split('\n',1)[1]; d=json.loads(t); print(d.get('exception'),d.get('termination'),d.get('asi'))
+i=d['usedImages']; th=d['threads'][d['faultingThread']]
+for f in th['frames'][:14]: print('  ',i[f['imageIndex']].get('name'),f.get('symbol'))
+P
+done

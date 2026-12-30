@@ -1064,7 +1064,7 @@ index 886f173..fb3366f 100644
 +    }
 +#endif
 diff --git a/Brisa/Services/Alerts.swift b/Brisa/Services/Alerts.swift
-index d49f836..f6a8686 100644
+index d49f836..133c49a 100644
 --- a/Brisa/Services/Alerts.swift
 +++ b/Brisa/Services/Alerts.swift
 @@ -1,16 +1,374 @@
@@ -1368,18 +1368,18 @@ index d49f836..f6a8686 100644
 +        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: names)
 +    }
 +
-+    /// macOS calls it on a thread of its own.
++    /// macOS calls it on a thread of its own, so its methods may not belong to the main one: Swift would end the app.
 +    private final class Ear: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
 +        @MainActor var answer: ((String, AlertKind?, Action) -> Void)?
 +
-+        func userNotificationCenter(
++        nonisolated func userNotificationCenter(
 +            _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
 +            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
 +        ) {
 +            // It only gets here when the person is not looking at the window, as with the panel of the menu bar open.
 +            completionHandler([.banner, .list, .sound])
 +        }
-+        func userNotificationCenter(
++        nonisolated func userNotificationCenter(
 +            _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
 +            withCompletionHandler completionHandler: @escaping () -> Void
 +        ) {
