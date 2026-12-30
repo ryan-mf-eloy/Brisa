@@ -1,9 +1,9 @@
 diff --git a/BrisaCore/Sources/BrisaCore/BlockPlan.swift b/BrisaCore/Sources/BrisaCore/BlockPlan.swift
 new file mode 100644
-index 0000000..65cce11
+index 0000000..aabf1f5
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/BlockPlan.swift
-@@ -0,0 +1,402 @@
+@@ -0,0 +1,407 @@
 +import Foundation
 +
 +/// What has to be written so that macOS blocks the list, in layers, because each one alone has a way around it:
@@ -372,12 +372,17 @@ index 0000000..65cce11
 +                    if (!match(to, /[.:][0-9]+$/)) next
 +                    b = substr(to, RSTART + 1); to = substr(to, 1, RSTART - 1); sub(/%.*/, "", to)
 +                    if (to !~ /^[0-9a-f.:]+$/) next
-+                    for (x in near) if (index(to, x) == 1) { print "block return quick proto " kind " from any port " a " to " to " port " b; break }
-+                }' "$W/near" "$W/open" > "$W/cut"
++                    for (x in near) if (index(to, x) == 1) {
++                        # Both ways: an answer of the site would open the way again.
++                        print "block return quick proto " kind " from any port " a " to " to " port " b
++                        print "block drop quick proto " kind " from " to " port " b " to any port " a
++                        print to > ends; break
++                    }
++                }' ends="$W/ends" "$W/near" "$W/open" > "$W/cut"
 +            [ -s "$W/cut" ] || return
 +            awake; pfctl -q -a "$A.open" -f "$W/cut" 2>/dev/null
 +            # What the firewall already let through goes on, whatever the rules say, until it forgets it.
-+            awk '{ print $11 }' "$W/cut" | sort -u > "$W/ends"; forget "$W/ends"
++            forget "$W/ends"
 +        }
 +
 +        if [ -n "$LIVE" ]; then networks; domains; fi
@@ -658,10 +663,10 @@ index edb8ca6..e05f631 100644
 -}
 diff --git a/BrisaCore/Tests/BrisaCoreTests/BlockPlanTests.swift b/BrisaCore/Tests/BrisaCoreTests/BlockPlanTests.swift
 new file mode 100644
-index 0000000..5652f75
+index 0000000..4061d54
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/BlockPlanTests.swift
-@@ -0,0 +1,441 @@
+@@ -0,0 +1,444 @@
 +import XCTest
 +
 +@testable import BrisaCore
@@ -849,7 +854,7 @@ index 0000000..5652f75
 +            com.apple.WebKi.812,,
 +            tcp4 192.168.1.5:50001<->142.251.1.9:443,Established,
 +            tcp4 192.168.1.5:50002<->17.1.1.1:443,Established,
-+            udp6 2001:db8::5.50003<->2607:f8b0:4005:80b::200e.443,,
++            quic6 2001:db8::5.50003<->2607:f8b0:4005:80b::200e.443,,
 +            tcp4 *:5000<->*:*,Listen,
 +            Google Chrome H.900,,
 +            tcp4 192.168.1.5:50004<->142.251.1.9:443,Established,
@@ -860,7 +865,10 @@ index 0000000..5652f75
 +        XCTAssertEqual(
 +            cut,
 +            "block return quick proto tcp from any port 50001 to 142.251.1.9 port 443\n"
-+                + "block return quick proto udp from any port 50003 to 2607:f8b0:4005:80b::200e port 443\n")
++                + "block drop quick proto tcp from 142.251.1.9 port 443 to any port 50001\n"
++                + "block return quick proto udp from any port 50003 to 2607:f8b0:4005:80b::200e port 443\n"
++                + "block drop quick proto udp from 2607:f8b0:4005:80b::200e port 443 to any port 50003\n")
++        XCTAssertTrue(read("log").contains("pfctl -q -k 0.0.0.0/0 -k 142.251.1.9\n"))
 +        XCTAssertFalse(read("tools/brisa/list").contains("near"), "They serve only once")
 +    }
 +
