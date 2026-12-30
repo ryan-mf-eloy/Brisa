@@ -4942,7 +4942,7 @@ index d49f836..9f5b3fa 100644
 +    }
 +#endif
 diff --git a/Brisa/Services/Assistant.swift b/Brisa/Services/Assistant.swift
-index 14cdd12..f5859db 100644
+index 14cdd12..deca81e 100644
 --- a/Brisa/Services/Assistant.swift
 +++ b/Brisa/Services/Assistant.swift
 @@ -27,6 +27,20 @@ enum Machine {
@@ -4992,7 +4992,7 @@ index 14cdd12..f5859db 100644
 +        let health = Health()
 +        // What the app leaves on this Mac is read again for each question, because this one stays open for as long as the
 +        // assistant. The alerts do not start here: this one may not warn anybody.
-+        @MainActor func reader(_ guardian: Guardian? = nil) -> Reader {
++        @MainActor @Sendable func reader(_ guardian: Guardian? = nil) -> Reader {
 +            Reader(
 +                monitor: monitor, heat: heat, network: network, guardian: guardian, speed: SpeedTest(), blocker: Blocker(),
 +                health: { health.summary }, alerts: { Alerts().notes })
