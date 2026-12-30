@@ -30,7 +30,7 @@ jobs:
         run: |
           # A wrong name is not a build error: the icon just disappears from the screen.
           grep -rhoE '(systemName|systemImage|symbol|icon): "[^"]+"|"[a-z0-9]+(\.[a-z0-9]+)+"' Brisa --include='*.swift' \
-            | sed -E 's/^[a-zA-Z]+: //; s/"//g' | grep -vE '^(brisa|hw|com|org)\.' | sort -u > "$RUNNER_TEMP/symbols.txt"
+            | sed -E 's/^[a-zA-Z]+: //; s/"//g' | grep -vE '^(brisa|hw|kern|com|org|ai|company|public)\.|^[0-9.]+$' | sort -u > "$RUNNER_TEMP/symbols.txt"
           printf '%s\n' circle square doc shippingbox externaldrive macwindow gearshape sparkles globe laptopcomputer \
             wifi network exclamationmark checkmark archivebox folder display memorychip bolt fanblades \
             shield number flame questionmark timer speedometer cpu trash internaldrive xmark heart bell battery \
@@ -46,6 +46,7 @@ jobs:
           END
           swift "$RUNNER_TEMP/symbols.swift" < "$RUNNER_TEMP/symbols.txt"
       - name: Core in Debug and Release
+        if: success() || failure()
         run: |
           set -o pipefail
           core() { swift test --package-path BrisaCore "$@" 2>&1 | grep --line-buffered -E 'error:|failed|Executed|Rules:| [KM]B in '; }
