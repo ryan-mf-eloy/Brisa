@@ -5,6 +5,10 @@ final class AssistantFlowTests: FlowCase {
     private func any(_ app: XCUIApplication, _ name: String) -> XCUIElement {
         app.windows.firstMatch.descendants(matching: .any)[name].firstMatch
     }
+    private func count(_ query: XCUIElementQuery, _ number: Int) {
+        for _ in 0..<60 where query.count != number { usleep(500_000) }
+        XCTAssertEqual(query.count, number)
+    }
     /// Old conversations, written as Brisa writes them, in the disposable home.
     private func remember(_ home: URL) throws -> URL {
         let folder = home.appendingPathComponent("Library/Application Support/org.brisa.app/Conversations")
@@ -54,6 +58,9 @@ final class AssistantFlowTests: FlowCase {
         XCTAssertTrue(app.buttons["Disconnect Claude app"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["use-plan"].exists, "The one that answers has nothing to be used again")
         XCTAssertTrue(app.buttons["use-claude"].exists)
+        // The check opens Brisa as the Claude app would, and asks the ones that answer here.
+        app.buttons["check-all"].click()
+        count(app.staticTexts.matching(NSPredicate(format: "value CONTAINS 'Checked at' OR label CONTAINS 'Checked at'")), 3)
         sleep(1)
         capture(app, "72-connect")
         XCTAssertTrue(try String(contentsOf: settings, encoding: .utf8).contains("\"brisa\""))
@@ -78,15 +85,28 @@ final class AssistantFlowTests: FlowCase {
         sleep(1)
 
         // Another provider and another model in the middle of the conversation.
-        app.buttons["chat-who"].click()
+        let who = app.buttons["chat-who"].firstMatch
+        XCTAssertEqual(who.value as? String, "ChatGPT plan · Example Large")
+        who.click()
         XCTAssertTrue(app.buttons["model-example-small"].waitForExistence(timeout: 5))
         sleep(1)
         capture(app, "84-chat-who")
+        // The list of a real plan does not fit. The last one is chosen as any other.
+        app.popovers.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -600)
+        sleep(1)
+        app.buttons["model-example-old-7"].click()
+        XCTAssertTrue(app.buttons["model-example-old-7"].waitForNonExistence(timeout: 5), "Choosing closes the list")
+        XCTAssertEqual(who.value as? String, "ChatGPT plan · Example Old 7")
+        // It opens where the chosen one is.
+        who.click()
+        XCTAssertTrue(app.buttons["model-example-old-7"].waitForExistence(timeout: 5))
+        sleep(1)
+        XCTAssertTrue(app.buttons["model-example-old-7"].isHittable)
         app.buttons["who-claude"].click()
         XCTAssertTrue(app.buttons["model-sample-two"].waitForExistence(timeout: 5))
         app.buttons["model-sample-two"].click()
-        app.typeKey(.escape, modifierFlags: [])
-        sleep(1)
+        XCTAssertTrue(app.buttons["model-sample-two"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(who.value as? String, "Claude · Sample Two")
         let answers = app.buttons.matching(NSPredicate(format: "label == 'Copy the answer'"))
         XCTAssertEqual(answers.count, 1)
         // Written by hand and sent with Return.
@@ -96,6 +116,34 @@ final class AssistantFlowTests: FlowCase {
         XCTAssertEqual(answers.count, 2)
         sleep(1)
         capture(app, "74-chat-answer")
+        XCTAssertTrue(any(app, "chat-author").exists)
+
+        // One that is not connected is there too, and is connected without leaving the conversation.
+        who.click()
+        XCTAssertTrue(app.buttons["who-gemini"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["who-gemini"].value as? String, "not connected")
+        app.buttons["who-gemini"].click()
+        let field = app.secureTextFields["chat-key-field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(who.value as? String, "Claude · Sample Two", "Looking changes nobody")
+        field.click()
+        app.typeText("wrong\r")
+        XCTAssertTrue(app.descendants(matching: .any)["key-problem"].firstMatch.waitForExistence(timeout: 5))
+        sleep(1)
+        capture(app, "79-chat-key")
+        field.click()
+        field.typeKey("a", modifierFlags: .command)
+        app.typeText("test-key\r")
+        XCTAssertTrue(app.buttons["model-gemini-trial-two"].waitForExistence(timeout: 5), "Its models take the place of the field")
+        XCTAssertEqual(who.value as? String, "Gemini · Trial One")
+        app.buttons["model-gemini-trial-two"].click()
+        XCTAssertTrue(app.buttons["model-gemini-trial-two"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(who.value as? String, "Gemini · Trial Two")
+        any(app, "chat-field").click()
+        app.typeText("And the disk?\r")
+        count(answers, 3)
+        let signed = NSPredicate(format: "identifier == 'chat-author' AND (label CONTAINS 'Trial Two' OR value CONTAINS 'Trial Two')")
+        XCTAssertTrue(app.descendants(matching: .any).matching(signed).firstMatch.exists, "Each answer says who gave it")
 
         // The newer screens in the smallest window.
         shrink(app)
@@ -116,7 +164,7 @@ final class AssistantFlowTests: FlowCase {
         sleep(1)
         kept.click()
         XCTAssertTrue(app.buttons["See battery and disks"].waitForExistence(timeout: 5), "The suggestions survive")
-        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == 'Copy the answer'")).count, 2)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == 'Copy the answer'")).count, 3)
         sleep(1)
         capture(app, "85-chat-history")
 

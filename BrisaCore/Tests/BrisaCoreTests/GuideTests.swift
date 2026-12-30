@@ -40,6 +40,26 @@ final class GuideTests: XCTestCase {
         XCTAssertTrue(second.contains(place.card))
     }
 
+    /// A permission given counts, needs another opening, belongs to an older build, or is missing. The screen says which.
+    func testWhatAPermissionMeansForThisCopy() {
+        let (old, new) = (Data([1]), Data([2]))
+        XCTAssertEqual(Grant.read(answer: .given, first: .given, works: true), .on)
+        XCTAssertEqual(Grant.read(answer: .given, first: .refused, works: false), .later, "Given while the app was open")
+        XCTAssertEqual(Grant.read(answer: .given, first: .unknown), .later)
+        XCTAssertEqual(Grant.read(answer: .given, first: .given, works: false), .on, "macOS knows better than one file")
+        XCTAssertEqual(Grant.read(answer: .refused, first: .refused, works: true), .on, "What works, works")
+        // The switch is on in the list, and macOS says no to this build.
+        XCTAssertEqual(Grant.read(answer: .refused, first: .refused, works: false, last: old, mine: new), .old)
+        XCTAssertEqual(Grant.read(answer: .unknown, first: .unknown, last: old, mine: new), .old)
+        // Turned off by the person, in the same build.
+        XCTAssertEqual(Grant.read(answer: .refused, first: .given, works: false, last: new, mine: new), .off)
+        XCTAssertEqual(Grant.read(answer: .unknown, first: .unknown, mine: new), .ask)
+        // Without the answer of macOS, only what was tried counts.
+        XCTAssertEqual(Grant.read(answer: nil, first: nil, works: false), .off)
+        XCTAssertNil(Grant.read(answer: nil, first: nil))
+        XCTAssertEqual([Grant.on, .later, .old, .off, .ask, .added].filter(\.given), [.on, .later])
+    }
+
     func testRegisterSaysWhatThePersonDecided() throws {
         let path = NSTemporaryDirectory() + "register-\(UUID().uuidString).db"
         defer { try? FileManager.default.removeItem(atPath: path) }

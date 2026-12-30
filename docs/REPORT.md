@@ -71,7 +71,9 @@ What changed since `main` at `3981b11`, keeping the architecture, the identity a
 ## Assistant
 
 - **Chat** answers inside Brisa, with the readings of the moment. It uses the ChatGPT plan, through Codex, or a key of Claude, OpenAI or Gemini, kept in the Keychain. Suggestions become buttons that open the right place, and only the person acts.
-- **Provider and model** change in the field of the chat, also in the middle of a conversation. The list of models comes from the account of the person.
+- **Provider and model** change in the field of the chat, also in the middle of a conversation. The list of models comes from the account of the person. The four providers are always there. Before, only the ones already connected were, and with the ChatGPT plan alone there was nobody to change to and no word about why. Now one that is missing says what it needs and is connected in the same place.
+- **When who answered is gone**, as after Codex signs out, the chat asks the person to choose another one that is connected. Before, it hid the choice.
+- **Check all**, in Connections, opens Brisa as the assistants do, asks Codex for its sign-in and each company for its models, and says what works.
 - **History** keeps the conversations on this Mac, with search, rename and delete. It can be turned off, and never has the readings or the keys.
 - **Ask elsewhere** prepares a question with the chosen readings, shows the whole text and opens Claude, ChatGPT or Gemini with the account the person already has.
 - **Connections** is one list, with the plans, the keys and the apps of Claude, ChatGPT and Gemini. One click adds Brisa to the Claude app, Claude Code, ChatGPT and Codex, Antigravity or Gemini CLI, as an MCP tool that only reads, and takes it out the same way.
@@ -83,6 +85,8 @@ What changed since `main` at `3981b11`, keeping the architecture, the identity a
 - The first time it opens, Brisa explains what each permission is for, with a button for each. It works without them, and reminds in the overview until the person says otherwise.
 - For Full Disk Access and App Management, a card stays beside System Settings with Brisa ready to be dragged into the list. A drawing shows the way, waits longer each time and stops with Reduce Motion.
 - After Brisa is built again, macOS keeps the old entry with its switch on, and it does nothing. Before the guide opens, Brisa takes that entry of its own out with `tccutil`, and nothing of other apps.
+- **A permission that was given is recognized.** Brisa asks macOS itself. Before, App Management, which macOS confirms only to apps with full access to the disk, looked refused without it, the three folders were forgotten each time Brisa opened, and a permission that waits for Brisa to open again looked like a refusal. The screen says each of these now, with a button to open again.
+- **One signature for all the builds** of a Mac, with `Tools/keep_permissions.sh`, keeps the permissions from one build to the next. Without it, the screen says when a permission belongs to the build before.
 
 ## Menu bar
 
@@ -103,6 +107,7 @@ The rules are in the [visual language](DESIGN_SYSTEM.md).
 
 - **The logo is the gauge.** Lines of wind curl with the use of the Mac, show work in progress and rest on empty screens.
 - **New type.** Outfit for titles and figures and Figtree for reading, with one job for each size.
+- **A larger sidebar.** The tabs share the height of the window, all of them in sight and without scrolling. The background stretches from one to the other, the screen arrives from the same side, and ⌥⌘↓ and ⌥⌘↑ go to the next one.
 - **Less text.** Choices are cards, advice and heat are meters, the confirmation shows the steps ahead and the network is drawn as a way from the Mac. Explanations wait in the information button.
 - **Motion with meaning.** Screens arrive in order, figures run to their value, checks are drawn, the folder chart unrolls and items leave as small leaves on the way to the Trash. Reduce Motion turns it off.
 - **Ten soft sounds**, made for Brisa by a script in the repository, follow the actions. They can be turned off in the app or in macOS.

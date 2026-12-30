@@ -37,7 +37,9 @@ import SwiftUI
     init(permissions: Permissions) { self.permissions = permissions }
 
     /// macOS itself says that the app is in the list and turned on.
-    var sure: Bool { permissions.state(of: pane) == .on }
+    var sure: Bool { permissions.state(of: pane)?.given == true }
+    /// The list that Brisa entered before it closed to open again.
+    static let last = "permissionsLast"
 
     /// Opens the list, and the card as soon as the window is there.
     func start(_ pane: PrivacyPane) {
@@ -60,10 +62,11 @@ import SwiftUI
     private func clear() async {
         guard phase == .showing, let app = Bundle.main.bundleIdentifier, let name = pane.register else { return }
         switch permissions.state(of: pane) {
-        case .on, .ask: return
-        // It may be right. Only macOS can tell, and only with full access to the disk.
-        case nil: clean = false
-        case .off, .old: clean = await Command.run("/usr/bin/tccutil", ["reset", name, app]).status == 0
+        case .on, .later: return
+        // It may be right, and macOS did not tell.
+        case nil, .added: clean = false
+        // Not even an old entry that is turned on counts for this copy.
+        case .off, .old, .ask: clean = await Command.run("/usr/bin/tccutil", ["reset", name, app]).status == 0
         }
     }
 
@@ -97,6 +100,7 @@ import SwiftUI
         given.insert(pane)
         touched = .now
         UserDefaults.standard.set(true, forKey: Self.returning)
+        UserDefaults.standard.set(pane.rawValue, forKey: Self.last)
         Soundboard.shared.play(.mark)
     }
 
@@ -107,6 +111,7 @@ import SwiftUI
         phase = .showing
         given.remove(pane)
         UserDefaults.standard.removeObject(forKey: Self.returning)
+        UserDefaults.standard.removeObject(forKey: Self.last)
     }
 
     func leave() {
@@ -187,11 +192,11 @@ import SwiftUI
         switch (pane, phase) {
         case (_, .dragging), (_, .done): break
         // The disk can be read now, without opening the app again.
-        case (.disk, _): if state == .on { finish() }
+        case (.disk, _) where state == .on: finish()
         // The switch was turned on by hand.
-        case (_, .showing): if state == .on { add() }
+        case (_, .showing): if state?.given == true { add() }
         // The password was not given.
-        case (_, .added): if quiet, let state, state != .on { retry() }
+        case (_, .added): if quiet, let state, !state.given, state != .added { retry() }
         }
     }
 

@@ -8,14 +8,14 @@ The pictures come from the app itself, running on macOS 15.8 and driven by the i
 
 - Dark theme, scale 1×.
 - Default window of 1200 × 800 pt on Intel. On Apple Silicon the display of the machine limits it to 1024 × 681 pt.
-- The smallest window was captured at 960 × 668 pt, with the title bar.
+- The smallest window was captured at 980 × 668 pt, with the title bar.
 - Motion on, except in one test that keeps Reduce Motion as the test machine has it.
 
 ## Measures checked in the pictures
 
 | Element | Expected | Measured |
 |---|---|---|
-| Start of the content, after the sidebar and the margin | 92 + 32 pt | 124 pt |
+| Start of the content, after the sidebar and the margin | 112 + 32 pt | 144 pt |
 | Buttons, search and menus | 34 pt high | 34 pt |
 | Gauge of the overview | Reaches the right margin without touching the panels | Yes, in the three window sizes |
 | Overview | No scrolling from the smallest window | Yes |

@@ -11,12 +11,13 @@ struct ConnectionsView: View {
     @State private var typing: ChatProvider?
     @State private var leaving: ChatProvider?
     @State private var copied: String?
+    @State private var checking = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 heading.padding(.bottom, 4).entrance()
-                if typing == nil, let problem = talk.problem { warning(problem) }
+                if let problem = talk.problem { warning(problem) }
                 if let problem = links.problem { warning(problem) }
                 ForEach(Array(Assistant.allCases.enumerated()), id: \.element) { index, company in
                     group(company).entrance(index + 1)
@@ -43,11 +44,12 @@ struct ConnectionsView: View {
                     InfoTip(
                         """
                         Answers here: OpenAI lets other apps use a ChatGPT plan through Codex. Anthropic and Google do not \
-                        allow it for theirs, so Claude and Gemini need a key, billed apart from the plan. Keys stay in the \
-                        Keychain of macOS.
+                        allow it for theirs, so Claude and Gemini need a key, also when their apps are connected below. \
+                        Keys stay in the Keychain of macOS.
 
-                        Reads this Mac: the app asks Brisa for readings, through MCP, and can change nothing. One entry \
-                        is written in its settings, a copy of the old file stays beside it, and Disconnect takes it out.
+                        Reads this Mac: the app asks Brisa for readings, through MCP, and can change nothing. You ask \
+                        there, with your plan. One entry is written in its settings, a copy of the old file stays beside \
+                        it, and Disconnect takes it out.
                         """)
                 }
                 Text("Who answers in the chat, and which apps can ask Brisa how this Mac is.").secondaryText(14)
@@ -55,11 +57,26 @@ struct ConnectionsView: View {
             Spacer(minLength: 0)
             HStack(spacing: 10) {
                 if talk.scripted { Chip("Test data", symbol: "testtube.2", tint: Ink.gold) }
+                if !talk.ready.isEmpty || links.list.contains(where: { $0.state == .on }) {
+                    Button(checking ? "Checking…" : "Check all") { check() }.buttonStyle(ActionStyle(quiet: true)).disabled(checking)
+                        .help("Tests what is connected, without sending a question").accessibilityIdentifier("check-all")
+                }
                 if talk.answers {
                     Button("Go to the chat") { router.assistantPane = .chat }.buttonStyle(ActionStyle(primary: true))
                         .accessibilityIdentifier("go-chat")
                 }
             }
+        }
+    }
+
+    private func check() {
+        checking = true
+        Task {
+            await links.check()
+            await talk.check()
+            checking = false
+            let good = links.proof?.problem == nil && talk.proofs.values.allSatisfy { $0.problem == nil }
+            Soundboard.shared.play(good ? .scanDone : .notice)
         }
     }
 

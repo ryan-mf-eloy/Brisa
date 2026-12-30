@@ -201,6 +201,10 @@ jobs:
           assert 'Highest memory' in lines[2]['result']['content'][0]['text']
           assert lines[3]['result']['isError'] is False
           print('The assistant bridge answers')"
+      - name: Permissions stay from one build to the next
+        if: success() || failure()
+        timeout-minutes: 4
+        run: Tools/check_permissions.sh DerivedData/Build/Products/Release/Brisa.app
       - name: App in Release opens and stays open
         if: success() || failure()
         run: |

@@ -46,8 +46,8 @@ Outfit is round like the logo, and only appears where the eye should land first.
 
 | Element | Measure |
 |---|---|
-| First and smallest window | 1200 × 800 and 960 × 640 pt, without a visible title bar |
-| Sidebar | 92 pt, without a divider |
+| First and smallest window | 1200 × 800 and 980 × 640 pt, without a visible title bar |
+| Sidebar | 112 pt, without a divider. The nine tabs share its height, from 46 to 76 pt each, and never scroll. The symbol grows from 16 to 22 pt and the name from 11 to 13 pt |
 | Margin of the content | 32 pt |
 | Panel | Radius 20, filled, without an outline |
 | Buttons, search and menus | Capsule of 34 pt |
@@ -75,7 +75,8 @@ Outfit is round like the logo, and only appears where the eye should land first.
 | `KindChip` and `ExampleCard` | A kind of file, with symbol and word · a search ready to try |
 | `AlertBell`, `AlertList` and `AlertToast` | The bell with its count above the settings, the list under it, and a card of 340 pt beside it for nine seconds |
 | `CaseRow` | One finding of the protection, closed or with its explanation and what can be done |
-| `AnswerPicker` | Who answers in the chat and with which model, in one control inside the field |
+| `AnswerPicker` | Who answers in the chat and with which model, in one control inside the field. The four companies are always there: a pink check on the one that answers, a plus on the ones to connect. Choosing a model closes it |
+| `KeyForm` | What a key means, where to get it and its field. The same in the picker and in Connections |
 | `AppIcon` and `ItemIcon` | The icon the Finder shows for an app, a folder or a kind of file. Symbols stay for actions and for what has no icon |
 | `AssistantLogo` | The mark of Claude, OpenAI or Gemini in its own color, on a quiet tile. Only where the person chooses or reads one of them |
 | `CheckButton` | The way from an item to the malware scan |
@@ -103,6 +104,7 @@ Movement has a meaning, is short and stops with Reduce Motion.
 | Items are moved | The lines fill and the leaves end in the Trash. The screen stays for at least a second, so that a small batch can be seen |
 | A cleanup ends | The ring closes, the check is drawn and the rows arrive |
 | Readings are refreshed | One gust runs along the gauge |
+| Another tab is chosen | Its background stretches on the way and closes when it arrives. The screen comes from the side of the new tab: from below going down, from above going up |
 | An alert arrives | The bell moves twice and the card slides in beside it |
 | Something is checked as it arrives | A gust runs around the shield |
 | There is a network route | The wind runs from the Mac to the network |
@@ -139,7 +141,7 @@ The switch is in Settings and in the Go menu. Brisa also respects the macOS sett
 - **Block.** Coral is blocked and gold is not entirely, always with the word. One line at the bottom has the result of the test and at most one action.
 - **Security.** Coral is only for malware. Gold means worth a look and blue is good to know. The wind around the shield is mint while Brisa watches. The figure counts files, because there is no honest percentage before the end.
 - **Chat.** Words of the person on a panel at the right, answers without a panel at the left with the mark of who wrote them. The conversations stay at the left, grouped by day. Suggestions are ordinary buttons.
-- **Connections.** Every line has the same columns: what it is and its state, what it gives and what can be done. A pink check answers in the chat, and a mint one reads this Mac.
+- **Connections.** Every line has the same columns: what it is and its state, what it gives and what can be done. A pink check answers in the chat, and a mint one reads this Mac. An app that reads says that it answers in its own app. After a check, the state says what was seen and when.
 - **Cleanup.** The four groups share one bar, so that their size can be compared. Each kind shows its five largest items before the full list. [MacPaw](https://macpaw.com/support/cleanmymac/knowledgebase/large-and-old) guides categories, filters, selection, details and the fixed summary.
 
 No sample series when a value is missing: the line loses its color and the text says it. Time and scope are shown instead of ratings without a basis.

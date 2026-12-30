@@ -19,7 +19,8 @@ class FlowCase: XCTestCase {
 
     /// With motion, as most people use it. One test keeps the setting of the machine.
     func launch(
-        _ home: URL, sensors: String? = nil, motion: Bool = true, chat: Bool = false, health: String? = nil
+        _ home: URL, sensors: String? = nil, motion: Bool = true, chat: Bool = false, health: String? = nil,
+        permissions: String? = nil
     ) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["BRISA_TEST_HOME"] = home.path
@@ -27,6 +28,7 @@ class FlowCase: XCTestCase {
         app.launchEnvironment["BRISA_TEST_MOTION"] = motion ? "1" : nil
         app.launchEnvironment["BRISA_TEST_CHAT"] = chat ? "1" : nil
         app.launchEnvironment["BRISA_TEST_HEALTH"] = health
+        app.launchEnvironment["BRISA_TEST_PERMISSIONS"] = permissions
         // A guide that another test left in the middle does not open its sheet here.
         app.launchArguments = ["-ApplePersistenceIgnoreState", "YES", "-permissionsReturning", "NO"]
         app.launch()

@@ -35,8 +35,8 @@ final class TalkTests: XCTestCase {
     private func connected(_ history: Conversations? = nil, _ desk: Desk = Desk()) async -> Talk {
         let talk = talk(history, desk)
         for item in [ChatProvider.openai, .claude] {
-            let done = await talk.connect(item, key: "secret-key")
-            XCTAssertTrue(done)
+            let problem = await talk.connect(item, key: "secret-key")
+            XCTAssertNil(problem)
         }
         return talk
     }
@@ -144,6 +144,70 @@ final class TalkTests: XCTestCase {
         XCTAssertTrue(talk.problem?.contains("no longer in the Keychain") == true, talk.problem ?? "")
         let last = await desk.last
         XCTAssertNil(last, "Nothing was asked")
+        // The other one is still there to be chosen, and the question goes on with it.
+        XCTAssertFalse(talk.nobody)
+        talk.use(.openai)
+        XCTAssertFalse(talk.silent)
+        try await ask(talk, talk.draft)
+        XCTAssertEqual(talk.messages.last?.text, "From gpt-9")
+        talk.forget(.openai)
+        XCTAssertTrue(talk.nobody)
+    }
+
+    /// Not every model takes a substitute for what it declines. The question goes again without it.
+    func testAModelWithoutASubstituteStillAnswers() async throws {
+        let desk = Desk()
+        let talk = await connected(nil, desk)
+        await desk.refuseSubstitutes()
+        talk.choose("claude-sonnet-9", for: .claude)
+        try await ask(talk, "Hot?")
+        XCTAssertNil(talk.problem)
+        XCTAssertEqual(talk.messages.last?.text, "From claude-sonnet-9")
+        let last = await desk.last
+        XCTAssertNil(last?.headers["anthropic-beta"])
+        XCTAssertFalse(String(decoding: try XCTUnwrap(last).body, as: UTF8.self).contains("fallbacks"))
+    }
+
+    /// The check says what is good and what is not, and sends no question.
+    func testACheckOfWhatIsConnected() async throws {
+        let desk = Desk()
+        let talk = await connected(nil, desk)
+        await talk.check()
+        XCTAssertEqual(Set(talk.proofs.keys), [.openai, .claude])
+        XCTAssertTrue(talk.proofs.values.allSatisfy { $0.problem == nil })
+        await desk.close()
+        _ = vault.write("Claude", nil)
+        await talk.check()
+        XCTAssertEqual(talk.proofs[.openai]?.problem, "OpenAI does not accept the key any more. Change it.")
+        XCTAssertEqual(talk.proofs[.claude]?.problem, "The key is no longer in the Keychain. Add it again.")
+        XCTAssertEqual(talk.provider, .claude, "A check changes nobody")
+        let last = await desk.last
+        XCTAssertNil(last, "No question went")
+        talk.forget(.openai)
+        XCTAssertNil(talk.proofs[.openai])
+    }
+
+    /// Brisa is opened as an assistant does, and says what it offers. These tests run beside the app, not inside it.
+    func testTheWayOfTheAssistantsAnswers() async throws {
+        let app = Bundle(for: TalkTests.self).bundleURL.deletingLastPathComponent().appendingPathComponent("Brisa.app/Contents/MacOS/Brisa").path
+        guard FileManager.default.isExecutableFile(atPath: app) else { throw XCTSkip("The app is not beside the tests") }
+        let links = Links(home: folder.path, program: app)
+        await links.check()
+        XCTAssertNil(links.proof, "Nothing is connected")
+        await links.set(.claudeApp, true)
+        XCTAssertNil(links.problem)
+        await links.check()
+        XCTAssertNotNil(links.proof)
+        XCTAssertNil(links.proof?.problem)
+        // The same program also asks macOS about the permissions, one line for each, and ends.
+        let answer = await Command.run(app, [Consent.word], environment: Command.plain)
+        XCTAssertEqual(answer.status, 0)
+        XCTAssertEqual(answer.out.split(separator: "\n").count, 5, answer.out)
+        // A copy that is gone, as after the app is moved.
+        let gone = Links(home: folder.path, program: "/bin/echo")
+        await gone.set(.claudeApp, true)
+        await gone.check()
+        XCTAssertEqual(gone.proof?.problem, "Brisa did not answer. Quit it, open it again and check once more.")
     }
 
     // MARK: History
@@ -392,7 +456,11 @@ private actor Desk {
     private var offered = ["gpt-9", "gpt-8"]
     private var refused: String?
     private var paused = false
+    private var strict = false
+    private var closed = false
 
+    func refuseSubstitutes() { strict = true }
+    func close() { closed = true }
     func refuse(_ model: String) { refused = model }
     func offer(_ models: [String]) { offered = models }
     func pause() { paused = true }
@@ -400,6 +468,7 @@ private actor Desk {
 
     func answer(_ request: Chat.Request) async throws -> (Int, Data) {
         let claude = request.url.host == "api.anthropic.com"
+        if closed { return (401, Data("{}".utf8)) }
         if request.body.isEmpty {
             if claude {
                 return (200, Data(#"{"data":[{"id":"claude-opus-9","display_name":"Claude Opus 9","capabilities":{"effort":{"low":{"supported":true},"high":{"supported":true}}}},{"id":"claude-sonnet-9","display_name":"Claude Sonnet 9"}]}"#.utf8))
@@ -408,6 +477,9 @@ private actor Desk {
             return (200, Data("{\"data\":[\(list.joined(separator: ","))]}".utf8))
         }
         last = request
+        if strict && String(decoding: request.body, as: UTF8.self).contains("fallbacks") {
+            return (400, Data(#"{"type":"error","error":{"type":"invalid_request_error","message":"fallbacks: not supported for this model"}}"#.utf8))
+        }
         while paused { try await Task.sleep(for: .milliseconds(20)) }
         let model = ((try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any])?["model"] as? String ?? ""
         if model == refused { return (404, Data(#"{"error":{"message":"The model does not exist","code":"model_not_found"}}"#.utf8)) }

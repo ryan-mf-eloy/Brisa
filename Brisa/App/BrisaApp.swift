@@ -13,6 +13,7 @@ enum Destination: String, CaseIterable, Identifiable {
     case network = "Network"
     case assistant = "Ask AI"
     var id: Self { self }
+    var place: Int { Self.allCases.firstIndex(of: self) ?? 0 }
     var symbol: String {
         switch self {
         case .overview: "square.grid.2x2"
@@ -29,7 +30,11 @@ enum Destination: String, CaseIterable, Identifiable {
 }
 
 @MainActor @Observable final class Router {
-    var current: Destination = .overview
+    var current: Destination = .overview {
+        didSet { if current != oldValue { down = current.place > oldValue.place } }
+    }
+    /// Whether the last way was down the sidebar. The screen arrives from that side.
+    private(set) var down = true
     var search = ""
     var processByCPU = false
     var everySensor = false
@@ -57,6 +62,11 @@ enum Destination: String, CaseIterable, Identifiable {
         assistantPane = .chat
         go(.assistant)
     }
+    /// The screen above or below in the sidebar.
+    func step(_ count: Int) {
+        let all = Destination.allCases
+        go(all[(current.place + count + all.count) % all.count])
+    }
     func show(_ pane: NetworkPane) {
         networkPane = pane
         go(.network)
@@ -69,10 +79,15 @@ enum Destination: String, CaseIterable, Identifiable {
     }
 }
 
-/// An assistant opens the same program with the word "mcp" to read the Mac. In that case there is no interface.
+/// An assistant opens the same program with the word "mcp" to read the Mac, and Brisa opens itself to ask macOS what is
+/// allowed. In both cases there is no interface.
 @main enum Launch {
     @MainActor static func main() {
-        if CommandLine.arguments.dropFirst().first == "mcp" { BridgeHost.run() } else { BrisaApp.main() }
+        switch CommandLine.arguments.dropFirst().first {
+        case "mcp": BridgeHost.run()
+        case Consent.word: Consent.report()
+        default: BrisaApp.main()
+        }
     }
 }
 
@@ -89,7 +104,7 @@ struct BrisaApp: App {
 
     var body: some Scene {
         Window("Brisa", id: "main") {
-            Shell().modifier(Surroundings()).frame(minWidth: 960, minHeight: 640)
+            Shell().modifier(Surroundings()).frame(minWidth: 980, minHeight: 640)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1200, height: 800)
@@ -101,6 +116,8 @@ struct BrisaApp: App {
                         .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: [.command])
                 }
                 Divider()
+                Button("Screen Below") { router.step(1) }.keyboardShortcut(.downArrow, modifiers: [.command, .option])
+                Button("Screen Above") { router.step(-1) }.keyboardShortcut(.upArrow, modifiers: [.command, .option])
                 Button("Back") { router.back() }.keyboardShortcut("[").disabled(router.previous.isEmpty)
                 Button("Find") {
                     // Screens without a list send the search to the processes.
@@ -153,19 +170,14 @@ private struct Surroundings: ViewModifier {
 private struct Shell: View {
     @Environment(Router.self) private var router
     @Environment(Monitor.self) private var monitor
-    @Environment(LibraryModel.self) private var library
-    @Environment(HeatMonitor.self) private var heat
-    @Environment(Guardian.self) private var guardian
-    @Environment(\.still) private var still
     @Environment(\.openWindow) private var openWindow
-    @State private var settings = false
 
     /// Screens that need to know what is running.
     private var listsProcesses: Bool { [.processes, .assistant].contains(router.current) }
 
     var body: some View {
         HStack(spacing: 0) {
-            sidebar.frame(width: 92)
+            Sidebar().frame(width: Sidebar.width)
             Group {
                 switch router.current {
                 case .overview: Dashboard()
@@ -179,10 +191,10 @@ private struct Shell: View {
                 case .assistant: AssistantView()
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .entrance().id(router.current)
+                .entrance().id(router.current).environment(\.arrival, router.down ? 1 : -1)
         }
         .background(Ink.background)
-        .overlay(alignment: .bottomLeading) { AlertToast().padding(.leading, 86).padding(.bottom, 16) }
+        .overlay(alignment: .bottomLeading) { AlertToast().padding(.leading, Sidebar.width - 6).padding(.bottom, 16) }
         .foregroundStyle(Ink.text).tint(Ink.pink)
         .modifier(Feedback()).modifier(WorkFeedback())
         .modifier(PermissionSheet())
@@ -205,59 +217,6 @@ private struct Shell: View {
             Engine.shared.window = true
             AppDelegate.dock(true)
         }
-    }
-
-    private var sidebar: some View {
-        VStack(spacing: 6) {
-            Image("Breeze").resizable().interpolation(.high).scaledToFit().frame(width: 42, height: 42)
-                .frame(height: 72).accessibilityLabel("Brisa")
-            ZStack(alignment: .top) {
-                // One capsule for the whole list: it slides to the chosen screen.
-                Capsule().fill(Ink.track).frame(width: 52, height: 34)
-                    .offset(y: CGFloat(Destination.allCases.firstIndex(of: router.current) ?? 0) * NavItem.step)
-                VStack(spacing: 0) {
-                    ForEach(Destination.allCases) { screen in
-                        NavItem(screen: screen, active: router.current == screen) { router.go(screen) }
-                    }
-                }
-            }
-            Spacer()
-            activity.padding(.bottom, 4)
-            AlertBell()
-            Button {
-                settings.toggle()
-            } label: {
-                Image(systemName: "gearshape.fill")
-                    .font(.system(size: 13)).foregroundStyle(Ink.muted.opacity(0.8))
-                    .frame(width: 44, height: 28).contentShape(Rectangle())
-            }.buttonStyle(.plain).help("Settings").accessibilityLabel("Settings").accessibilityIdentifier("settings")
-                .popover(isPresented: $settings, arrowEdge: .trailing) {
-                    Preferences().padding(20).frame(width: 300).foregroundStyle(Ink.text).background(Ink.panel)
-                }
-                .padding(.bottom, 14)
-        }.animation(still ? nil : Motion.touch, value: router.current)
-    }
-
-    /// Long work stays visible, and one click away, on every screen.
-    @ViewBuilder private var activity: some View {
-        if library.busy && ![.storage, .cleanup].contains(router.current) {
-            working("Scanning", Fmt.count(library.status.visited), .storage, "Show the scan in progress")
-        } else if library.cleaning && router.current != .cleanup {
-            working("Cleaning", "\(library.moveDone) of \(library.moveTotal)", .cleanup, "Show the cleanup in progress")
-        } else if guardian.busy && router.current != .security {
-            working("Checking", Fmt.count(guardian.count.seen), .security, "Show the malware scan in progress")
-        }
-    }
-    private func working(_ title: String, _ detail: String, _ screen: Destination, _ spoken: String) -> some View {
-        Button {
-            router.go(screen)
-        } label: {
-            VStack(spacing: 5) {
-                ProgressView().controlSize(.small)
-                Text(title).font(Face.text(10, .bold))
-                Text(detail).secondaryText(10).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
-            }.frame(width: 84).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(spoken).accessibilityLabel(spoken).transition(.opacity)
     }
 }
 
@@ -315,31 +274,5 @@ private struct WorkFeedback: ViewModifier {
                 let end: Cue = speed.problem == nil ? .scanDone : .notice
                 Soundboard.shared.play(running ? .scanStart : end)
             }
-    }
-}
-
-private struct NavItem: View {
-    let screen: Destination
-    let active: Bool
-    let choose: () -> Void
-    static let step: CGFloat = 52
-    @State private var hovering = false
-    @Environment(\.still) private var still
-    var body: some View {
-        Button(action: choose) {
-            VStack(spacing: 4) {
-                Image(systemName: screen.symbol).font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(active ? Ink.pink : hovering ? Ink.text : Ink.muted)
-                    .scaleEffect(still ? 1 : active ? 1.1 : hovering ? 1.06 : 1)
-                    .frame(width: 52, height: 34)
-                Text(screen.rawValue).font(Face.text(11, active ? .bold : .medium)).lineLimit(1)
-                    .foregroundStyle(active || hovering ? Ink.text : Ink.muted).steady()
-            }.frame(width: 84, height: Self.step, alignment: .top).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).onHover { hovering = $0 }
-        .animation(still ? nil : Motion.touch, value: hovering)
-        .help(screen.rawValue).accessibilityLabel(screen.rawValue)
-        .accessibilityIdentifier("nav-" + screen.symbol)
-        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
