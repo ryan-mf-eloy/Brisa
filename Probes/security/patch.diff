@@ -4661,7 +4661,7 @@ index 0000000..1267d0d
 +    }
 +}
 diff --git a/BrisaCore/Sources/BrisaCore/MalwareRules.swift b/BrisaCore/Sources/BrisaCore/MalwareRules.swift
-index 7a82f1c..b520e8b 100644
+index 7a82f1c..2604690 100644
 --- a/BrisaCore/Sources/BrisaCore/MalwareRules.swift
 +++ b/BrisaCore/Sources/BrisaCore/MalwareRules.swift
 @@ -6,9 +6,25 @@ public struct MalwareRules: Sendable {
@@ -4846,7 +4846,39 @@ index 7a82f1c..b520e8b 100644
              patterns.append(Pattern(forms: forms, fullword: words.contains("fullword")))
          }
  
-@@ -412,6 +473,7 @@ extension MalwareRules {
+@@ -324,7 +385,7 @@ extension MalwareRules {
+                         at += 1
+                         choices.append(try hex(until: 41))
+                     } while text[at - 1] != 41
+-                    steps.append(.choice(choices))
++                    steps.append(Self.simple(choices) ?? .choice(choices))
+                 default:
+                     guard at + 1 < text.count else { throw Unsupported() }
+                     let pair = (byte, text[at + 1])
+@@ -347,6 +408,22 @@ extension MalwareRules {
+             }
+         }
+ 
++        /// A choice between single bytes is one byte. Written out one by one, a word in both cases would have thousands of forms.
++        private static func simple(_ choices: [[Step]]) -> Step? {
++            var bytes = Bytes()
++            var values = [UInt8]()
++            for choice in choices {
++                guard choice.count == 1, case .byte(let value, let mask) = choice[0] else { return nil }
++                for byte in UInt8.min...UInt8.max where byte & mask == value {
++                    bytes.insert(byte)
++                    values.append(byte)
++                }
++            }
++            // The same letter, large and small.
++            if values.count == 2, values[0] ^ values[1] == 0x20 { return .byte(value: values[0] & 0xDF, mask: 0xDF) }
++            return .one(bytes)
++        }
++
+         private static func unescape(_ raw: [UInt8]) throws -> [UInt8] {
+             var out = [UInt8]()
+             var i = 0
+@@ -412,6 +489,7 @@ extension MalwareRules {
          }
  
          private func id(_ name: String) throws -> Int {
@@ -4854,7 +4886,7 @@ index 7a82f1c..b520e8b 100644
              guard let match = local.first(where: { $0.name == "$" + name.dropFirst() }) else { throw Unsupported() }
              return match.id
          }
-@@ -443,6 +505,8 @@ extension MalwareRules {
+@@ -443,6 +521,8 @@ extension MalwareRules {
                  return inside
              }
              if word.hasPrefix("\"") { return .text(word.dropFirst().lowercased()) }
@@ -4863,7 +4895,7 @@ index 7a82f1c..b520e8b 100644
              if word == "all" || word == "any" || word == "none" {
                  try expect("of")
                  let ids = try set()
-@@ -478,6 +542,15 @@ extension MalwareRules {
+@@ -478,6 +558,15 @@ extension MalwareRules {
                  counted.insert(id)
                  return .count(id)
              }
@@ -4879,7 +4911,7 @@ index 7a82f1c..b520e8b 100644
              switch word {
              case "filesize": return .filesize
              case "true", "false": return .bool(word == "true")
-@@ -502,6 +575,53 @@ extension MalwareRules {
+@@ -502,6 +591,53 @@ extension MalwareRules {
              }
          }
  
@@ -4933,7 +4965,7 @@ index 7a82f1c..b520e8b 100644
          private static func number(_ word: String) -> Int64? {
              if word.hasPrefix("0x") { return Int64(word.dropFirst(2), radix: 16) }
              if word.hasSuffix("KB") { return Int64(word.dropLast(2)).map { $0 * 1024 } }
-@@ -511,6 +631,219 @@ extension MalwareRules {
+@@ -511,6 +647,219 @@ extension MalwareRules {
      }
  }
  
@@ -5153,7 +5185,7 @@ index 7a82f1c..b520e8b 100644
  // MARK: Looking in the file
  
  extension MalwareRules.Form {
-@@ -551,6 +884,9 @@ extension MalwareRules.Form {
+@@ -551,6 +900,9 @@ extension MalwareRules.Form {
              case .byte(let value, let mask):
                  guard place < data.count, data[place] & mask == value else { return false }
                  place += 1
@@ -5163,7 +5195,7 @@ index 7a82f1c..b520e8b 100644
              case .jump(let low, let high):
                  if low == high {
                      place += low
-@@ -585,6 +921,13 @@ extension MalwareRules.Form {
+@@ -585,6 +937,13 @@ extension MalwareRules.Form {
                      kept += 1
                  }
                  places.removeLast(places.count - kept)
@@ -5177,7 +5209,7 @@ index 7a82f1c..b520e8b 100644
              case .jump(let low, let high):
                  // The next byte is looked at already here, so that most of the gap is never kept.
                  var next: (value: UInt8, mask: UInt8)?
-@@ -736,10 +1079,18 @@ extension MalwareRules {
+@@ -736,10 +1095,18 @@ extension MalwareRules {
              }
              for (id, number) in loose where !found.seen[id] || counted.contains(id) {
                  let form = patterns[id].forms[number]
@@ -5198,7 +5230,7 @@ index 7a82f1c..b520e8b 100644
                  var place = offset
                  while place < data.count {
                      if data[place] & mask == value {
-@@ -759,6 +1110,11 @@ extension MalwareRules {
+@@ -759,6 +1126,11 @@ extension MalwareRules {
          let rules: MalwareRules
          let hasher: Hasher
          private var known = [Int: Bool]()
@@ -5210,7 +5242,7 @@ index 7a82f1c..b520e8b 100644
  
          init(data: UnsafeRawBufferPointer, found: Found, rules: MalwareRules, hasher: @escaping Hasher) {
              self.data = data
-@@ -794,6 +1150,25 @@ extension MalwareRules {
+@@ -794,6 +1166,25 @@ extension MalwareRules {
                  return found.places[id]?.contains { Int64($0) >= low && Int64($0) <= high } == true
              case .of(let need, let ids): return ids.count { found.seen[$0] } >= need
              case .rule(let id): return holds(id)
@@ -5236,7 +5268,7 @@ index 7a82f1c..b520e8b 100644
              case .compare(let sign, .hash(let kind, let start, let size), .text(let expected)):
                  guard let start = number(start), let size = number(size), start >= 0, size >= 0, start <= data.count,
                      size <= Int64(data.count) - start
-@@ -816,9 +1191,15 @@ extension MalwareRules {
+@@ -816,9 +1207,15 @@ extension MalwareRules {
              }
          }
  
@@ -5757,10 +5789,10 @@ index 0000000..db775fc
 +    }
 +}
 diff --git a/BrisaCore/Sources/BrisaCore/Parcel.swift b/BrisaCore/Sources/BrisaCore/Parcel.swift
-index 0533156..ae4b670 100644
+index 0533156..d644af7 100644
 --- a/BrisaCore/Sources/BrisaCore/Parcel.swift
 +++ b/BrisaCore/Sources/BrisaCore/Parcel.swift
-@@ -8,16 +8,41 @@ public enum Parcel: Sendable, Equatable {
+@@ -8,16 +8,43 @@ public enum Parcel: Sendable, Equatable {
      public static let largest: Int64 = 2_000_000_000
      public static let mostFiles = 200_000
      public static let mostBytes: Int64 = 8_000_000_000
@@ -5781,7 +5813,9 @@ index 0533156..ae4b670 100644
 +        }
 +        let kind = (path as NSString).pathExtension.lowercased()
 +        guard kind.isEmpty || kind.count > 5 || ["dat", "bin", "file", "msi", "exe", "txt", "tmp"].contains(kind) else { return nil }
-+        if head.starts(with: [0x50, 0x4B, 3, 4]) || head.starts(with: [0x37, 0x7A, 0xBC, 0xAF]) || head.starts(with: [0x52, 0x61, 0x72, 0x21]) {
++        // zip, 7z, rar, gzip, xz and bzip2.
++        let archives: [[UInt8]] = [[0x50, 0x4B, 3, 4], [0x37, 0x7A, 0xBC, 0xAF], [0x52, 0x61, 0x72, 0x21], [0x1F, 0x8B], [0xFD, 0x37, 0x7A, 0x58], [0x42, 0x5A, 0x68]]
++        if archives.contains(where: head.starts) {
 +            self = .archive
 +        } else if head.starts(with: [0x78, 0x61, 0x72, 0x21]) {
 +            self = .installer
@@ -5805,7 +5839,7 @@ index 0533156..ae4b670 100644
          default: return nil
          }
      }
-@@ -32,20 +57,34 @@ public enum Parcel: Sendable, Equatable {
+@@ -32,20 +59,34 @@ public enum Parcel: Sendable, Equatable {
      /// Asks for the list with owners as numbers: a name with a space would move the columns.
      public static let listing = ["--numeric-owner", "-tvf"]
  
@@ -6344,12 +6378,64 @@ index 0000000..f0b778c
 +        for finding in result.findings { print("Corpus: \(finding.level) \(finding.name) \(finding.path) \(finding.evidence)") }
 +    }
 +}
+diff --git a/BrisaCore/Tests/BrisaCoreTests/MalwareTests.swift b/BrisaCore/Tests/BrisaCoreTests/MalwareTests.swift
+index 351149b..1a146e8 100644
+--- a/BrisaCore/Tests/BrisaCoreTests/MalwareTests.swift
++++ b/BrisaCore/Tests/BrisaCoreTests/MalwareTests.swift
+@@ -130,6 +130,25 @@ final class MalwareTests: XCTestCase {
+         XCTAssertEqual(result.findings, [])
+     }
+ 
++    /// The same answers as the real YARA, on files made with pieces of the rules: `Tools/compare_yara.py` prepares them.
++    func testSameAnswersAsYara() throws {
++        guard let folder = ProcessInfo.processInfo.environment["BRISA_YARA"] else { throw XCTSkip("Only when asked") }
++        let rules = MalwareRules(try String(contentsOfFile: folder + "/rules.yar", encoding: .utf8))
++        let want = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: folder + "/want.json"))) as? [String: [String]] ?? [:]
++        let known = Set(rules.rules.map(\.name))
++        var matches = 0
++        for (name, expected) in want {
++            let data = try Data(contentsOf: URL(fileURLWithPath: folder + "/files/" + name))
++            let got = data.withUnsafeBytes { rules.matches($0) { kind, bytes in Self.digest(kind, bytes) } }
++            matches += got.count
++            XCTAssertEqual(got.sorted(), expected.filter(known.contains).sorted(), name)
++        }
++        print("Yara: \(rules.count) rules, left out \(rules.left), \(want.count) files, \(matches) matches")
++        XCTAssertGreaterThan(matches, 0)
++    }
++    /// Without a hash the rules that ask for one never match, here and there.
++    private static func digest(_ kind: MalwareRules.Digest, _ data: UnsafeRawBufferPointer) -> String { "" }
++
+     /// By the first bytes, whatever the name and the size. What is left out is always told.
+     func testProgramsAreReadWhateverTheirNameAndSize() throws {
+         let f = try Fixture()
+@@ -172,6 +191,21 @@ final class MalwareTests: XCTestCase {
+             XCTAssertEqual(Parcel("/x/" + name), kind, name)
+         }
+         for name in ["a.txt", "a.gz", "zip", "a.app"] { XCTAssertNil(Parcel("/x/" + name), name) }
++        // The first bytes speak only when the name says nothing. A document is not opened as an archive.
++        let zip: [UInt8] = [0x50, 0x4B, 3, 4]
++        XCTAssertEqual(Parcel("/x/update", head: zip), .archive)
++        XCTAssertEqual(Parcel("/x/update.bin", head: [0x78, 0x61, 0x72, 0x21]), .installer)
++        XCTAssertEqual(Parcel("/x/a.dmg", head: [0, 0, 0, 0]), .image)
++        for name in ["report.docx", "sheet.xlsx", "lib.whl"] { XCTAssertNil(Parcel("/x/" + name, head: zip), name) }
++        XCTAssertNil(Parcel("/x/update", head: Array("text".utf8)))
++        XCTAssertTrue(Parcel.isSealed("/x/Xcode.XIP"))
++        // Archives inside each other share one limit.
++        var used = Parcel.Allowance()
++        used.bytes = Parcel.mostBytes - 100
++        XCTAssertFalse(Parcel.fits("-rw-r--r-- 0 0 0 101 Jan 1 2020 a", room: .max, used: used))
++        XCTAssertTrue(Parcel.fits("-rw-r--r-- 0 0 0 100 Jan 1 2020 a", room: .max, used: used))
++        used.files = Parcel.mostFiles
++        XCTAssertFalse(Parcel.fits("-rw-r--r-- 0 0 0 1 Jan 1 2020 a", room: .max, used: used))
+         let list = "drwxr-xr-x  0 501    20       0 Dec 29 10:00 folder/\n-rw-r--r--  0 501    20    1200 Dec 29 10:00 folder/my file.txt\n"
+         XCTAssertTrue(Parcel.fits(list, room: 10_000))
+         XCTAssertFalse(Parcel.fits(list, room: 2_000), "Never fills the disk")
 diff --git a/BrisaCore/Tests/BrisaCoreTests/ProtectionTests.swift b/BrisaCore/Tests/BrisaCoreTests/ProtectionTests.swift
 new file mode 100644
-index 0000000..7fa7944
+index 0000000..26e5441
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/ProtectionTests.swift
-@@ -0,0 +1,340 @@
+@@ -0,0 +1,344 @@
 +import CSQLite
 +import XCTest
 +
@@ -6667,8 +6753,9 @@ index 0000000..7fa7944
 +            rule Choice { strings: $a = /(cat|dog)s?\.txt/i condition: $a }
 +            rule Free { strings: $a = /[0-9][A-F]z/ condition: $a }
 +            rule Open { strings: $a = /a.*b/ condition: $a }
++            rule Cases { strings: $a = { (6e|4e) (6b|4b) (62|42) (69|49) (68|48) (66|46) (62|42) (65|45) (6f|4f) (67|47) (61|41) (65|45) (61|41) (6f|4f) 3A (30|31|39) (4?|5F) } condition: $a }
 +            """#)
-+        XCTAssertEqual(rules.count, 7)
++        XCTAssertEqual(rules.count, 8)
 +        XCTAssertEqual(rules.skipped, 1, "Without a limit in the middle it is still left out, and counted")
 +        func names(_ text: String) -> [String] { Array(text.utf8).withUnsafeBytes { rules.matches($0) { _, _ in "" } } }
 +        XCTAssertEqual(names("head and body"), ["First"])
@@ -6688,6 +6775,9 @@ index 0000000..7fa7944
 +        XCTAssertEqual(names("username=1x"), [])
 +        XCTAssertEqual(names("7Cz"), ["Free"])
 +        XCTAssertEqual(names("7Gz"), [])
++        XCTAssertEqual(names("..nKbIhFbEoGaEaO:9M"), ["Cases"])
++        XCTAssertEqual(names("nkbihfbeogaeao:0_"), ["Cases"])
++        XCTAssertEqual(names("nkbihfbeogaeao:2_"), [])
 +    }
 +}
 diff --git a/BrisaCore/Tests/BrisaCoreTests/ResidentTests.swift b/BrisaCore/Tests/BrisaCoreTests/ResidentTests.swift
@@ -6823,10 +6913,10 @@ index 0000000..b95e170
 +    }
 +}
 diff --git a/BrisaTests/SecurityTests.swift b/BrisaTests/SecurityTests.swift
-index 2015270..1b4d123 100644
+index 2015270..1f7f5db 100644
 --- a/BrisaTests/SecurityTests.swift
 +++ b/BrisaTests/SecurityTests.swift
-@@ -1,4 +1,349 @@
+@@ -1,4 +1,361 @@
 +import BrisaCore
 +import Darwin
 +import SwiftUI
@@ -6853,10 +6943,21 @@ index 2015270..1b4d123 100644
 +    }
 +    private func mode(_ path: String) -> Int { ((try? FileManager.default.attributesOfItem(atPath: path)[.posixPermissions]) as? NSNumber)?.intValue ?? -1 }
 +
++    private static func footprint() -> Int64 {
++        var info = task_vm_info_data_t()
++        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
++        let result = withUnsafeMutablePointer(to: &info) {
++            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
++        }
++        return result == KERN_SUCCESS ? Int64(info.phys_footprint) : 0
++    }
++
 +    // MARK: What Brisa knows
 +
 +    func testEverythingAppleKeepsIsUsed() throws {
++        let before = Self.footprint()
 +        let library = try XCTUnwrap(Guardian.load())
++        print("Memory: the rules take \((Self.footprint() - before) / 1_000_000) MB")
 +        print("Library: \(library.count) rules, \(library.left) left out (\(library.list.left) of the older list), \(library.list.written) from the older list, \(library.list.teams.count) makers, \(library.list.programs.count) programs, \(library.list.extensions.count) extensions, version \(library.version ?? "?")")
 +        print("Library: left out \(library.rules.left)")
 +        XCTAssertEqual(library.rules.left, [], "Every rule is understood")
@@ -7169,6 +7270,7 @@ index 2015270..1b4d123 100644
 +            let order = Examiner.Order(roots: [folder], parcels: [], priority: .userInitiated)
 +            let memory = ScanMemory(rules: library.rules.mark)
 +            let report = await Examiner(library, memory: memory).run(order)
++            print("Memory: \(Self.footprint() / 1_000_000) MB")
 +            let first = Date().timeIntervalSince(began)
 +            let again = Date()
 +            _ = await Examiner(library, memory: memory).run(order)
@@ -7372,3 +7474,73 @@ index 2df8a6c..455bb89 100644
 +        brisa.terminate()
 +    }
  }
+diff --git a/Tools/compare_yara.py b/Tools/compare_yara.py
+new file mode 100644
+index 0000000..6ee0a2e
+--- /dev/null
++++ b/Tools/compare_yara.py
+@@ -0,0 +1,64 @@
++#!/usr/bin/env python3
++"""Prepares a comparison between the rule engine of Brisa and the real YARA. Run it on a Mac:
++
++    pip3 install yara-python
++    python3 Tools/compare_yara.py /tmp/yara
++    BRISA_YARA=/tmp/yara swift test --package-path BrisaCore --filter testSameAnswersAsYara
++
++The files are made of random pieces of the rules, so that many of them match. They are not programs and nothing runs them.
++"""
++import json
++import os
++import random
++import re
++import sys
++
++import yara
++
++SOURCE = "/private/var/protected/xprotect/XProtect.bundle/Contents/Resources/XProtect.yara"
++random.seed(7)
++
++
++def fill(pattern):
++    """One sequence of bytes that the pattern accepts."""
++    out = bytearray()
++    while "(" in pattern:
++        pattern = re.sub(r"\(([^()]*)\)", lambda m: random.choice(m.group(1).split("|")), pattern)
++    for token in re.findall(r"\[[^\]]*\]|[0-9A-Fa-f?]{2}", re.sub(r"\s+(?![^\[]*\])", "", pattern)):
++        if token[0] == "[":
++            sides = [int(x) for x in re.findall(r"\d+", token)]
++            out += os.urandom(random.randint(sides[0], sides[-1]))
++        else:
++            out.append(int("".join(random.choice("0123456789abcdef") if c == "?" else c for c in token), 16))
++    return bytes(out)
++
++
++def main(folder):
++    text = open(SOURCE, encoding="utf8", errors="replace").read()
++    os.makedirs(folder + "/files", exist_ok=True)
++    open(folder + "/rules.yar", "w").write(text)
++    rules = yara.compile(source=text)
++    want = {}
++    parts = [r for r in re.split(r"(?m)^(?=(?:private |global )*rule )", text) if "strings:" in r]
++    heads = [b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe\x00\x00\x00\x02", b"#!/bin/bash\n", b"FasdUAS 1.101.10", b""]
++    for number, rule in enumerate(parts):
++        rule = re.sub(r"/\*.*?\*/|(?m://[^\n\"]*$)", "", rule, flags=re.S)
++        pieces = [fill(x) for x in re.findall(r"\$\w*\s*=\s*\{([^}]*)\}", rule)]
++        pieces += [x.encode().decode("unicode_escape").encode("latin1") for x in re.findall(r'\$\w*\s*=\s*"((?:\\.|[^"\\])*)"', rule)]
++        for turn in range(6):
++            chosen = [p for p in pieces if turn < 3 or random.random() < 0.8]
++            random.shuffle(chosen) if turn % 2 else None
++            data = random.choice(heads[:2] if turn < 4 else heads)
++            for piece in chosen:
++                data += os.urandom(random.randint(0, 24)) + piece * random.choice([1, 1, 1, 2, 24])
++            sizes = [2_000, 40_000, 90_000, 200_000, 400_000, 900_000]
++            data += bytes(max(0, sizes[turn] - len(data)))
++            name = f"{number}-{turn}"
++            open(f"{folder}/files/{name}", "wb").write(data)
++            want[name] = [m.rule for m in rules.match(data=data)]
++    # A hash is never asked for here: the pieces do not have one that matches.
++    json.dump(want, open(folder + "/want.json", "w"))
++    print(len(want), "files,", sum(map(len, want.values())), "matches")
++
++
++main(sys.argv[1])
