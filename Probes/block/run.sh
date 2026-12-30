@@ -104,93 +104,96 @@ default: break
 }
 
 TOOL
+cat > /tmp/py/srv.py <<'SRV'
+# A small server that gives the PAC and answers as a proxy in the way written in /tmp/py/mode. It writes down who asks.
+import socket, threading, time, sys
+PAC = open("/tmp/py/served.pac").read
+def handle(c, a):
+    try:
+        c.settimeout(5); data = b""
+        while b"\r\n\r\n" not in data and len(data) < 8000:
+            p = c.recv(4096)
+            if not p: break
+            data += p
+        text = data.decode("latin1"); line = text.split("\r\n")[0]
+        agent = [l for l in text.split("\r\n") if l.lower().startswith("user-agent")]
+        mode = open("/tmp/py/mode").read().strip()
+        with open("/tmp/py/srv.log", "a") as f: f.write("%s [%s] %s | %s\n" % (time.strftime("%H:%M:%S"), mode, line[:70], (agent or ["-"])[0][:80]))
+        if line.startswith("GET /pac"):
+            b = PAC().encode(); c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ns-proxy-autoconfig\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(b) + b)
+        elif mode in ("403", "502", "404", "407", "451"):
+            c.sendall(("HTTP/1.1 %s Blocked\r\nContent-Type: text/html\r\nContent-Length: 7\r\nConnection: close\r\n\r\nBlocked" % mode).encode())
+        elif mode == "200close": c.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
+        elif mode == "200junk": c.sendall(b"HTTP/1.1 200 OK\r\n\r\n"); time.sleep(.2); c.sendall(b"HTTP/1.1 400 Bad\r\n\r\n"); 
+        elif mode == "200alert": c.sendall(b"HTTP/1.1 200 OK\r\n\r\n"); c.recv(4096); c.sendall(bytes([21, 3, 3, 0, 2, 2, 49])); time.sleep(.2)
+        elif mode == "hang": time.sleep(30)
+    except Exception as e: pass
+    finally: c.close()
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", 47200)); s.listen(64)
+while True:
+    c, a = s.accept(); threading.Thread(target=handle, args=(c, a), daemon=True).start()
+
+SRV
 swiftc -O /tmp/py/tool.swift -o /tmp/py/tool 2>&1 | grep error
-sudo mkdir -p /Library/Brisa; 
-pac() { cat > /tmp/py/$1.pac <<P
+cat > /tmp/py/served.pac <<P
 function FindProxyForURL(url, host) {
   var names = ["youtube.com", "youtu.be", "youtube-nocookie.com", "youtubekids.com", "youtubei.googleapis.com", "ytimg.com", "googlevideo.com"];
   host = host.toLowerCase();
   for (var i = 0; i < names.length; i++) {
     var n = names[i];
-    if (host == n || (host.length > n.length && host.substring(host.length - n.length - 1) == "." + n)) return "PROXY 127.0.0.1:$2";
+    if (host == n || (host.length > n.length && host.substring(host.length - n.length - 1) == "." + n)) return "ANSWER";
   }
   return "DIRECT";
 }
 P
-sudo cp /tmp/py/$1.pac /Library/Brisa/$1.pac; sudo chmod 644 /Library/Brisa/*.pac; }
-pac closed 9; pac served 47113
-sudo tee /Library/Brisa/serve.sh > /dev/null <<'S'
-IFS= read -r line
-while IFS= read -r -t 5 rest; do [ -z "$(printf %s "$rest" | tr -d '\r')" ] && break; done
-case "$line" in
-"GET /closed.pac"*) F=/Library/Brisa/closed.pac;;
-"GET /served.pac"*) F=/Library/Brisa/served.pac;;
-*) printf 'HTTP/1.1 403 Blocked by Brisa\r\nContent-Type: text/plain\r\nContent-Length: 17\r\nConnection: close\r\n\r\nBlocked by Brisa\n'; exit 0;;
-esac
-printf 'HTTP/1.1 200 OK\r\nContent-Type: application/x-ns-proxy-autoconfig\r\nContent-Length: %d\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n' "$(wc -c < "$F")"
-cat "$F"
-S
-sudo tee /Library/LaunchDaemons/org.brisa.probe.plist > /dev/null <<'S'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>Label</key><string>org.brisa.probe</string>
-<key>ProgramArguments</key><array><string>/bin/sh</string><string>/Library/Brisa/serve.sh</string></array>
-<key>UserName</key><string>nobody</string>
-<key>inetdCompatibility</key><dict><key>Wait</key><false/></dict>
-<key>Sockets</key><dict><key>Listeners</key><dict><key>SockNodeName</key><string>127.0.0.1</string><key>SockServiceName</key><string>47113</string></dict></dict>
-</dict></plist>
-S
-sudo launchctl bootstrap system /Library/LaunchDaemons/org.brisa.probe.plist; echo "bootstrap $?"
-curl -si http://127.0.0.1:47113/closed.pac | head -8; time (for i in $(seq 1 40); do curl -s -o /dev/null -w '%{http_code} ' http://127.0.0.1:47113/closed.pac; done); echo; curl -s -x 127.0.0.1:47113 -o /dev/null -w '%{http_code} %{http_connect}\n' https://www.youtube.com; curl -s -x 127.0.0.1:47113 http://www.youtube.com
-sudo launchctl print system/org.brisa.probe | grep -E 'state|runs|pid|last exit' | head
+cp /tmp/py/served.pac /tmp/py/template.pac; echo 403 > /tmp/py/mode; : > /tmp/py/srv.log
+python3 /tmp/py/srv.py & 
 ID=$(plutil -convert json -o - /Library/Preferences/SystemConfiguration/preferences.plist | python3 -c "import json,sys;print(list(json.load(sys.stdin)['NetworkServices'])[0])"); echo "service $ID"
-/tmp/py/tool get $ID
-cat > /tmp/py/b.py <<'A'
+cat > /tmp/py/c.py <<'A'
 from lib import *
-import base64
 ID = sys.argv[1]
 base = {"ExceptionsList": ["*.local", "169.254/16"], "FTPPassive": 1}
 def put(d): print("   ", sh("sudo /tmp/py/tool set %s '%s'" % (ID, json.dumps(d))))
-closed = open("/tmp/py/closed.pac").read()
-variants = {
-  "http-closed": {"ProxyAutoConfigEnable": 1, "ProxyAutoConfigURLString": "http://127.0.0.1:47113/closed.pac"},
-  "http-served": {"ProxyAutoConfigEnable": 1, "ProxyAutoConfigURLString": "http://127.0.0.1:47113/served.pac"},
-  "file": {"ProxyAutoConfigEnable": 1, "ProxyAutoConfigURLString": "file:///Library/Brisa/closed.pac"},
-  "data": {"ProxyAutoConfigEnable": 1, "ProxyAutoConfigURLString": "data:application/x-ns-proxy-autoconfig;base64," + base64.b64encode(closed.encode()).decode()},
-  "script": {"ProxyAutoConfigEnable": 1, "ProxyAutoConfigJavaScript": closed},
-}
-U = [SITES[0], SITES[6], SITES[4], SITES[8], SITES[9]] + OTHER
-for v, d in variants.items():
-    print("==== variant", v, flush=True)
-    live = {}
-    for n in ("chrome", "firefox", "safari"):
-        try: live[n] = start(n); r = visit(live[n], SITES[0]); print("   before", n, r["open"], proto(live[n]))
-        except Exception as e: print("cannot start", n, str(e)[:200])
-    put({**base, **d}); t0 = time.time(); time.sleep(1)
-    print(sh("/tmp/py/tool url https://www.youtube.com/ http://www.youtube.com/ https://studio.youtube.com/ https://example.com/; curl -m 6 -s -o /dev/null -w 'curl %{http_code}' https://www.youtube.com/"))
-    for w in (0, 6, 15):
-        time.sleep(max(0, w - (time.time() - t0)))
-        print("   %3d s" % (time.time() - t0), {n: fetch(x) for n, x in live.items()}, flush=True)
-    for n, x in live.items():
-        for u in U[:3] + U[-2:-1]: show("was open " + n, visit(x, u))
-        if v == "http-closed": shot("b-open-" + n)
-        quit(x)
-    for n in ("chrome", "chrome+doh", "firefox", "firefox+doh", "safari") if v.startswith("http") else ("chrome", "firefox", "safari"):
-        try: x = start(n)
-        except Exception as e: print("cannot start", n, str(e)[:200]); continue
-        for u in U: show("new " + n, visit(x, u))
-        if v == "http-closed": shot("b-new-" + n)
-        quit(x)
-    put(base); time.sleep(1)
-    print(sh("/tmp/py/tool url https://www.youtube.com/"), sh("/tmp/py/tool get " + ID).replace("\n", " "))
-print("==== resolver per domain")
-print(sh("""sudo mkdir -p /etc/resolver; printf 'nameserver 127.0.0.1\nport 9\ntimeout 1\n' | sudo tee /etc/resolver/youtube.com > /dev/null; sleep 2; scutil --dns | grep -A6 youtube; 
-time dscacheutil -q host -a name studio.youtube.com; curl -m 9 -sS -o /dev/null -w 'curl %{http_code} %{time_total}' https://studio.youtube.com/ ; /tmp/py/tool url https://studio.youtube.com/"""))
-for n in ("chrome", "chrome+doh", "firefox", "safari"):
-    x = start(n); 
-    for u in (SITES[0], SITES[6], OTHER[0]): show("resolver " + n, visit(x, u))
-    quit(x)
-print(sh("sudo rm -rf /etc/resolver"))
+def answer(a, mode): open("/tmp/py/served.pac", "w").write(open("/tmp/py/template.pac").read().replace("ANSWER", a)); open("/tmp/py/mode", "w").write(mode); open("/tmp/py/srv.log", "w").close()
+def logs(n=14): print("\n".join("      srv " + l for l in open("/tmp/py/srv.log").read().split("\n")[:n] if l), flush=True)
+def one(tag, url):
+    print("==", tag, flush=True)
+    s = start("safari"); r = visit(s, SITES[0]); print("   before safari", r["open"])
+    put({**base, "ProxyAutoConfigEnable": 1, "ProxyAutoConfigURLString": url}) if url else None
+    time.sleep(2)
+    print(sh("/tmp/py/tool url https://www.youtube.com/ https://studio.youtube.com/ https://example.com/"), flush=True)
+    logs()
+    for i in range(2): print("   open safari fetch", fetch(s), flush=True); time.sleep(3)
+    for u in (SITES[0], SITES[6]): r = visit(s, u); show("was open safari", r); print("       ", r["body"])
+    quit(s); s = start("safari")
+    for u in (SITES[0], SITES[6], OTHER[0]): show("new safari", visit(s, u))
+    quit(s); logs(30)
+n = 0
+for a, mode in (("PROXY 127.0.0.1:9", "403"), ("PROXY 127.0.0.1:47200", "403"), ("PROXY 127.0.0.1:47200", "407"), ("PROXY 127.0.0.1:47200", "502"), ("PROXY 127.0.0.1:47200", "200close"), ("PROXY 127.0.0.1:47200", "200alert"), ("SOCKS 127.0.0.1:9", "403")):
+    n += 1; answer(a, mode); one("PAC " + a + " " + mode, "http://127.0.0.1:47200/pac%d" % n)
+    if n == 1: print(sh("log show --last 90s --style compact --predicate 'process == \"tool\" AND (eventMessage CONTAINS[c] \"proxy\" OR eventMessage CONTAINS[c] \"pac\")' | cut -c1-260 | tail -25"))
+put(base); time.sleep(2)
+def supplemental(port): 
+    names = "youtube.com youtu.be youtube-nocookie.com youtubekids.com ytimg.com googlevideo.com"
+    print(sh("""sudo scutil <<E
+d.init
+d.add SupplementalMatchDomains * %s
+d.add HTTPEnable # 1
+d.add HTTPProxy 127.0.0.1
+d.add HTTPPort # %d
+d.add HTTPSEnable # 1
+d.add HTTPSProxy 127.0.0.1
+d.add HTTPSPort # %d
+set State:/Network/Service/org.brisa.probe/Proxies
+quit
+E
+sleep 1; scutil --proxy""" % (names, port, port)))
+answer("DIRECT", "403")
+supplemental(9); one("supplemental closed", None)
+supplemental(47200); one("supplemental 403", None)
+x = start("chrome"); show("supplemental chrome", visit(x, SITES[0])); quit(x)
+x = start("firefox"); show("supplemental firefox", visit(x, SITES[0])); quit(x)
+print(sh("""printf 'remove State:/Network/Service/org.brisa.probe/Proxies\nquit\n' | sudo scutil; sleep 1; scutil --proxy; /tmp/py/tool url https://www.youtube.com/"""))
 A
-cd "$GITHUB_WORKSPACE"; PYTHONPATH=/tmp/py PYTHONUNBUFFERED=1 /tmp/v/bin/python /tmp/py/b.py $ID
+cd "$GITHUB_WORKSPACE"; PYTHONPATH=/tmp/py PYTHONUNBUFFERED=1 /tmp/v/bin/python /tmp/py/c.py $ID
+kill %1
