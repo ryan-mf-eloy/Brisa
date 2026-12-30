@@ -136,7 +136,7 @@ The switch is in Settings and in the Go menu. Brisa also respects the macOS sett
 - **Alerts.** Gold is a warning, coral is urgent, mint is good news and gray is over.
 - **Network.** Download in mint and upload in violet, in one scale, for two minutes. The way out gains a violet shield when a VPN carries it, and a blue one when it carries only a part.
 - **Speed test.** One figure while it runs, mint for download and violet for upload, with its line below. At the end, three figures of the same size and what the connection is good for, with a check or a cross besides the color.
-- **Block.** Gold is waiting, coral is blocked and mint will open again, always with the word.
+- **Block.** Coral is blocked and gold is not entirely, always with the word. One line at the bottom has the result of the test and at most one action.
 - **Security.** Coral is only for malware. Gold means worth a look and blue is good to know. The wind around the shield is mint while Brisa watches. The figure counts files, because there is no honest percentage before the end.
 - **Chat.** Words of the person on a panel at the right, answers without a panel at the left with the mark of who wrote them. The conversations stay at the left, grouped by day. Suggestions are ordinary buttons.
 - **Connections.** Every line has the same columns: what it is and its state, what it gives and what can be done. A pink check answers in the chat, and a mint one reads this Mac.

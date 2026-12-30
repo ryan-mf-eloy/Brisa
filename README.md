@@ -22,7 +22,7 @@ Brisa is a native macOS app. It follows CPU, memory, temperature, battery, disks
 - **Nothing is deleted by itself.** Nothing starts selected, you check each item, and everything goes to the Trash.
 - **You can go back.** The result of a cleanup puts one item, or all of them, back in place.
 - **Real data only.** When macOS does not report a value, the screen says so. Estimates are shown as estimates.
-- **Private.** No account, telemetry, server or third-party libraries. Brisa uses the internet only when you ask for it: your public address, the speed test and the chat. There is one exception, and you can turn it off: when your apps stop getting answers, Brisa asks Apple for the small page that macOS uses to test a network, before it says that the internet is gone.
+- **Private.** No account, telemetry, server or third-party libraries. Brisa uses the internet only when you ask for it: your public address, the speed test and the chat. On its own it does two things more: it tries the sites that you blocked, to know that they stay closed, and, when your apps stop getting answers, it asks Apple for the small page that macOS uses to test a network, before it says that the internet is gone. The second one can be turned off.
 
 > [!NOTE]
 > Brisa is distributed as source code, without a signed or notarized installer. The automatic tests run on macOS 15, on virtual Apple Silicon and Intel machines. Start with disposable files and see [what could not be validated](docs/REPORT.md#what-could-not-be-validated).
@@ -102,8 +102,8 @@ Brisa is a native macOS app. It follows CPU, memory, temperature, battery, disks
 </tr>
 <tr>
 <td valign="top">
-<img src="docs/images/block.png" alt="Sites and addresses to block, waiting to be applied">
-<br><b>Block sites and addresses</b><br>For every app and browser. Nothing changes until you apply, and one click undoes it.
+<img src="docs/images/block.png" alt="Blocked sites and addresses, one of them with a time to open again, and the result of the test">
+<br><b>Block sites and addresses</b><br>In every browser, for as long as you want. Brisa tries to open each one and shows what happened.
 </td>
 <td valign="top">
 <img src="docs/images/security.png" alt="A threat that arrived in Downloads, with what it is, what it could do and a button to put it in quarantine">
@@ -259,11 +259,16 @@ In **Network → Speed test**, press **Start**. It uses the test that comes with
 
 ### Block a site or an address
 
-1. In **Network → Block**, write a site (`example.com`), an address (`203.0.113.7`) or a range (`203.0.113.0/24`).
-2. Press **Apply** and give your password to macOS. Brisa never sees it.
-3. To open it again, press the **×** beside it and **Apply**.
+1. In **Network → Block**, write a site (`example.com`), an address (`203.0.113.7`) or a range (`203.0.113.0/24`). Several at once work too, separated by spaces.
+2. Choose for how long and press **Block**. macOS asks for your password, and Brisa never sees it.
+3. Brisa tries to open each one and says what happened. If a browser still has the site from before, a button reopens it.
+4. To open it again, press **Unblock**.
 
-Sites go to `/etc/hosts`, in a part of its own, and addresses to the firewall of macOS. A site covers its usual names, like `www` and `m`, and the ones known for popular sites, as `youtu.be` for YouTube. Others go in only if you add them. If a site is still open after you apply, quit the browser and open it again. iCloud Private Relay, a VPN or a proxy may go around it. Your router, your DNS and this Mac cannot be blocked by mistake.
+It covers the site and everything below it, in Chrome, Edge, Firefox, Safari and the apps of the Mac, also with secure DNS and after a restart. Popular sites bring their other domains, as `youtu.be` for YouTube. The browser says that the site cannot be reached, or that there is no internet: that is only for what is blocked. YouTube may still show a page that the browser saved, without videos.
+
+A VPN or Tor inside a browser may go around it. If your network has a proxy of its own, Brisa keeps it and says which browsers are not covered. Your router, your DNS and this Mac cannot be blocked by mistake.
+
+While something is blocked, one item of the system stays, to close it again after a restart and to open it when its time is over. It goes away with the last entry. If you delete Brisa before that, the first lines of `/Library/PrivilegedHelperTools/org.brisa.blocker/list` say how to take the block out.
 
 ### Ask an AI
 
@@ -339,7 +344,7 @@ Short, soft sounds follow the actions. Turn them off in **Settings** or with **G
 - **Apps are separate.** Removing an app has its own confirmation. What it leaves is shown apart, and goes only if you choose it.
 - **You decide about processes.** Each stop is confirmed, and force comes only after a request without an answer.
 - **Assistants only read.** No assistant can stop a process, move a file or change a setting. In the chat they suggest, and a button takes you to the place where you decide.
-- **Nothing hidden in the system.** Blocking is the only change Brisa makes to the files of macOS, with your password. After you remove the last entry, only a copy of the first `/etc/hosts` stays beside it.
+- **Nothing hidden in the system.** Blocking is the only change Brisa makes to the files and the network settings of macOS, with your password. After you remove the last entry, everything is as it was before.
 
 Space is freed only when you empty the Trash. **Undo** works while the result is open. After that, use **Put Back** in the Trash itself.
 
