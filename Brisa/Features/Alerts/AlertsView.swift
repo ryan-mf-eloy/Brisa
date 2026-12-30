@@ -57,26 +57,32 @@ struct AlertBell: View {
     @Environment(\.still) private var still
     @State private var open = false
     @State private var ring = 0.0
+    /// What VoiceOver says. It waits while the list is open: when a button changes, the list that belongs to it leaves
+    /// the elements VoiceOver can reach. For the same reason, what changes is drawn beside the button and not in it.
+    @State private var spoken = ""
 
     var body: some View {
-        Button {
-            alerts.hide()
-            open.toggle()
-        } label: {
+        ZStack {
             Image(systemName: !alerts.on ? "bell.slash" : alerts.unread > 0 ? "bell.fill" : "bell")
                 .font(.system(size: 14)).foregroundStyle(alerts.unread > 0 ? Ink.text : Ink.muted.opacity(0.8)).steady()
                 .rotationEffect(.degrees(ring), anchor: .top)
                 .overlay(alignment: .topTrailing) { AlertCount(count: alerts.unread).offset(x: 9, y: -6) }
-                .frame(width: 44, height: 30).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).help("Alerts").accessibilityLabel("Alerts")
-        .accessibilityValue(alerts.unread == 0 ? "" : "\(alerts.unread) unread").accessibilityIdentifier("alerts")
-        .animation(still ? nil : Motion.touch, value: alerts.unread)
-        // Not on the button itself: VoiceOver loses an open list when the button it belongs to changes.
-        .background {
-            Color.clear.popover(isPresented: $open, arrowEdge: .trailing) {
+                .animation(still ? nil : Motion.touch, value: alerts.unread)
+                .accessibilityHidden(true)
+            Button {
+                alerts.hide()
+                open.toggle()
+            } label: {
+                Color.clear.frame(width: 44, height: 30).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).help("Alerts").accessibilityLabel("Alerts").accessibilityValue(spoken)
+            .accessibilityIdentifier("alerts")
+            .popover(isPresented: $open, arrowEdge: .trailing) {
                 AlertList { open = false }.padding(18).frame(width: 350).foregroundStyle(Ink.text).background(Ink.panel)
             }
+        }
+        .onChange(of: open ? nil : alerts.unread, initial: true) { _, count in
+            if let count { spoken = count == 0 ? "" : "\(count) unread" }
         }
         .onChange(of: alerts.fresh?.id) { _, id in if id != nil { swing() } }
     }

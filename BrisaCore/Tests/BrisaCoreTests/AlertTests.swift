@@ -86,7 +86,7 @@ final class AlertTests: XCTestCase {
             mac.run(300) { $0.cpu = 5; $0.programs = [] }
         }
         XCTAssertEqual(mac.titles.count, 1)
-        mac.run(2 * 3600) { $0.cpu = 5; $0.programs = [] }
+        mac.run(6 * 3600) { $0.cpu = 5; $0.programs = [] }
         mac.run(400) { $0.cpu = 99; $0.programs = list }
         XCTAssertEqual(mac.titles.count, 2)
     }

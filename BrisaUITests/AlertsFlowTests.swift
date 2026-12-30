@@ -41,14 +41,14 @@ final class AlertsFlowTests: FlowCase {
         XCTAssertEqual(bell.value as? String, "2 unread")
         bell.click()
         app.buttons["alerts-read"].click()
-        XCTAssertEqual(bell.value as? String, "")
-        sleep(1)
-        screen("a1-alert-list-read")
-        XCTAssertTrue(app.buttons["alerts-clear"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["alerts-clear"].waitForExistence(timeout: 5), "The open list stays where VoiceOver finds it")
         app.buttons["alerts-clear"].click()
         XCTAssertTrue(app.staticTexts["All quiet"].waitForExistence(timeout: 5))
         sleep(1)
         screen("a2-alert-empty")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.staticTexts["alerts-title"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(bell.value as? String ?? "", "")
         app.terminate()
     }
 
@@ -113,20 +113,17 @@ final class AlertsFlowTests: FlowCase {
             allow.click()
             sleep(3)
             screen("b1-question")
-            print("CENTER 1\n" + center.debugDescription)
             let words = NSPredicate(format: "label CONTAINS[c] 'Notifications' OR title CONTAINS[c] 'Notifications' OR value CONTAINS[c] 'Notifications'")
             let banner = center.descendants(matching: .any).matching(words).firstMatch
             guard banner.waitForExistence(timeout: 5) else { throw XCTSkip("This machine shows no notifications") }
             banner.hover()
             sleep(1)
             screen("b2-question-hover")
-            print("CENTER 2\n" + center.debugDescription)
             let options = center.descendants(matching: .any).matching(NSPredicate(format: "label == 'Options' OR title == 'Options'")).firstMatch
             if options.exists {
                 options.click()
                 sleep(1)
                 screen("b3-question-options")
-                print("CENTER 3\n" + center.debugDescription)
             }
             let yes = center.descendants(matching: .any).matching(NSPredicate(format: "label == 'Allow' OR title == 'Allow'")).firstMatch
             if yes.exists { yes.click() }
@@ -141,19 +138,20 @@ final class AlertsFlowTests: FlowCase {
         again.typeKey("w", modifierFlags: .command)
         let title = NSPredicate(format: "label CONTAINS 'memory is almost' OR title CONTAINS 'memory is almost' OR value CONTAINS 'memory is almost'")
         let news = center.descendants(matching: .any).matching(title).firstMatch
-        let came = news.waitForExistence(timeout: 30)
-        screen("b5-notification")
-        if !came {
-            center.statusItems.firstMatch.click()
+        if !news.waitForExistence(timeout: 30) {
+            // While the screen is shared or recorded, as in a test, macOS keeps the banner and only its list has it.
+            let clock = XCUIApplication(bundleIdentifier: "com.apple.controlcenter").statusItems["com.apple.menuextra.clock"]
+            if clock.exists { clock.click() }
             sleep(2)
             screen("b5-notification-center")
         }
-        XCTAssertTrue(came, center.debugDescription)
-        print("CENTER 5\n" + center.debugDescription)
-        news.click()
-        XCTAssertTrue(again.staticTexts["Processes"].waitForExistence(timeout: 10), "The click opens the right place, with the window closed")
+        XCTAssertTrue(news.waitForExistence(timeout: 5), center.debugDescription)
         sleep(1)
+        screen("b5-notification")
+        news.click()
+        let place = again.staticTexts["Processes"].waitForExistence(timeout: 10)
         screen("b6-after-click")
+        XCTAssertTrue(place, "The click opens the right place, with the window closed")
         again.terminate()
     }
 }

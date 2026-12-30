@@ -253,7 +253,7 @@ import UserNotifications
     private static let mute = "mute"
     private let ear = Ear()
 
-    static func name(_ note: AlertNote) -> String { note.key ?? note.id.uuidString }
+    nonisolated static func name(_ note: AlertNote) -> String { note.key ?? note.id.uuidString }
 
     func start(_ answer: @escaping @MainActor (String, AlertKind?, Action) -> Void) {
         guard Notices.available else { return }
@@ -271,6 +271,11 @@ import UserNotifications
     /// False when macOS does not show it.
     func tell(_ note: AlertNote, sound: Bool) async -> Bool {
         guard await Notices.state() == .on else { return false }
+        return await Self.post(note, sound: sound, category: Alerts.subject(note.key) == nil ? "any" : "one")
+    }
+
+    /// Outside the main actor, because macOS gives the answer on another thread.
+    private nonisolated static func post(_ note: AlertNote, sound: Bool, category: String) async -> Bool {
         let content = UNMutableNotificationContent()
         content.title = note.title
         content.body = note.text
@@ -279,12 +284,12 @@ import UserNotifications
         content.threadIdentifier = note.kind.group.rawValue
         content.interruptionLevel = note.level == .info ? .passive : .active
         content.relevanceScore = note.level == .urgent ? 1 : 0.5
-        content.categoryIdentifier = Alerts.subject(note.key) == nil ? "any" : "one"
+        content.categoryIdentifier = category
         content.userInfo = ["note": note.id.uuidString, "kind": note.kind.rawValue]
         // The same subject takes the place of what was there before.
-        let request = UNNotificationRequest(identifier: Self.name(note), content: content, trigger: nil)
+        let request = UNNotificationRequest(identifier: name(note), content: content, trigger: nil)
         return await withCheckedContinuation { next in
-            UNUserNotificationCenter.current().add(request) { next.resume(returning: $0 == nil) }
+            UNUserNotificationCenter.current().add(request) { @Sendable problem in next.resume(returning: problem == nil) }
         }
     }
 
@@ -293,18 +298,18 @@ import UserNotifications
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: names)
     }
 
-    /// macOS calls it on a thread of its own.
+    /// macOS calls it on a thread of its own, so its methods may not belong to the main one: Swift would end the app.
     private final class Ear: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
         @MainActor var answer: ((String, AlertKind?, Action) -> Void)?
 
-        func userNotificationCenter(
+        nonisolated func userNotificationCenter(
             _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
             withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
         ) {
             // It only gets here when the person is not looking at the window, as with the panel of the menu bar open.
             completionHandler([.banner, .list, .sound])
         }
-        func userNotificationCenter(
+        nonisolated func userNotificationCenter(
             _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
             withCompletionHandler completionHandler: @escaping () -> Void
         ) {
@@ -328,7 +333,7 @@ enum Notices {
     static func state() async -> Permissions.State {
         guard available else { return .ask }
         return await withCheckedContinuation { next in
-            UNUserNotificationCenter.current().getNotificationSettings { settings in
+            UNUserNotificationCenter.current().getNotificationSettings { @Sendable settings in
                 let state: Permissions.State =
                     switch settings.authorizationStatus {
                     case .notDetermined: .ask
@@ -344,7 +349,7 @@ enum Notices {
     static func ask() async -> Permissions.State {
         guard available else { return .ask }
         await withCheckedContinuation { next in
-            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in next.resume() }
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { @Sendable _, _ in next.resume() }
         }
         return await state()
     }

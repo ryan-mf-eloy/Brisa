@@ -128,6 +128,8 @@ public struct AlertRules: Sendable {
         public static let slow: TimeInterval = 1, quick: TimeInterval = 0.5
         public static let poorFor: TimeInterval = 3 * 60
         public static let tunnelFor: TimeInterval = 20
+        /// The same strain of the Mac again, as on a day of heavy work.
+        public static func strain(_ level: AlertLevel) -> TimeInterval { level == .urgent ? 2 * 3600 : 6 * 3600 }
     }
 
     private enum State { case bad(AlertLevel), between, good }
@@ -212,7 +214,7 @@ public struct AlertRules: Sendable {
     ///   - pace: how fast the time counts.
     private mutating func follow(
         _ key: String, _ state: State, _ look: MacLook, wait: (AlertLevel) -> TimeInterval, calm: TimeInterval,
-        rest: TimeInterval, whole: Bool = false, pace: Double = 1, _ out: inout [AlertChange],
+        rest: (AlertLevel) -> TimeInterval, whole: Bool = false, pace: Double = 1, _ out: inout [AlertChange],
         over: (TimeInterval) -> AlertFact? = { _ in nil }, say: (AlertLevel) -> AlertFact?
     ) {
         var episode = episodes[key] ?? Episode()
@@ -236,7 +238,7 @@ public struct AlertRules: Sendable {
             if episode.began != nil || whole { episode.bad += seconds * pace }
             if episode.began == nil { episode.began = look.date.addingTimeInterval(whole ? -seconds : 0) }
             guard episode.bad >= wait(level), episode.told.map({ level > $0 }) ?? true, !muted.contains(key),
-                rested(key, level, look.date, rest), let fact = say(level)
+                rested(key, level, look.date, rest(level)), let fact = say(level)
             else { return }
             episode.told = level
             memory.told[key] = .init(date: look.date, level: level, open: true)
@@ -263,7 +265,7 @@ public struct AlertRules: Sendable {
         let known = top.map { muted.contains("program:" + $0.name) } ?? false
         let state: State = cpu < Limit.idle ? .good : cpu < Limit.busy || known ? .between : .bad(.warning)
         follow(
-            "processor", state, look, wait: { _ in Limit.busyFor }, calm: 60, rest: 2 * 3600, whole: true,
+            "processor", state, look, wait: { _ in Limit.busyFor }, calm: 60, rest: Limit.strain, whole: true,
             pace: front ? 1 / Limit.front : 1, &out
         ) { _ in
             // Without the list there is no name yet. The next look brings it.
@@ -323,7 +325,7 @@ public struct AlertRules: Sendable {
         guard let pressure = look.pressure else { return }
         let state: State = pressure == .critical ? .bad(.urgent) : pressure == .warning ? .bad(.warning) : .good
         follow(
-            "memory", state, look, wait: { $0 == .urgent ? 0 : Limit.pressureFor }, calm: 60, rest: 2 * 3600, &out
+            "memory", state, look, wait: { $0 == .urgent ? 0 : Limit.pressureFor }, calm: 60, rest: Limit.strain, &out
         ) { level in
             guard let programs = look.programs else { return nil }
             let first = Self.groups(programs, by: { Double($0.bytes) }).first
@@ -343,7 +345,7 @@ public struct AlertRules: Sendable {
         let low = Limit.low(total)
         let state: State =
             free < Limit.scarce(total) ? .bad(.urgent) : free < low ? .bad(.warning) : free > low / 4 * 5 ? .good : .between
-        follow("space", state, look, wait: { _ in Limit.spaceFor }, calm: 60, rest: 3 * 86400, &out) { level in
+        follow("space", state, look, wait: { _ in Limit.spaceFor }, calm: 60, rest: { _ in 3 * 86400 }, &out) { level in
             level == .urgent
                 ? AlertFact(
                     key: "space", kind: .space, level: level, title: "The disk is almost full",
@@ -357,7 +359,7 @@ public struct AlertRules: Sendable {
     private mutating func heat(_ look: MacLook, _ out: inout [AlertChange]) {
         guard let heat = look.heat else { return }
         let state: State = heat == .critical ? .bad(.urgent) : heat == .serious ? .bad(.warning) : .good
-        follow("heat", state, look, wait: { $0 == .urgent ? 0 : Limit.hotFor }, calm: 120, rest: 2 * 3600, &out) { level in
+        follow("heat", state, look, wait: { $0 == .urgent ? 0 : Limit.hotFor }, calm: 120, rest: Limit.strain, &out) { level in
             level == .urgent
                 ? AlertFact(
                     key: "heat", kind: .heat, level: level, title: "Your Mac is too hot",
@@ -401,7 +403,7 @@ public struct AlertRules: Sendable {
         let linked = link.linked
         let state: State = trouble != nil ? .bad(.warning) : online || !linked ? .good : .between
         follow(
-            "internet", state, look, wait: { _ in Limit.offlineFor }, calm: linked ? 5 : 0, rest: 600, &out,
+            "internet", state, look, wait: { _ in Limit.offlineFor }, calm: linked ? 5 : 0, rest: { _ in 600 }, &out,
             over: { length in
                 guard linked else { return nil }
                 return AlertFact(
@@ -413,7 +415,7 @@ public struct AlertRules: Sendable {
         }
 
         let shaky: State = falls.count >= Limit.drops ? .bad(.warning) : falls.isEmpty && online ? .good : .between
-        follow("drops", shaky, look, wait: { _ in 0 }, calm: 60, rest: 6 * 3600, &out) { [falls] _ in
+        follow("drops", shaky, look, wait: { _ in 0 }, calm: 60, rest: { _ in 6 * 3600 }, &out) { [falls] _ in
             AlertFact(
                 key: "drops", kind: .connection, level: .warning, title: "The connection keeps dropping",
                 text: "It went away \(falls.count) times in 10 minutes. The router or the cable may need a look.")
@@ -428,7 +430,7 @@ public struct AlertRules: Sendable {
         let fine = (link.signal ?? 0) >= Limit.audible && (link.delay ?? 0) <= Limit.quick
         follow(
             "quality", faint || slow ? .bad(.warning) : fine ? .good : .between, look, wait: { _ in Limit.poorFor },
-            calm: 120, rest: 12 * 3600, &out
+            calm: 120, rest: { _ in 12 * 3600 }, &out
         ) { _ in
             faint
                 ? AlertFact(
