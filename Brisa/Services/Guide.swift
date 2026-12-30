@@ -121,8 +121,21 @@ import SwiftUI
         options.createsNewApplicationInstance = true
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: options) { app, _ in
             guard app != nil else { return }
-            Task { @MainActor in NSApp.terminate(nil) }
+            Task { @MainActor in await Self.quit() }
         }
+    }
+
+    /// An app with a sheet open refuses to quit, and then there would be two of them.
+    private static func quit() async {
+        Engine.shared.guide.end()
+        for window in NSApp.windows {
+            if let sheet = window.attachedSheet { window.endSheet(sheet) }
+        }
+        // Not inside this task, which would hold the end of the app.
+        DispatchQueue.main.async { NSApp.terminate(nil) }
+        try? await Task.sleep(for: .seconds(2))
+        Engine.shared.guardian.leave()
+        exit(0)
     }
 
     // MARK: Following the window

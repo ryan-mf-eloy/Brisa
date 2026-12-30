@@ -58,7 +58,9 @@ jobs:
           set -x
           reach() { curl -m 8 -so /dev/null "$1" && echo open || echo closed; }
           cp /etc/hosts "$RUNNER_TEMP/hosts"
-          [ "$(reach https://example.com)$(reach https://1.1.1.1)" = openopen ]
+          # A machine that has just started may still be without a network.
+          for i in 1 2 3 4 5 6; do BEFORE="$(reach https://example.com)$(reach https://1.1.1.1)"; [ "$BEFORE" = openopen ] && break; sleep 5; done
+          [ "$BEFORE" = openopen ]
           sudo sh "$RUNNER_TEMP/apply.sh"
           [ "$(reach https://example.com)$(reach https://1.1.1.1)$(reach https://www.apple.com)" = closedclosedopen ]
           plutil -lint /Library/LaunchDaemons/org.brisa.blocker.plist

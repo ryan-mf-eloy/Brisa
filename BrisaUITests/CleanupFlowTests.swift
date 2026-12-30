@@ -490,6 +490,7 @@ final class CleanupFlowTests: XCTestCase {
         sleep(2)
         screen("87-permissions-after")
         XCTAssertFalse(app.buttons["allow-apps"].exists, "The row says that it is allowed")
+        XCTAssertEqual(NSRunningApplication.runningApplications(withBundleIdentifier: "org.brisa.Brisa").count, 1, "The old one quit")
         app.terminate()
     }
 
