@@ -2755,10 +2755,10 @@ index 886f173..64fd808 100644
 +    }
 +}
 diff --git a/Brisa/Services/Sentinel.swift b/Brisa/Services/Sentinel.swift
-index 2ad5354..fb5e11f 100644
+index 2ad5354..58b6b18 100644
 --- a/Brisa/Services/Sentinel.swift
 +++ b/Brisa/Services/Sentinel.swift
-@@ -1,9 +1,365 @@
+@@ -1,9 +1,367 @@
 +import AppKit
  import BrisaCore
 -import Foundation
@@ -3084,7 +3084,9 @@ index 2ad5354..fb5e11f 100644
 +        guard let worst = Guardian.cases(loud).first else { return }
 +        let name = (path as NSString).lastPathComponent
 +        let folder = ((path as NSString).deletingLastPathComponent as NSString).lastPathComponent
-+        if worst.main.level == .malware {
++        if worst.main.harm == .sample {
++            raise?(.warning, "Test file in \(folder)", "“\(name)” is the harmless file that checks a scanner. The live protection works.")
++        } else if worst.main.level == .malware {
 +            raise?(.urgent, "Threat in \(folder)", "“\(name)” is dangerous: \(worst.main.name). Nothing was moved. Open Security to put it in quarantine.")
 +        } else {
 +            raise?(.warning, "Look at “\(name)”", worst.main.reason + " If you do not know it, open Security.")
@@ -7116,10 +7118,10 @@ index 0000000..a2861c6
 +    }
 +}
 diff --git a/BrisaTests/SecurityTests.swift b/BrisaTests/SecurityTests.swift
-index 2015270..367b7de 100644
+index 2015270..753e441 100644
 --- a/BrisaTests/SecurityTests.swift
 +++ b/BrisaTests/SecurityTests.swift
-@@ -1,4 +1,420 @@
+@@ -1,4 +1,425 @@
 +import BrisaCore
 +import Darwin
 +import SwiftUI
@@ -7430,15 +7432,20 @@ index 2015270..367b7de 100644
 +        _ = await Command.run("/bin/mv", [f.home + "/x.plist", f.home + "/Library/LaunchAgents/x.plist"])
 +        try await wait(40) { alerts.count == 2 }
 +        XCTAssertEqual(alerts.last?.1, "Threat in LaunchAgents")
++        // The file that people use to try a scanner is not called dangerous.
++        await write(f.folder + "/eicar.com", Self.eicar)
++        try await wait(40) { alerts.count == 3 }
++        XCTAssertEqual(alerts.last?.1, "Test file in Downloads")
++        XCTAssertEqual(alerts.last?.0, .warning)
 +        // Turned off, nothing is looked at.
 +        sentinel.turn(false)
 +        await write(f.folder + "/again.sh", Self.thief)
 +        try await Task.sleep(for: .seconds(6))
-+        XCTAssertEqual(alerts.count, 2)
++        XCTAssertEqual(alerts.count, 3)
 +        // What leaves by itself no longer waits.
 +        try f.fm.removeItem(atPath: f.folder + "/tool.sh")
 +        guardian.tidy()
-+        XCTAssertEqual(guardian.ledger.waiting.count, 1)
++        XCTAssertEqual(guardian.ledger.waiting.count, 2)
 +    }
 +
 +    /// Brisa does not open an image by itself. It looks inside when the person does.
