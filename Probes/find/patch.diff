@@ -1230,10 +1230,10 @@ index 91cfa49..5f7eca0 100644
          else { return }
          cleaning = true
 diff --git a/Brisa/Services/Seeker.swift b/Brisa/Services/Seeker.swift
-index d491bf6..79a424a 100644
+index d491bf6..5af7492 100644
 --- a/Brisa/Services/Seeker.swift
 +++ b/Brisa/Services/Seeker.swift
-@@ -1,6 +1,520 @@
+@@ -1,6 +1,518 @@
 +import AppKit
  import BrisaCore
 -import Foundation
@@ -1446,9 +1446,6 @@ index d491bf6..79a424a 100644
 +
 +    // MARK: Asking
 +
-+    /// Asks again the same question, as after something moved.
-+    func again() { if !wanted.isEmpty { ask() } }
-+
 +    func clear() {
 +        wanted = Wanted()
 +        remains = nil
@@ -1492,7 +1489,8 @@ index d491bf6..79a424a 100644
 +            guard !Task.isCancelled else { return }
 +            // The folders of the person are read whatever the index says. They begin a little later, because most
 +            // questions are over by then, and a slow one already shows something.
-+            async let near = stroll([terms.place.isEmpty || terms.place == "/" ? home : terms.place], terms, wanted, turn, began, after: 0.4)
++            let everywhere = terms.place.isEmpty || terms.place == "/"
++            async let near = stroll([everywhere ? home : terms.place], terms, wanted, turn, began, after: 0.4)
 +            var good = false
 +            if indexed {
 +                async let health = indexIsGood()
@@ -1509,7 +1507,7 @@ index d491bf6..79a424a 100644
 +            }
 +            stage = .deeper
 +            guard await near else { return }
-+            if indexed && !good && (terms.place.isEmpty || terms.place == "/") {
++            if indexed && !good && everywhere {
 +                let rest = ["/Applications", "/System/Applications", "/Library", "/usr/local", "/opt", "/Users/Shared"]
 +                guard await stroll(rest, terms, wanted, turn, began) else { return }
 +            }
@@ -1759,10 +1757,10 @@ index d491bf6..79a424a 100644
 +}
 diff --git a/BrisaCore/Sources/BrisaCore/Genre.swift b/BrisaCore/Sources/BrisaCore/Genre.swift
 new file mode 100644
-index 0000000..9b0ded8
+index 0000000..afb4cd2
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/Genre.swift
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,79 @@
 +import Foundation
 +
 +#if canImport(UniformTypeIdentifiers)
@@ -1806,9 +1804,6 @@ index 0000000..9b0ded8
 +            lz lzma lz4 z sit sitx ipa apk msi exe ova ovf crx whl
 +            """,
 +    ]
-+    /// The endings of the names of this kind.
-+    public var names: [String] { Self.endings[self]?.split(whereSeparator: \.isWhitespace).map(String.init) ?? [] }
-+
 +    private static let table: [String: Genre] = {
 +        var table = [String: Genre]()
 +        for (genre, words) in endings {
@@ -2525,10 +2520,10 @@ index 3edeeaa..c1d6b32 100644
          _ bytes: Int64, _ empty: Bool, _ cache: Bool, _ verdict: (risk: Risk, care: Care), _ incomplete: Bool
 diff --git a/BrisaCore/Sources/BrisaCore/Seek.swift b/BrisaCore/Sources/BrisaCore/Seek.swift
 new file mode 100644
-index 0000000..a82b616
+index 0000000..c623e9d
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/Seek.swift
-@@ -0,0 +1,480 @@
+@@ -0,0 +1,464 @@
 +import FileProbe
 +import Foundation
 +
@@ -2912,22 +2907,6 @@ index 0000000..a82b616
 +        known[entry.path] = entry
 +        found[entry.id]?.entry = entry
 +        if let item = found[entry.id], passes(entry, item.date) == false { found[entry.id] = nil }
-+    }
-+
-+    /// Looks again at one item, as after something changed on the disk.
-+    public func again(_ path: String) -> Entry? {
-+        var memory = Inspector.Memory()
-+        return inspector.glance(path, id: number(path), memory: &memory)
-+    }
-+
-+    /// What was moved is not here any more.
-+    public func forget(_ paths: Set<String>) {
-+        for path in paths {
-+            known[path] = nil
-+            if let id = ids[path] { found[id] = nil }
-+        }
-+        // A folder above changed too.
-+        known = known.filter { folder in !paths.contains { $0.hasPrefix(folder.key + "/") } }
 +    }
 +
 +    /// Items an app left, each one judged like any other.
@@ -3808,10 +3787,10 @@ index 0000000..a27478e
 +    }
 +}
 diff --git a/BrisaTests/FindTests.swift b/BrisaTests/FindTests.swift
-index 4be3fd4..ab1772e 100644
+index 4be3fd4..002a38f 100644
 --- a/BrisaTests/FindTests.swift
 +++ b/BrisaTests/FindTests.swift
-@@ -1,4 +1,288 @@
+@@ -1,4 +1,289 @@
 +import AppKit
 +import BrisaCore
  import XCTest
@@ -3862,7 +3841,8 @@ index 4be3fd4..ab1772e 100644
 +        XCTAssertEqual(model.report.map(\.failure), [nil])
 +        XCTAssertFalse(f.fm.fileExists(atPath: folder.path))
 +        XCTAssertTrue(model.selected.isEmpty)
-+        seeker.again()
++        seeker.clear()
++        seeker.wanted.text = "voyage"
 +        try await wait { seeker.stage == .done }
 +        XCTAssertEqual(seeker.answer.total, 0, "What went is not a result any more")
 +        model.restore(Set(model.report.map(\.id)), monitor: monitor)
@@ -3953,9 +3933,9 @@ index 4be3fd4..ab1772e 100644
 +
 +    /// The names that real apps give.
 +    func testRealAppsTellWhoTheyAre() async throws {
-+        let safari = AppCard("/System/Applications/TextEdit.app")
-+        XCTAssertEqual(safari.ids.first, "com.apple.TextEdit")
-+        XCTAssertTrue(safari.names.contains("TextEdit"))
++        let editor = AppCard("/System/Applications/TextEdit.app")
++        XCTAssertEqual(editor.ids.first, "com.apple.TextEdit")
++        XCTAssertTrue(editor.names.contains("TextEdit"))
 +        let list = await Task.detached { AppCard.installed(NSHomeDirectory(), true) }.value
 +        print("Apps outside the system: \(list.count)")
 +        XCTAssertFalse(list.contains { $0.hasPrefix("/System/") })
