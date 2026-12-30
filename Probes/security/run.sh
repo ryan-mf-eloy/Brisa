@@ -7,3 +7,4 @@ if build; then
   printf 'import AppKit\nwhile let name = readLine() { if NSImage(systemSymbolName: name, accessibilityDescription: nil) == nil { print("missing symbol:", name) } }\nprint("symbols checked")\n' > /tmp/symbols.swift
   swift /tmp/symbols.swift < /tmp/symbols.txt
 else grep -E "error" -A3 out/build.log | grep -v "Intermediates\|clang" | head -60; fi
+swift test --package-path BrisaCore 2>&1 | grep -E "error:|Executed" | tail -3

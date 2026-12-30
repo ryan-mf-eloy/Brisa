@@ -6039,10 +6039,10 @@ index 0533156..f989e0c 100644
  
 diff --git a/BrisaCore/Sources/BrisaCore/Residents.swift b/BrisaCore/Sources/BrisaCore/Residents.swift
 new file mode 100644
-index 0000000..7a4ca06
+index 0000000..4f45633
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/Residents.swift
-@@ -0,0 +1,256 @@
+@@ -0,0 +1,260 @@
 +import Foundation
 +
 +/// Something that opens, runs or acts on this Mac without anybody asking at that moment.
@@ -6142,7 +6142,10 @@ index 0000000..7a4ca06
 +    public static func isWorkshop(_ path: String) -> Bool {
 +        if shops.contains(where: path.hasPrefix) { return true }
 +        let parts = path.split(separator: "/").map { $0.lowercased() }
-+        return parts.contains { workshops.contains($0) || $0 == "node_modules" || $0 == "deriveddata" || $0 == "developer" || $0 == "cellar" }
++        let rooms: Set<String> = [
++            "node_modules", "deriveddata", "developer", "cellar", "miniconda3", "anaconda3", "miniforge3", "mambaforge", "go", "venv", "target", "sdk",
++        ]
++        return parts.contains { workshops.contains($0) || rooms.contains($0) }
 +    }
 +
 +    // MARK: launchd
@@ -6162,7 +6165,8 @@ index 0000000..7a4ca06
 +        let first = program ?? words.first
 +        // `/bin/sh /Users/me/x.sh`: what matters is the script.
 +        let runner = first.map { ($0 as NSString).lastPathComponent.lowercased() } ?? ""
-+        let isRunner = runners.contains(runner)
++        // `python3.12` too.
++        let isRunner = runners.contains(runner) || ["python", "ruby", "perl"].contains { runner.hasPrefix($0) && runner.dropFirst($0.count).allSatisfy { $0.isNumber || $0 == "." } }
 +        let target = isRunner ? words.dropFirst().first { $0.hasPrefix("/") && !$0.contains(" ") } ?? first : first
 +        let tenant = target.flatMap { $0.hasPrefix("/") ? look($0) : nil }
 +        var signs = [String]()
@@ -6952,10 +6956,10 @@ index 0000000..80d73df
 +}
 diff --git a/BrisaCore/Tests/BrisaCoreTests/ResidentTests.swift b/BrisaCore/Tests/BrisaCoreTests/ResidentTests.swift
 new file mode 100644
-index 0000000..b95e170
+index 0000000..a2861c6
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/ResidentTests.swift
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,128 @@
 +import XCTest
 +
 +@testable import BrisaCore
@@ -6978,12 +6982,14 @@ index 0000000..b95e170
 +            ("cargo", item(["Label": "org.me.tool", "Program": "/Users/me/.cargo/bin/tool"], maker: .nobody)),
 +            ("script", item(["Label": "me.backup", "ProgramArguments": ["/bin/bash", "/Users/me/bin/backup.sh"]], maker: .nobody, script: true)),
 +            ("defaults", item(["Label": "com.veertu.locale", "ProgramArguments": ["/usr/bin/defaults", "write", "-globalDomain", "AppleLocale", "en_US"]], maker: .apple)),
++            ("go", item(["Label": "org.me.go", "Program": "/Users/me/go/bin/agent"], maker: .nobody)),
++            ("conda", item(["Label": "org.me.lab", "ProgramArguments": ["/Users/me/miniconda3/bin/python3.12", "/Users/me/lab/run.py"]], maker: .nobody, script: true)),
 +            ("empty", item(["Label": "session-manager-plugin"])),
 +            ("command", item(["Label": "me.sync", "ProgramArguments": ["/bin/sh", "-c", "cd ~/notes && git pull --rebase && git push"]], maker: .apple)),
 +        ]
 +        for (name, resident) in honest { XCTAssertNil(resident.finding, name + ": \(resident.finding?.evidence ?? [])") }
 +        XCTAssertEqual(honest[3].1.program, "/Users/me/bin/backup.sh", "What runs is the script, not the shell")
-+        XCTAssertEqual(honest[5].1.name, "session-manager-plugin")
++        XCTAssertEqual(honest[7].1.name, "session-manager-plugin")
 +    }
 +
 +    func testEachLevelHasItsReason() {
