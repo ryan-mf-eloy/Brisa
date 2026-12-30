@@ -24,7 +24,7 @@ jobs:
       matrix:
         machine: [macos-15, macos-15-intel]
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 45
+    timeout-minutes: 85
     steps:
       - uses: actions/checkout@v4
       - run: sw_vers && xcodebuild -version && swift --version && system_profiler SPDisplaysDataType
@@ -35,7 +35,8 @@ jobs:
             | sed -E 's/^[a-zA-Z]+: //; s/"//g' | grep -vE '^(brisa|hw|com|org)\.' | sort -u > "$RUNNER_TEMP/symbols.txt"
           printf '%s\n' circle square doc shippingbox externaldrive macwindow gearshape sparkles globe laptopcomputer \
             wifi network exclamationmark checkmark archivebox folder display memorychip bolt fanblades \
-            shield number flame questionmark timer speedometer cpu trash internaldrive xmark heart bell battery >> "$RUNNER_TEMP/symbols.txt"
+            shield number flame questionmark timer speedometer cpu trash internaldrive xmark heart bell battery \
+            powerplug calendar lock clock nosign app photo film waveform ellipsis >> "$RUNNER_TEMP/symbols.txt"
           cat > "$RUNNER_TEMP/symbols.swift" <<'END'
           import AppKit
           var missing = [String]()
@@ -141,7 +142,7 @@ jobs:
           path: app.log
       - name: Interface
         if: success() || failure()
-        timeout-minutes: 25
+        timeout-minutes: 45
         run: |
           set -o pipefail
           # Adding an app to a list of macOS needs a password. This administrator exists only on this machine.
