@@ -2363,7 +2363,7 @@ index e172afe..0a6e58a 100644
      static func redact(_ line: String, home: String, user: String) -> String {
          var line = line.replacingOccurrences(of: "\n", with: " ")
 diff --git a/BrisaCore/Sources/BrisaCore/Chat.swift b/BrisaCore/Sources/BrisaCore/Chat.swift
-index fa69de9..ecb1865 100644
+index fa69de9..3135013 100644
 --- a/BrisaCore/Sources/BrisaCore/Chat.swift
 +++ b/BrisaCore/Sources/BrisaCore/Chat.swift
 @@ -1,26 +1,13 @@
@@ -2479,7 +2479,7 @@ index fa69de9..ecb1865 100644
 +        self.usual = usual.flatMap { levels.contains($0) ? $0 : nil }
 +    }
 +
-+    /// "gpt-6.2-sol" and "GPT-6.2-Sol" become "GPT-6.2 Sol", as OpenAI writes it for people. The numbers of a version may
++    /// "gpt-9.1-star" and "GPT-9.1-Star" become "GPT-9.1 Star", as OpenAI writes it for people. The numbers of a version may
 +    /// also come apart, as in "claude-opus-9-1".
 +    public static func readable(_ id: String) -> String {
 +        guard !id.contains(" ") else { return id }
@@ -2952,7 +2952,7 @@ index 0000000..d305d5b
 +}
 diff --git a/BrisaCore/Tests/BrisaCoreTests/ConversationTests.swift b/BrisaCore/Tests/BrisaCoreTests/ConversationTests.swift
 new file mode 100644
-index 0000000..6ac2fae
+index 0000000..99cdfb5
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/ConversationTests.swift
 @@ -0,0 +1,283 @@
@@ -3113,7 +3113,7 @@ index 0000000..6ac2fae
 +
 +    func testNamesOfModelsForPeople() {
 +        for (id, name) in [
-+            ("gpt-6.2-sol", "GPT-6.2 Sol"), ("GPT-6.2-Sol", "GPT-6.2 Sol"), ("GPT-6.1 Terra", "GPT-6.1 Terra"), ("gpt-4o-mini", "GPT-4o Mini"),
++            ("gpt-9.1-star", "GPT-9.1 Star"), ("GPT-9.1-Star", "GPT-9.1 Star"), ("GPT-9.1 Moon", "GPT-9.1 Moon"), ("gpt-9o-mini", "GPT-9o Mini"),
 +            ("gpt-9", "GPT-9"), ("gemini-9-flash", "Gemini 9 Flash"),
 +            ("claude-opus-9-1", "Claude Opus 9.1"), ("odd", "Odd"), ("", ""),
 +        ] {
