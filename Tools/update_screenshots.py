@@ -6,7 +6,10 @@ Download the artifact `screenshots-macos-15-intel` of a Validation run, unzip it
     python3 Tools/update_screenshots.py ~/Downloads/screenshots-macos-15-intel
 
 The names on the left are the files in `docs/images`. The names on the right are the pictures in
-`BrisaUITests/CleanupFlowTests.swift`. A picture that is missing stops the script before anything is copied.
+`BrisaUITests`. A picture that is missing stops the script before anything is copied.
+
+`guide.gif` is not one of them. It is a part of a recording of the screen of a test machine, made with
+`screencapture -v` during `testGuideStaysBesideSystemSettings`.
 """
 import json
 import shutil
@@ -19,15 +22,19 @@ PICTURES = {
     "storage": "10-explorer",
     "cleanup": "13-cleanup-selected",
     "high-risk": "12-cleanup-high",
+    "search": "92-search-results",
+    "leftovers": "97-search-leftovers",
     "confirm": "16-confirm",
     "result": "17-result",
     "temperature": "08-temperature-real",
     "sensors": "09-sensors-real",
     "processes": "05-processes-detail",
+    "health": "97-health-good",
+    "alerts": "a0-alert-toast",
     "network": "04-network",
     "speed": "78-speed-result",
     "block": "70-block",
-    "security": "61-security-found",
+    "security": "66-security-arrived",
     "chat": "74-chat-answer",
     "connect": "72-connect",
     "menu-bar": "52-menu-panel",

@@ -27,6 +27,20 @@ enum Machine {
     var guardian: Guardian?
     var speed: SpeedTest?
     var blocker: Blocker?
+    var health: @MainActor () -> [String] = { [] }
+    var alerts: @MainActor () -> [AlertNote] = { [] }
+
+    /// All the readings the person lets go, as the assistant receives them.
+    func text(_ subjects: Set<ReadingKind>) -> String {
+        Briefing.readings(facts(subjects), home: NSHomeDirectory(), user: NSUserName())
+    }
+    /// The same readings with a question, for an assistant outside Brisa.
+    func text(_ subjects: Set<ReadingKind>, question: String) -> String {
+        Briefing.compose(question: question, facts: facts(subjects), home: NSHomeDirectory(), user: NSUserName())
+    }
+    private func facts(_ subjects: Set<ReadingKind>) -> [(subject: ReadingKind, lines: [String])] {
+        ReadingKind.allCases.filter(subjects.contains).map { (subject: $0, lines: lines($0)) }
+    }
 
     func lines(_ subject: ReadingKind) -> [String] {
         switch subject {
@@ -39,6 +53,7 @@ enum Machine {
         case .load: return load
         case .processes: return processes(byCPU: true, limit: 8) + processes(byCPU: false, limit: 8)
         case .temperature: return temperature
+        case .health: return health()
         case .storage:
             guard let disk = monitor.disk else { return [] }
             var lines = ["\(Fmt.bytes(disk.free)) free of \(Fmt.bytes(disk.total)) on the startup disk"]
@@ -47,6 +62,7 @@ enum Machine {
         case .cleanup: return cleanup
         case .network: return connection
         case .security: return guardian?.summary ?? []
+        case .alerts: return Briefing.alerts(alerts())
         }
     }
 
@@ -173,9 +189,14 @@ enum BridgeHost {
         let monitor = Monitor()
         let heat = HeatMonitor()
         let network = NetworkMonitor()
-        let guardian = Guardian()
-        let reader = Reader(
-            monitor: monitor, heat: heat, network: network, guardian: guardian, speed: SpeedTest(), blocker: Blocker())
+        let health = Health()
+        // What the app leaves on this Mac is read again for each question, because this one stays open for as long as the
+        // assistant. The alerts do not start here: this one may not warn anybody.
+        let reader: @MainActor @Sendable (Guardian?) -> Reader = { guardian in
+            Reader(
+                monitor: monitor, heat: heat, network: network, guardian: guardian, speed: SpeedTest(), blocker: Blocker(),
+                health: { health.summary }, alerts: { Alerts().notes })
+        }
         // CPU and traffic are differences between two readings.
         @Sendable func fresh(processes: Bool = false) async {
             for pass in 0..<2 {
@@ -184,10 +205,16 @@ enum BridgeHost {
                 if processes { await monitor.refreshProcesses() }
             }
         }
-        @Sendable func text(_ subjects: [ReadingKind]) async -> String {
+        @Sendable func text(_ subjects: [ReadingKind], _ guardian: Guardian? = nil) async -> String {
             await MainActor.run {
-                subjects.map { subject in "\(subject.rawValue)\n" + reader.lines(subject).map { "- " + $0 }.joined(separator: "\n") }
-                    .joined(separator: "\n\n")
+                let now = reader(guardian)
+                return subjects.map { subject in
+                    let lines = now.lines(subject)
+                    // Silence is not good news: it only means that there is nothing to read.
+                    let none = subject == .alerts ? "No alert is kept from the last 7 days" : "No reading available now"
+                    let said = lines.isEmpty ? [none] : lines
+                    return "\(subject.rawValue)\n" + said.map { "- " + $0 }.joined(separator: "\n")
+                }.joined(separator: "\n\n")
             }
         }
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1"
@@ -209,7 +236,7 @@ enum BridgeHost {
                 ) { sort in
                     await fresh(processes: true)
                     return await MainActor.run {
-                        reader.processes(byCPU: sort != "memory", limit: 15).joined(separator: "\n")
+                        reader(nil).processes(byCPU: sort != "memory", limit: 15).joined(separator: "\n")
                     }
                 },
                 .init(
@@ -218,6 +245,14 @@ enum BridgeHost {
                 ) { _ in
                     await heat.update()
                     return await text([.temperature])
+                },
+                .init(
+                    "health", title: "Battery and disks",
+                    about: "How the battery and the disks of this Mac are holding up. Without serial numbers."
+                ) { _ in
+                    // Read now. `start()` waits, because the app has all day.
+                    if await MainActor.run(body: { health.summary.isEmpty }) { await health.update() }
+                    return await text([.health])
                 },
                 .init(
                     "network", title: "Network",
@@ -232,9 +267,14 @@ enum BridgeHost {
                     "security", title: "Security",
                     about: "Which protections of macOS are on, and what the last malware scan of Brisa found."
                 ) { _ in
+                    let guardian = await Guardian()
                     await guardian.readShields()
-                    return await text([.security])
+                    return await text([.security], guardian)
                 },
+                .init(
+                    "recent_alerts", title: "Recent alerts",
+                    about: "What Brisa warned about in the last days: kind, title and how long ago. Without names of files or sites."
+                ) { _ in await text([.alerts]) },
             ])
     }
 }

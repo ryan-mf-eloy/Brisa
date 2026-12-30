@@ -95,7 +95,9 @@ struct ReviewSheet: View {
                 Button("Move to Trash", role: .destructive) { if let final { confirm(final, true) } }
             } message: {
                 Text(
-                    "Only the app itself goes. Its files stay.\n\n"
+                    (final?.items.contains { $0.searched && $0.path.hasPrefix(review.scope.home + "/Library/") } == true
+                        ? "What you chose of their files goes too. The rest stays.\n\n"
+                        : "Only the app itself goes. Its files stay.\n\n")
                         + (final?.items ?? []).filter { $0.kind == .application }.map(\.name).joined(separator: "\n"))
             }
     }
@@ -275,7 +277,7 @@ struct CleanupReport: View {
         HStack(spacing: 10) {
             Note("macOS did not allow some items. Allow Brisa and scan again.", symbol: "hand.raised", tint: Ink.coral)
             if model.report.contains(where: { $0.denied && $0.item.kind == .application }) {
-                Button("App Management") { PrivacyPane.apps.open() }.buttonStyle(ActionStyle())
+                Button("App Management") { Engine.shared.guide.start(.apps) }.buttonStyle(ActionStyle())
             }
             if model.report.contains(where: { $0.denied && $0.item.kind != .application }) {
                 Button("Files and Folders") { PrivacyPane.files.open() }.buttonStyle(ActionStyle())

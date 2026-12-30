@@ -71,6 +71,11 @@ Outfit is round like the logo, and only appears where the eye should land first.
 | `Segmented`, `PillMenu` and `SearchField` | Views, menus and search. Search appears only where there is a list |
 | `Mark` and `MarkToggle` | Selection of an item, a group or a setting, with a mixed state |
 | `TierCard` and `TierBadge` | The advice about what was found: Recommended in mint, Check first in gold, High risk in coral and Protected in gray, always with symbol and word |
+| `SearchField` in Cleanup | The whole line, with ⌘F at its end, where the search is the main thing |
+| `KindChip` and `ExampleCard` | A kind of file, with symbol and word · a search ready to try |
+| `AlertBell`, `AlertList` and `AlertToast` | The bell with its count above the settings, the list under it, and a card of 340 pt beside it for nine seconds |
+| `CaseRow` | One finding of the protection, closed or with its explanation and what can be done |
+| `AnswerPicker` | Who answers in the chat and with which model, in one control inside the field |
 | `AppIcon` and `ItemIcon` | The icon the Finder shows for an app, a folder or a kind of file. Symbols stay for actions and for what has no icon |
 | `AssistantLogo` | The mark of Claude, OpenAI or Gemini in its own color, on a quiet tile. Only where the person chooses or reads one of them |
 | `CheckButton` | The way from an item to the malware scan |
@@ -81,7 +86,7 @@ Outfit is round like the logo, and only appears where the eye should land first.
 
 ## Menu bar
 
-The panel is 330 pt wide and repeats the colors, figures and words of the window. It answers three questions in order: how the Mac is, what weighs on it and what can go. A question takes the place of the list, because an alert would close the panel. The symbol of the bar is `wind`, in the color of the system.
+The panel is 330 pt wide and repeats the colors, figures and words of the window. It answers three questions in order: how the Mac is, what weighs on it and what can go. A question takes the place of the list, because an alert would close the panel. The symbol of the bar is `wind`, in the color of the system, with a dot while an alert is unread. The newest one is then on top of the panel.
 
 ## Motion
 
@@ -98,7 +103,10 @@ Movement has a meaning, is short and stops with Reduce Motion.
 | Items are moved | The lines fill and the leaves end in the Trash. The screen stays for at least a second, so that a small batch can be seen |
 | A cleanup ends | The ring closes, the check is drawn and the rows arrive |
 | Readings are refreshed | One gust runs along the gauge |
+| An alert arrives | The bell moves twice and the card slides in beside it |
+| Something is checked as it arrives | A gust runs around the shield |
 | There is a network route | The wind runs from the Mac to the network |
+| A permission needs the list of macOS | Brisa leaves the card along a curve, becomes a row and its switch turns on. It repeats after 1, 2, 4 and then 8 seconds, and stops when the person takes the app |
 
 Everything uses SwiftUI shapes at up to 30 frames per second in continuous movement. Canvas, Swift Charts, symbol effects, shaders and the interpolation of text or symbols are out, because they need Metal and end the app on a virtual Intel Mac. Text that changes its face changes at once (`steady()`), and what is around it moves.
 
@@ -114,7 +122,7 @@ Ten sounds made by [`Tools/make_sounds.py`](../Tools/make_sounds.py), in two fam
 | `clean-start` · `clean-done` | The wind falls and something light lands · three bells |
 | `restore` | The wind comes back, with two notes going up |
 | `stop` | A scan is cancelled: two notes going down |
-| `notice` | A failure or a high heat level: two low notes |
+| `notice` | A failure or an alert with Brisa in front: two low notes. Outside, macOS plays its own |
 
 The switch is in Settings and in the Go menu. Brisa also respects the macOS setting for interface sound effects.
 
@@ -124,11 +132,14 @@ The switch is in Settings and in the Go menu. Brisa also respects the macOS sett
 - **Storage.** Rings with angles in proportion to size and the same information in a list. [DaisyDisk](https://daisydiskapp.com/img/home/intro-ss2.png) guides only the rings and the navigation. Pointing at a ring lights the row, and the other way around.
 - **Lists.** The line under each row is its share: of the folder, of the largest process or of everything found.
 - **Temperature.** The gauge goes from 0 to 110 °C. The history uses one scale for all parts, with its limits beside it, and starts again after a pause. A number is never judged by color. Only the heat level of macOS is. In the list, each sensor has 22 dots of 5 °C, and a legend says how to read them. Parts with three sensors or more have a panel with the part as a whole, and the others share one.
+- **Health.** Gold is the battery and mint is the disk, as in Temperature. The dots of a disk are the life left, and the faint ones were still there when the record began. A verdict always has symbol and word.
+- **Alerts.** Gold is a warning, coral is urgent, mint is good news and gray is over.
 - **Network.** Download in mint and upload in violet, in one scale, for two minutes. The way out gains a violet shield when a VPN carries it, and a blue one when it carries only a part.
 - **Speed test.** One figure while it runs, mint for download and violet for upload, with its line below. At the end, three figures of the same size and what the connection is good for, with a check or a cross besides the color.
-- **Block.** Gold is waiting, coral is blocked and mint will open again, always with the word.
-- **Security.** Coral is only for known malware. Gold means worth a look. The figure counts files, because there is no honest percentage before the end.
-- **Chat.** Words of the person on a panel at the right, answers without a panel at the left with the mark of who wrote them. Suggestions are ordinary buttons.
+- **Block.** Coral is blocked and gold is not entirely, always with the word. One line at the bottom has the result of the test and at most one action.
+- **Security.** Coral is only for malware. Gold means worth a look and blue is good to know. The wind around the shield is mint while Brisa watches. The figure counts files, because there is no honest percentage before the end.
+- **Chat.** Words of the person on a panel at the right, answers without a panel at the left with the mark of who wrote them. The conversations stay at the left, grouped by day. Suggestions are ordinary buttons.
+- **Connections.** Every line has the same columns: what it is and its state, what it gives and what can be done. A pink check answers in the chat, and a mint one reads this Mac.
 - **Cleanup.** The four groups share one bar, so that their size can be compared. Each kind shows its five largest items before the full list. [MacPaw](https://macpaw.com/support/cleanmymac/knowledgebase/large-and-old) guides categories, filters, selection, details and the fixed summary.
 
 No sample series when a value is missing: the line loses its color and the text says it. Time and scope are shown instead of ratings without a basis.

@@ -260,7 +260,7 @@ private struct SkippedList: View {
             HStack(spacing: 10) {
                 if status.denied > 0 {
                     Button("Files and Folders") { PrivacyPane.files.open() }.buttonStyle(ActionStyle())
-                    Button("Full Disk Access") { PrivacyPane.disk.open() }.buttonStyle(ActionStyle(quiet: true))
+                    Button("Full Disk Access") { Engine.shared.guide.start(.disk) }.buttonStyle(ActionStyle(quiet: true))
                     InfoTip(
                         "Optional. Allow Brisa in Privacy & Security, reopen the app and scan again. Some places stay protected by macOS even so."
                     )

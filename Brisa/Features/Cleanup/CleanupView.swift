@@ -2,13 +2,19 @@ import BrisaCore
 import QuickLook
 import SwiftUI
 
-/// Everything about cleaning in one place: the search, what can go, what may hurt and the last check. The list is split
-/// by advice first, then by kind, so that nobody has to judge thousands of files one by one.
+/// Everything about cleaning in one place: the search by name, what a scan says that can go, what may hurt and the last
+/// check. The list of a scan is split by advice first, then by kind, so that nobody has to judge thousands of files one
+/// by one. The field at the top always looks in the whole Mac, before and after a scan.
 struct CleanupView: View {
     @Environment(LibraryModel.self) private var model
     @Environment(Router.self) private var router
     @Environment(Monitor.self) private var monitor
+    @Environment(Seeker.self) private var seeker
     @Environment(\.still) private var still
+    /// The person is looking for something by its name, and the answer takes the place of the list.
+    @State private var seeking = false
+    /// Counts the times the person goes from the field to the results.
+    @State private var entering = 0
     @State private var tiers = [Tier: [BrisaCore.Category: Tally]]()
     @State private var groups = [CacheGroup]()
     @State private var sections = [BrisaCore.Category: Page]()
@@ -47,7 +53,6 @@ struct CleanupView: View {
     }
     private var filter: Query {
         var query = model.query
-        query.text = router.search
         query.tier = tier
         if tier == .recommended { query.category = .cache }
         return query
@@ -55,15 +60,16 @@ struct CleanupView: View {
     private var request: Request {
         Request(filter: filter, offset: offset, layout: layout, session: model.scanID)
     }
-    private var filtering: Bool { !router.search.isEmpty || !model.query.location.isEmpty }
+    private var filtering: Bool { !model.query.location.isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            PageHeader(title: "Cleanup") {
-                if model.canReview && model.report.isEmpty { toolbar }
-            }
+            PageHeader(title: "Cleanup") { if !model.cleaning { toolbar } }
             if model.cleaning {
                 MoveProgress().entrance()
+            } else if seeking {
+                FindView(preview: $preview, entering: entering).frame(maxHeight: .infinity)
+                if !seeker.isEmpty || !model.selected.isEmpty { footer }
             } else if !model.report.isEmpty {
                 CleanupReport()
             } else if model.canReview {
@@ -81,16 +87,23 @@ struct CleanupView: View {
                 ScanProgress().entrance()
             } else {
                 start
+                if !model.selected.isEmpty { footer.entrance() }
             }
         }
         .padding(.horizontal, 32).padding(.bottom, 24)
         .sheet(item: $modal) { review in
             ReviewSheet(review: review) { reviewed, apps in
                 modal = nil
+                finish()
                 model.clean(reviewed, appsConfirmed: apps, monitor: monitor)
             }
         }
         .quickLookPreview($preview)
+        .onChange(of: router.search, initial: true) { _, text in
+            if !text.isEmpty { seeking = true }
+            seeker.wanted.text = text
+        }
+        .onDisappear { seeker.clear() }
         .onChange(of: request.filter) { _, _ in
             offset = 0
             focusedItem = nil
@@ -147,7 +160,10 @@ struct CleanupView: View {
 
     @ViewBuilder private var start: some View {
         if model.status.cancelled {
-            EmptyPane(symbol: "stop.circle", title: "Scan cancelled", text: "Finish a scan to choose what to clean.") {
+            EmptyPane(
+                symbol: "stop.circle", title: "Scan cancelled",
+                text: "Finish a scan to see what can go, or look for a name above."
+            ) {
                 again
             }
         } else if let error = model.errorText {
@@ -175,7 +191,7 @@ struct CleanupView: View {
                     }
                 }.frame(maxWidth: 680).padding(.top, 30)
                 HStack(spacing: 10) {
-                    Button("Find") { model.scan() }.buttonStyle(ActionStyle(primary: true))
+                    Button("Start scan") { model.scan() }.buttonStyle(ActionStyle(primary: true))
                         .disabled(!model.deep && model.chosen.isEmpty).accessibilityIdentifier("find-cleanup")
                     Button("Choose folders") { router.go(.storage) }.buttonStyle(ActionStyle())
                         .accessibilityIdentifier("go-storage")
@@ -186,7 +202,7 @@ struct CleanupView: View {
                             .accessibilityIdentifier("empty-trash")
                     }
                     InfoTip(
-                        "The search only reads. Nothing comes selected, you check the list before anything moves, and what goes waits in the Trash."
+                        "The scan only reads. Nothing comes selected, you check the list before anything moves, and what goes waits in the Trash."
                     )
                 }.padding(.top, 28).entrance(5)
                 if let text = model.emptyProblem ?? (model.emptied ? "The Trash is empty." : nil) {
@@ -198,7 +214,7 @@ struct CleanupView: View {
         }
     }
 
-    /// Where the search will look, as chosen in Storage.
+    /// Where the scan will look, as chosen in Storage.
     private var places: String {
         if model.deep { return "In the whole internal disk" }
         let names = model.chosen.sorted().map { ($0 as NSString).lastPathComponent }
@@ -229,32 +245,61 @@ struct CleanupView: View {
 
     // MARK: Toolbar and advice
 
+    /// One field for everything. The rest belongs to the list of the scan and leaves while the person looks for a name.
     private var toolbar: some View {
         @Bindable var model = model
+        let listed = !seeking && model.canReview && model.report.isEmpty
         return HStack(spacing: 8) {
-            if filtering {
-                Button("Clear filters") { clear() }.buttonStyle(ActionStyle(quiet: true))
-                    .accessibilityIdentifier("clear-filters")
+            SearchField(
+                placeholder: "Search apps, files and folders", limit: .infinity,
+                enter: {
+                    seeking = true
+                    seeker.prepare()
+                },
+                next: { entering += 1 }, leave: leave)
+            if seeking {
+                Button("Done") { finish() }.buttonStyle(ActionStyle(quiet: true)).accessibilityIdentifier("end-search")
             }
-            SearchField(placeholder: "Search files")
-            Button(model.query.location.isEmpty ? "Filters" : "Filters · 1") { showFilters.toggle() }
-                .buttonStyle(ActionStyle()).accessibilityIdentifier("filters")
-                .popover(isPresented: $showFilters, arrowEdge: .bottom) {
-                    options.padding(18).frame(width: 290).foregroundStyle(Ink.text).background(Ink.panel)
+            if listed {
+                if filtering {
+                    Button("Clear filters") { clear() }.buttonStyle(ActionStyle(quiet: true))
+                        .accessibilityIdentifier("clear-filters")
                 }
-            PillMenu(label: "Sort by", title: model.query.order.rawValue) {
-                Picker("Sort by", selection: $model.query.order) {
-                    ForEach(Query.Order.allCases, id: \.self) { order in Text(order.rawValue).tag(order) }
-                }.pickerStyle(.inline)
-            }.disabled(layout == .apps)
-            AskButton(topic: .cleanup)
+                Button(model.query.location.isEmpty ? "Filters" : "Filters · 1") { showFilters.toggle() }
+                    .buttonStyle(ActionStyle()).accessibilityIdentifier("filters")
+                    .popover(isPresented: $showFilters, arrowEdge: .bottom) {
+                        options.padding(18).frame(width: 290).foregroundStyle(Ink.text).background(Ink.panel)
+                    }
+                PillMenu(label: "Sort by", title: model.query.order.rawValue) {
+                    Picker("Sort by", selection: $model.query.order) {
+                        ForEach(Query.Order.allCases, id: \.self) { order in Text(order.rawValue).tag(order) }
+                    }.pickerStyle(.inline)
+                }.disabled(layout == .apps)
+                AskButton(topic: .cleanup)
+            }
         }.frame(height: 34)
     }
 
-    private func clear() {
-        model.query.location = ""
-        router.search = ""
+    /// The first time erases the words, and the second one goes back to the list.
+    private func leave() {
+        if seeker.remains != nil {
+            seeker.closeTrace()
+        } else if router.search.isEmpty && !seeker.wanted.filtered {
+            finish()
+        } else {
+            router.search = ""
+            seeker.clear()
+        }
     }
+    private func finish() {
+        seeking = false
+        router.search = ""
+        seeker.clear()
+        // The field gives the keyboard back, so that a click on it means a new search.
+        NSApp.keyWindow?.makeFirstResponder(nil)
+    }
+
+    private func clear() { model.query.location = "" }
 
     private var advice: some View {
         let tiers = tiers.isEmpty ? model.tiers : tiers
@@ -430,7 +475,7 @@ struct CleanupView: View {
                     toggle(group)
                 } else {
                     guard let item = focusedItem, item.canSelect else { return .ignored }
-                    model.select(item, model.selected[item.id] == nil)
+                    model.select(item, !model.holds(item))
                 }
                 return .handled
             }
@@ -524,65 +569,32 @@ struct CleanupView: View {
 
     @ViewBuilder private func itemDetail(_ item: Entry) -> some View {
         ItemIcon(item: item, size: 60)
-        name(item.title)
-        risk(item.tier, item.impact)
+        ItemName(item.title)
+        Advice(tier: item.tier, reason: item.impact)
         VStack(spacing: 9) {
-            fact("Size", (item.incomplete ? "≥ " : "") + Fmt.bytes(item.bytes))
-            fact("Changed", Fmt.date(item.date))
-            fact("Found as", item.reasons(model.query.criteria).map(\.title).joined(separator: ", "))
+            DetailLine("Size", (item.incomplete ? "≥ " : "") + Fmt.bytes(item.bytes))
+            DetailLine("Changed", Fmt.date(item.date))
+            DetailLine("Found as", item.reasons(model.query.criteria).map(\.title).joined(separator: ", "))
         }.padding(.vertical, 4)
         if item.kind == .file && !item.cache {
             Button("Preview") { preview = URL(fileURLWithPath: item.path) }.buttonStyle(ActionStyle())
         }
         CheckButton(paths: [item.path])
-        place(item.path)
+        PlaceLink(path: item.path, home: model.home)
     }
 
     @ViewBuilder private func groupDetail(_ group: CacheGroup) -> some View {
         let info = AppInfo.find(group.origin)
         AppIcon(info: info, size: 60)
-        name(info.name)
-        risk(.recommended, "Temporary files. The app may download them again, and your documents stay.")
+        ItemName(info.name)
+        Advice(
+            tier: .recommended, reason: "Temporary files. The app may download them again, and your documents stay.")
         VStack(spacing: 9) {
-            fact("Size", Fmt.bytes(group.tally.bytes))
-            fact("Files", Fmt.count(group.tally.count))
+            DetailLine("Size", Fmt.bytes(group.tally.bytes))
+            DetailLine("Files", Fmt.count(group.tally.count))
         }.padding(.vertical, 4)
         Button("See files") { model.query.origin = group.origin }.buttonStyle(ActionStyle())
-        place((model.scope?.caches ?? "") + "/" + group.origin)
-    }
-
-    /// The advice in blocks, its name and one sentence. Color is never the only sign.
-    private func risk(_ tier: Tier, _ reason: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            TierBadge(tier: tier)
-            Meter(level: tier == .protected ? 0 : tier.rawValue + 1, of: 3, color: tier.color)
-            Text(reason).secondaryText(13).fixedSize(horizontal: false, vertical: true)
-        }.accessibilityElement(children: .combine)
-    }
-
-    private func name(_ text: String) -> some View {
-        // Identifiers have no spaces. They may break after a dot, never in the middle of a word.
-        Text(text.contains(" ") ? text : text.replacingOccurrences(of: ".", with: ".\u{200B}"))
-            .font(Face.display(18)).fixedSize(horizontal: false, vertical: true).accessibilityLabel(text)
-    }
-    /// The path is also the way to the Finder.
-    private func place(_ path: String) -> some View {
-        Button {
-            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-        } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                Image(systemName: "folder").font(.system(size: 11))
-                Text(Fmt.path(path, home: model.home)).font(Face.text(12)).multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }.foregroundStyle(Ink.muted).contentShape(Rectangle())
-        }.buttonStyle(.plain).help("Show in Finder: " + path).accessibilityLabel("Show in Finder, " + path)
-    }
-    private func fact(_ title: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title).secondaryText(12)
-            Spacer(minLength: 8)
-            Text(value).font(Face.text(13, .bold)).monospacedDigit().multilineTextAlignment(.trailing)
-        }.accessibilityElement(children: .combine)
+        PlaceLink(path: (model.scope?.caches ?? "") + "/" + group.origin, home: model.home)
     }
 
     // MARK: Footer
@@ -598,7 +610,9 @@ struct CleanupView: View {
                     .font(count == 0 ? Face.text(14, .medium) : Face.display(20)).monospacedDigit()
                     .foregroundStyle(count == 0 ? Ink.muted : Ink.text)
                     .accessibilityIdentifier("selection-summary")
-                if let notice = model.notice {
+                if model.busy && count > 0 {
+                    Text("The scan has to end before the review").secondaryText(12)
+                } else if let notice = model.notice {
                     Text(notice).font(Face.text(12)).foregroundStyle(Ink.gold)
                 } else if count > 0 {
                     mix
@@ -608,13 +622,13 @@ struct CleanupView: View {
             if count > 0 {
                 Button("Clear") { model.unmarkAll() }.buttonStyle(ActionStyle(quiet: true))
                     .accessibilityIdentifier("clear-selection").transition(.opacity)
-            } else if ready.count > 0 {
+            } else if ready.count > 0 && !seeking {
                 Button("Select recommended · " + Fmt.bytes(ready.bytes)) { recommend() }
                     .buttonStyle(ActionStyle(primary: true)).disabled(marking)
                     .accessibilityIdentifier("select-recommended").transition(.opacity)
             }
             Button("Review cleanup") { modal = model.review() }.buttonStyle(ActionStyle(primary: count > 0))
-                .disabled(count == 0 || marking).accessibilityIdentifier("review-selection")
+                .disabled(count == 0 || marking || model.busy).accessibilityIdentifier("review-selection")
         }.padding(.horizontal, 14).frame(height: 64).card(32)
             .animation(still ? nil : Motion.touch, value: count == 0)
     }

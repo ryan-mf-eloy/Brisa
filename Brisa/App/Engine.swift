@@ -28,7 +28,8 @@ enum MenuValue: String, CaseIterable, Identifiable {
 }
 
 /// The parts of the app that go on living when the window closes. Readings are collected at full pace while something
-/// shows them, slowly while only a number in the menu bar does, and not at all otherwise.
+/// shows them, slowly while only a number in the menu bar does, and not at all otherwise. The alerts have a light pace of
+/// their own, in `AlertWatch`, which goes on with the window closed and stops when they are off.
 @MainActor final class Engine {
     static let shared = Engine()
     let router = Router()
@@ -37,11 +38,16 @@ enum MenuValue: String, CaseIterable, Identifiable {
     let library = LibraryModel()
     let network = NetworkMonitor()
     let permissions = Permissions()
+    let guide: Guide
     let speed: SpeedTest
     let blocker: Blocker
     let guardian = Guardian()
     let talk = Talk()
     let links = Links()
+    let alerts = Alerts()
+    let health: Health
+    let sentinel = Sentinel()
+    let seeker = Seeker()
 
     private enum Pace { case rest, slow, full }
     private var pace = Pace.rest
@@ -49,18 +55,39 @@ enum MenuValue: String, CaseIterable, Identifiable {
     var window = false { didSet { adjust() } }
     var panel = false { didSet { adjust() } }
     var number = false { didSet { adjust() } }
+    /// Brings the window back from anywhere, as from a notification. The views know how.
+    var openMain: () -> Void = {}
 
     private init() {
         var test: String?
         #if DEBUG
             test = ProcessInfo.processInfo.environment["BRISA_TEST_HOME"]
         #endif
+        guide = Guide(permissions: permissions)
         speed = SpeedTest(store: test == nil ? .standard : nil)
         blocker = Blocker(
             plan: test.map {
                 BlockPlan(hosts: $0 + "/hosts", rules: $0 + "/rules", daemon: $0 + "/daemon.plist", live: false)
-            } ?? .system)
+            } ?? .system, probe: test.map { BlockFileProbe(facts: $0 + "/block-facts.json") }, store: test == nil ? .standard : nil)
+        blocker.alarm = { [alerts] title, text in alerts.raise(.block, .warning, title, text) }
+        health = Health(file: test.map { URL(fileURLWithPath: $0 + "/health.json") } ?? Health.place)
+        health.sensor = { [heat] in heat.reading?.typical(.battery) }
+        health.alert = { [alerts] in alerts.raise($0, $1, $2, $3) }
         monitor.visible = false
+        sentinel.guardian = guardian
+        sentinel.raise = { [alerts] level, title, text in alerts.raise(.threat, level, title, text) }
+        alerts.watch?.closed = { [blocker] in blocker.current }
+        alerts.isShowing = { NSApp.isActive && AppDelegate.window?.occlusionState.contains(.visible) == true }
+        alerts.go = { [router] kind, key in
+            router.show(kind, key)
+            Engine.shared.openMain()
+            AppDelegate.dock(true)
+        }
+        if test == nil {
+            seeker.access = { [permissions] in
+                Seeker.Access(everything: permissions.disk == .on, common: permissions.folders == .on)
+            }
+        }
     }
 
     /// The number in the menu bar is a setting, so it follows the settings.
@@ -94,6 +121,10 @@ enum MenuValue: String, CaseIterable, Identifiable {
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Engine.shared.follow()
+        Engine.shared.alerts.start()
+        Engine.shared.health.start()
+        Engine.shared.sentinel.start()
+        Engine.shared.blocker.start()
         // Opened by macOS together with the session: only the menu bar, without a window in the way.
         let event = NSAppleEventManager.shared().currentAppleEvent
         let session = event?.eventID == AEEventID(kAEOpenApplication)
@@ -109,7 +140,10 @@ enum MenuValue: String, CaseIterable, Identifiable {
         #endif
     }
 
-    func applicationWillTerminate(_ notification: Notification) { Engine.shared.guardian.leave() }
+    func applicationWillTerminate(_ notification: Notification) {
+        Engine.shared.guardian.leave()
+        Engine.shared.talk.history.settle()
+    }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         !Preference.staysInMenuBar
@@ -164,6 +198,7 @@ struct Preferences: View {
     @AppStorage(Soundboard.setting) private var sounds = true
     @Environment(Permissions.self) private var permissions
     @Environment(Router.self) private var router
+    @Environment(Talk.self) private var talk
     @Environment(\.openWindow) private var openWindow
     @State private var login = LoginItem()
 
@@ -187,6 +222,8 @@ struct Preferences: View {
             Capsule().fill(Ink.track).frame(height: 1)
             Toggle("Interface sounds", isOn: $sounds)
             Toggle("Temperature in °F", isOn: $fahrenheit)
+            Toggle("Keep conversations with AI", isOn: Bindable(talk.history).keeps).accessibilityIdentifier("keep-conversations")
+            AlertSettings()
             Capsule().fill(Ink.track).frame(height: 1)
             HStack {
                 Text(permissions.missing ? "Some permissions are missing" : "Permissions").secondaryText()

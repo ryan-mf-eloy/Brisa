@@ -27,17 +27,24 @@ The pictures come from the app itself, running on macOS 15.8 and driven by the i
 | Overview | Before and after a search, smallest window and high heat |
 | Processes | List with real data, details of a program that can stop, protected ones and smallest window |
 | Temperature | With real data: summary and sensors on Intel, and a machine without sensors on Apple Silicon. With test data, marked on the screen: search, smallest window in °F and high heat |
+| Health | A battery and a disk with test data, marked on the screen: good, first day, worn and without a battery. The real machine, which has neither. Smallest window |
+| Alerts | The card beside the bell, the list, the empty list, the settings by subject, the dot in the menu bar, the panel with the newest one and a real notification of macOS |
 | Storage | Quick scan, deep scan before starting, scan running, cancelled, failed, explorer, a folder opening and a folder selected |
 | Cleanup | Before a search, each of the four groups, filters, one click on the recommended ones, files of an app, installers, smallest window, cancelled scan and error |
+| Search | The first ideas, results by kind, filters, something chosen, protected results, nothing found, what an app leaves, folders that did not open and smallest window |
 | Confirmation, move and result | Item cleared in the confirmation, a whole folder, items moving, items in the Trash, the question before emptying it and items restored |
-| Security | Before a scan, with the protections of macOS, a threat found, the question before the Trash and smallest window |
-| Network | Connected, without a VPN, in the default and smallest windows. Speed test before, during and after. Block with two entries waiting and one refused. Speed test and Block in the smallest window |
-| Ask AI | Choice of who answers, chat empty and with an answer written for the test, what goes along, connection of one assistant, a question ready for other apps, and all of them in the smallest window |
+| Security | The live protection on, off and without Downloads, something that arrived, a threat found, what opens by itself, the quarantine there and back, the history and smallest window |
+| Network | Connected, without a VPN, in the default and smallest windows. Speed test before, during and after. Block empty, with entries closed, with a time to end, with a browser to reopen, still open and with the proxy of a company. Speed test and Block in the smallest window |
+| Ask AI | Chat empty and with an answer written for the test, who answers and with which model, what goes along, the history with search, the one list of connections, a question ready for other apps, and all of them in the smallest window |
 | Permissions | With full access, as the test machines have |
+| Guide in System Settings | On the real App Management of macOS 15 and 26: the card below and inside the window, the way to the list, the password window left free, the app added and Brisa open again |
 | Menu bar | Panel with the window closed, before and after a search, and the settings |
 
 ## Corrected during this review
 
+- Two lists of connections said different things about the same assistant. There is one now, with the same columns for all.
+- “Blocked” appeared as soon as the list was written. It is now the result of a test.
+- The next step of the overview ignored what was chosen without a scan.
 - Groups without items showed a dash, as if the number was missing. They now say None.
 - Only one of the three assistants had its mark, and the others had a globe.
 - The confirmation named a high risk item without saying what could be lost. The reason is now in its row.

@@ -129,7 +129,7 @@ struct Explorer: View {
                 HStack(spacing: 10) {
                     ItemIcon(item: item, size: 22)
                     Text(item.name).font(Face.text(13, .medium)).lineLimit(1).truncationMode(.middle)
-                    if model.selected[item.id] != nil {
+                    if model.holds(item) {
                         Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(Ink.pink)
                             .accessibilityLabel("Selected for cleanup")
                     }
@@ -148,7 +148,7 @@ struct Explorer: View {
                 if model.canReview {
                     if !item.reasons(model.query.criteria).isEmpty { Button("Open in Cleanup") { review(item) } }
                     Divider()
-                    if model.selected[item.id] != nil {
+                    if model.holds(item) {
                         Button("Take out of the cleanup") { model.pick(item, false) }
                     } else if item.canSelect {
                         Button("Select for cleanup") { model.pick(item, true) }

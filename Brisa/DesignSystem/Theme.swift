@@ -364,6 +364,8 @@ enum PrivacyPane: String {
     case disk = "Privacy_AllFiles"
     case apps = "Privacy_AppBundles"
     case automation = "Privacy_Automation"
+    /// The name in the register of macOS, for the lists that take a dragged app.
+    var register: String? { self == .disk ? "SystemPolicyAllFiles" : self == .apps ? "SystemPolicyAppBundles" : nil }
     func open() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + rawValue) {
             NSWorkspace.shared.open(url)

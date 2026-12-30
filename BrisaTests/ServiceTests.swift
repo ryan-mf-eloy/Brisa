@@ -149,7 +149,7 @@ final class ServiceTests: XCTestCase {
         try f.fm.createSymbolicLink(atPath: f.home + "/shortcut", withDestinationPath: f.folder + "/Tools")
         let guardian = Guardian(home: f.home)
         await guardian.prepare()
-        XCTAssertEqual(guardian.openers.count, 0)
+        XCTAssertEqual(guardian.startup.residents.count, 0)
         guardian.check([f.home + "/shortcut"])
         try await wait { !guardian.busy }
         XCTAssertEqual(guardian.findings.map(\.name), ["Plain"])
@@ -162,11 +162,11 @@ final class ServiceTests: XCTestCase {
             .write(toFile: agents + "/org.test.agent.plist", atomically: true)
         guardian.quick()
         try await wait { !guardian.busy }
-        XCTAssertEqual(guardian.openers.map(\.opener.label), ["org.test.agent"])
+        XCTAssertEqual(guardian.startup.residents.map(\.name), ["org.test.agent"])
         let agent = try XCTUnwrap(guardian.findings.first { $0.name == "org.test.agent" })
         XCTAssertEqual(guardian.last?.found, 1)
         guardian.remove(agent)
-        try await wait { guardian.findings.isEmpty && guardian.openers.isEmpty }
+        try await wait { guardian.findings.isEmpty && guardian.startup.residents.isEmpty }
         XCTAssertEqual(guardian.last?.found, 0, "What was solved is no longer said")
     }
 
@@ -301,7 +301,7 @@ final class ServiceTests: XCTestCase {
             }
             return (200, Data(#"{"output":[{"type":"message","content":[{"text":"Fine.\n[[cleanup]]"}]}]}"#.utf8))
         }
-        XCTAssertFalse(talk.canSend)
+        XCTAssertFalse(talk.answers)
         let refused = await talk.connect(.openai, key: "bad")
         XCTAssertFalse(refused)
         XCTAssertNotNil(talk.problem)
@@ -319,7 +319,7 @@ final class ServiceTests: XCTestCase {
         XCTAssertTrue(String(decoding: try XCTUnwrap(last).body, as: UTF8.self).contains("CPU: 50 °C"))
         talk.forget(.openai)
         XCTAssertNil(vault.read("OpenAI"))
-        XCTAssertFalse(talk.canSend)
+        XCTAssertFalse(talk.answers)
     }
 
     /// The choice of what goes belongs to the conversation, not to the screen.
@@ -349,24 +349,32 @@ final class ServiceTests: XCTestCase {
 
     // MARK: Blocking
 
-    func testBlockerPreparesAppliesAndReverts() async throws {
+    func testBlockerBlocksAndUnblocksInOneStep() async throws {
         let f = try Fixture()
         defer { f.clean() }
-        try "127.0.0.1 localhost\n".write(toFile: f.home + "/hosts", atomically: true, encoding: .utf8)
+        let hosts = "127.0.0.1 localhost\n"
+        try hosts.write(toFile: f.home + "/hosts", atomically: true, encoding: .utf8)
         let plan = BlockPlan(hosts: f.home + "/hosts", rules: f.home + "/rules", daemon: f.home + "/daemon", live: false)
-        let blocker = Blocker(plan: plan)
-        XCTAssertFalse(blocker.add("192.168.1.1", needed: ["192.168.1.1"]))
+        let blocker = Blocker(plan: plan, store: nil)
+        let refused = await blocker.block("192.168.1.1", needed: ["192.168.1.1"])
+        XCTAssertFalse(refused)
         XCTAssertNotNil(blocker.problem)
-        XCTAssertTrue(blocker.add("example.com", needed: []))
-        XCTAssertEqual(blocker.changes, 1)
-        XCTAssertEqual(plan.current(), BlockList(), "Nothing changes before it is applied")
-        await blocker.apply()
+        let half = await blocker.block("example.com, not a site")
+        XCTAssertFalse(half, "One that is not understood stops the others, so that nothing is a surprise")
+        XCTAssertEqual(plan.current(), BlockList())
+        XCTAssertEqual(try String(contentsOfFile: f.home + "/hosts", encoding: .utf8), hosts)
+        let done = await blocker.block("example.com 198.51.100.7")
+        XCTAssertTrue(done)
         XCTAssertNil(blocker.problem)
-        XCTAssertFalse(blocker.changed)
-        XCTAssertEqual(plan.current().sites, ["example.com"])
-        blocker.remove("example.com")
-        blocker.revert()
-        XCTAssertFalse(blocker.changed)
+        XCTAssertEqual(plan.current(), BlockList(sites: ["example.com"], addresses: ["198.51.100.7"]))
+        XCTAssertEqual(blocker.current, plan.current())
+        await blocker.unblock(["example.com"])
+        XCTAssertEqual(plan.current().entries, ["198.51.100.7"])
+        await blocker.unblock(["198.51.100.7"])
+        XCTAssertTrue(blocker.current.isEmpty)
+        XCTAssertNil(blocker.report)
+        XCTAssertEqual(try String(contentsOfFile: f.home + "/hosts", encoding: .utf8), hosts)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: f.home).filter { $0 != "Downloads" }, ["hosts"])
     }
 
     private func wait(_ done: () -> Bool) async throws {

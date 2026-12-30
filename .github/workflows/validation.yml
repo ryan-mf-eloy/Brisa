@@ -22,7 +22,7 @@ jobs:
       matrix:
         machine: [macos-15, macos-15-intel]
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 45
+    timeout-minutes: 85
     steps:
       - uses: actions/checkout@v4
       - run: sw_vers && xcodebuild -version && swift --version && system_profiler SPDisplaysDataType
@@ -30,10 +30,12 @@ jobs:
         run: |
           # A wrong name is not a build error: the icon just disappears from the screen.
           grep -rhoE '(systemName|systemImage|symbol|icon): "[^"]+"|"[a-z0-9]+(\.[a-z0-9]+)+"' Brisa --include='*.swift' \
-            | sed -E 's/^[a-zA-Z]+: //; s/"//g' | grep -vE '^(brisa|hw|com|org)\.' | sort -u > "$RUNNER_TEMP/symbols.txt"
+            | sed -E 's/^[a-zA-Z]+: //; s/"//g' | grep -vE '^(brisa|hw|kern|com|org|ai|company|public)\.|^[0-9.]+$' | sort -u > "$RUNNER_TEMP/symbols.txt"
           printf '%s\n' circle square doc shippingbox externaldrive macwindow gearshape sparkles globe laptopcomputer \
             wifi network exclamationmark checkmark archivebox folder display memorychip bolt fanblades \
-            shield number flame questionmark timer speedometer cpu trash internaldrive xmark >> "$RUNNER_TEMP/symbols.txt"
+            shield number flame questionmark timer speedometer cpu trash internaldrive xmark heart bell \
+            powerplug calendar lock clock nosign app photo film waveform ellipsis \
+            eye lightbulb magnifyingglass plus textformat wind >> "$RUNNER_TEMP/symbols.txt"
           cat > "$RUNNER_TEMP/symbols.swift" <<'END'
           import AppKit
           var missing = [String]()
@@ -45,31 +47,43 @@ jobs:
           END
           swift "$RUNNER_TEMP/symbols.swift" < "$RUNNER_TEMP/symbols.txt"
       - name: Core in Debug and Release
+        if: success() || failure()
         run: |
           set -o pipefail
           core() { swift test --package-path BrisaCore "$@" 2>&1 | grep --line-buffered -E 'error:|failed|Executed|Rules:| [KM]B in '; }
           core
           core -c release -Xswiftc -enable-testing
-      - name: Blocking on the real files of macOS
+      - name: Blocking on the real files, network and browsers of macOS
         if: success() || failure()
+        timeout-minutes: 25
+        env:
+          # The slowest machine leaves two browsers to the other one.
+          BRISA_BROWSERS: ${{ matrix.machine == 'macos-15-intel' && 'firefox safari' || 'chrome edge firefox safari' }}
         run: |
           # The same script the app runs with the password of the administrator, here with sudo, and then undone.
           BRISA_SCRIPTS="$RUNNER_TEMP" swift test --package-path BrisaCore --filter testScriptsForTheSystem
           set -x
           reach() { curl -m 8 -so /dev/null "$1" && echo open || echo closed; }
           cp /etc/hosts "$RUNNER_TEMP/hosts"
-          [ "$(reach https://example.com)$(reach https://1.1.1.1)" = openopen ]
+          # A machine that has just started may still be without a network.
+          for i in 1 2 3 4 5 6; do BEFORE="$(reach https://www.youtube.com)$(reach https://1.1.1.1)"; [ "$BEFORE" = openopen ] && break; sleep 5; done
+          [ "$BEFORE" = openopen ]
           sudo sh "$RUNNER_TEMP/apply.sh"
-          [ "$(reach https://example.com)$(reach https://1.1.1.1)$(reach https://www.apple.com)" = closedclosedopen ]
+          [ "$(reach https://www.youtube.com)$(reach https://1.1.1.1)$(reach https://www.apple.com)" = closedclosedopen ]
           plutil -lint /Library/LaunchDaemons/org.brisa.blocker.plist
           # As after a restart: the firewall is empty and only the saved item loads the list again.
+          sudo launchctl bootout system/org.brisa.blocker
           sudo pfctl -q -a com.apple/org.brisa.blocker -F rules
           [ "$(reach https://1.1.1.1)" = open ]
-          sudo launchctl bootstrap system /Library/LaunchDaemons/org.brisa.blocker.plist; sleep 2
+          sudo launchctl bootstrap system /Library/LaunchDaemons/org.brisa.blocker.plist; sleep 4
           [ "$(reach https://1.1.1.1)" = closed ]
           sudo sh "$RUNNER_TEMP/remove.sh"
-          [ "$(reach https://example.com)$(reach https://1.1.1.1)" = openopen ]
+          [ "$(reach https://www.youtube.com)$(reach https://1.1.1.1)" = openopen ]
           diff /etc/hosts "$RUNNER_TEMP/hosts" && echo "Everything as it was"
+          set +x
+          # The site, its subdomains and its other domains in real browsers: open before, opened after, with secure DNS,
+          # after a restart, taken out, a list of the first version and one that ends by itself.
+          python3 Tools/check_block.py "$RUNNER_TEMP"
       - name: App in Debug
         if: success() || failure()
         timeout-minutes: 10
@@ -89,6 +103,25 @@ jobs:
             -test-timeouts-enabled YES -default-test-execution-time-allowance 60 \
             -maximum-test-execution-time-allowance 120 \
             -only-testing:BrisaTests test | tee app.log | grep --line-buffered -E 'error:|Test Case|Executed|\*\* '
+      - name: Blocking as the app does it
+        if: success() || failure()
+        timeout-minutes: 6
+        run: |
+          set -o pipefail
+          check() {
+            xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' -derivedDataPath DerivedData \
+              "-only-testing:BrisaTests/BlockTests/$1" test-without-building | grep --line-buffered -E 'error:|Test Case|took|\*\* '
+          }
+          # First the app looks at a block made by the script. Then it makes one with Safari open, and undoes it. For this the
+          # administrator of this machine says yes without a window, only for a moment.
+          sudo sh "$RUNNER_TEMP/apply.sh"
+          TEST_RUNNER_BRISA_BLOCKED=1 check testTheRealTestSeesTheRealBlock && SEEN=0 || SEEN=1
+          sudo sh "$RUNNER_TEMP/remove.sh"
+          security authorizationdb read system.privilege.admin > "$RUNNER_TEMP/right.plist"
+          sudo security authorizationdb write system.privilege.admin allow
+          TEST_RUNNER_BRISA_REAL=1 check testTheWholeWayWithSafariOpen && WHOLE=0 || WHOLE=1
+          sudo security authorizationdb write system.privilege.admin < "$RUNNER_TEMP/right.plist"
+          [ $SEEN$WHOLE = 00 ]
       - name: The Finder moves one file and gives it back
         if: success() || failure()
         timeout-minutes: 3
@@ -109,9 +142,18 @@ jobs:
           path: app.log
       - name: Interface
         if: success() || failure()
-        timeout-minutes: 25
+        timeout-minutes: 45
         run: |
           set -o pipefail
+          # Adding an app to a list of macOS needs a password. This administrator exists only on this machine.
+          SECRET=$(uuidgen); echo "::add-mask::$SECRET"
+          sudo sysadminctl -addUser brisatest -password "$SECRET" -admin
+          dscl . -authonly brisatest "$SECRET"
+          export TEST_RUNNER_BRISA_ADMIN="brisatest:$SECRET"
+          # What works now, because a busy machine loses clicks and letters.
+          ps -Ao %cpu=,comm= -r | head -8 || true
+          # Two ways to open Brisa again: the button of macOS on one machine, and the one of the card on the other.
+          [ "${{ matrix.machine }}" = macos-15 ] && export TEST_RUNNER_BRISA_LATER=1
           xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' \
             -derivedDataPath DerivedData -resultBundlePath Interface.xcresult \
             -only-testing:BrisaUITests test | tee interface.log | grep --line-buffered -E 'error:|Test Case|Executed|\*\* '
@@ -147,14 +189,17 @@ jobs:
             '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
             '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
             '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"top_processes","arguments":{"sort":"memory"}}}' \
+            '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"recent_alerts"}}' \
             | DerivedData/Build/Products/Release/Brisa.app/Contents/MacOS/Brisa mcp > mcp.jsonl
           cut -c1-300 mcp.jsonl
           python3 -c "
           import json
           lines = [json.loads(line) for line in open('mcp.jsonl')]
-          assert [line['id'] for line in lines] == [1, 2, 3], lines
-          assert len(lines[1]['result']['tools']) == 5
+          assert [line['id'] for line in lines] == [1, 2, 3, 4], lines
+          names = [tool['name'] for tool in lines[1]['result']['tools']]
+          assert names == ['mac_overview', 'top_processes', 'temperature', 'health', 'network', 'security', 'recent_alerts'], names
           assert 'Highest memory' in lines[2]['result']['content'][0]['text']
+          assert lines[3]['result']['isError'] is False
           print('The assistant bridge answers')"
       - name: App in Release opens and stays open
         if: success() || failure()

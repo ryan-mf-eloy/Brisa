@@ -67,23 +67,28 @@ public enum Tier: Int, Sendable, CaseIterable, Identifiable {
 public enum Care: Int, Sendable, CaseIterable {
     case none
     // Stays, whatever the person asks.
-    case unread, system, others, closed, account, brisa, contains
+    case unread, system, tools, others, closed, account, brisa, contains, part, link, away, cloud
     // Can go, with a warning.
     case open, used, apple, unknown, secret, partial, project, hidden, synced, shared, support, admin, library, folder
 
-    public var blocks: Bool { (Care.unread.rawValue...Care.contains.rawValue).contains(rawValue) }
+    public var blocks: Bool { (Care.unread.rawValue...Care.cloud.rawValue).contains(rawValue) }
 
     /// One sentence for the person.
-    var text: String {
+    public var text: String {
         switch self {
         case .none: ""
         case .unread: "Not fully read, so it stays. Give Brisa more access and scan again."
         case .system: "macOS needs it or keeps it locked."
+        case .tools: "Outside your folders, where macOS and other programs keep what they need."
         case .others: "It belongs to another user or to the administrator."
         case .closed: "Its folder does not let anything out. Choose the folder itself."
         case .account: "Part of your account. Apps or passwords would stop working."
         case .brisa: "It is part of Brisa."
         case .contains: "Something inside has to stay. Open it and choose item by item."
+        case .part: "Part of an app or of a package. Choose the whole thing."
+        case .link: "A link to another place. Brisa leaves links alone."
+        case .away: "On another disk. Brisa only cleans the disk of this Mac."
+        case .cloud: "In a cloud folder. Remove it in the Finder, because it also leaves your other devices."
         case .open: "The app is open. Brisa asks it to quit first."
         case .used: "A program that runs in the background uses it. It may work slower or download it again."
         case .apple: "Cache of macOS or of an Apple app. It is created again, and may be slower for a while."
@@ -124,16 +129,31 @@ public struct Entry: Identifiable, Sendable, Equatable {
     /// First folder below the cache root, usually the bundle identifier of the owner.
     public let origin: String
     let device, inode, modified, changed, owner, links: Int64
+    /// When a search read it, in nanoseconds. Zero for what a scan found, which has the time of the scan.
+    var seen: Int64 = 0
+    /// Known only from the outside: nothing inside was read yet, so its size is missing and it cannot go.
+    public internal(set) var glance = false
+    /// The last change of a file inside a folder that a search read, in nanoseconds. The folder itself only changes when
+    /// something enters or leaves it.
+    var newest: Int64 = 0
+    /// Found by its name, and not by a scan.
+    public var searched: Bool { seen > 0 }
     public var name: String { path == "/" ? "Macintosh • /" : (path as NSString).lastPathComponent }
-    public var date: Date? { modified > 0 ? Date(timeIntervalSince1970: Double(modified) / 1e9) : nil }
+    public var date: Date? {
+        // The files of an app have the dates of who made it, and its folder has the date it arrived.
+        let last = kind != .application && newest > 0 ? newest : modified
+        return last > 0 ? Date(timeIntervalSince1970: Double(last) / 1e9) : nil
+    }
     public var type: String {
         let ext = (path as NSString).pathExtension
         return kind == .file && !ext.isEmpty ? ext.uppercased() : kind.label
     }
     /// The size of an app may be partly hidden and it still goes as one thing. A folder may hide something that stays.
-    public var canSelect: Bool { risk != .protected && (!incomplete || kind == .application) }
+    public var canSelect: Bool { mayGo && !glance }
+    /// Whether the rules let it go. What is inside a folder may still say no.
+    public var mayGo: Bool { risk != .protected && (!incomplete || kind == .application) }
     public var tier: Tier {
-        if !canSelect { return .protected }
+        if !mayGo { return .protected }
         if cache { return care == .none ? .recommended : .check }
         // A sensitive or shared item is never just a leftover, even when it is empty.
         return (installer || empty || care == .partial) && [.none, .partial].contains(care) ? .check : .high
@@ -263,6 +283,11 @@ public struct Scope: Sendable {
         path == root || path.hasPrefix(root == "/" ? "/" : root + "/")
     }
     public func includes(_ path: String) -> Bool { roots.contains(where: { Self.inside(path, $0) }) }
+    /// Folders that another service fills. What is in them may not be on this Mac.
+    func cloud(_ path: String) -> Bool {
+        path.hasSuffix(".icloud") || Self.inside(path, home + "/Library/CloudStorage")
+            || Self.inside(path, home + "/Library/Mobile Documents")
+    }
 }
 
 /// The rule that decides what may leave. It keeps what the Mac, the account or another person needs. Everything else is
@@ -294,7 +319,9 @@ public enum CleanupPolicy {
     /// Names Apple uses in Application Support without its prefix.
     static let appleSupport: Set<String> = [
         "addressbook", "callhistorydb", "callhistorytransactions", "clouddocs", "crashreporter", "dock", "facetime",
-        "icloud", "knowledge", "networkserviceproxy", "syncservices", "accounts", "biome", "fileprovider",
+        "icloud", "knowledge", "networkserviceproxy", "syncservices", "accounts", "biome", "fileprovider", "animoji",
+        "contactsd", "controlcenter", "diskimages", "homeenergyd", "icdd", "identityservicesd", "locationaccessstored",
+        "spotlight",
     ]
 
     static func judge(
@@ -322,7 +349,7 @@ public enum CleanupPolicy {
         }
         guard path.hasPrefix(scope.home + "/") else {
             // Extras beside an app, as manuals and samples. Outside, the disk belongs to macOS and to installed tools.
-            guard applications else { return .system }
+            guard applications else { return outside(path, scope.home) }
             return mine && writable ? (kind == .directory && !empty ? .folder : .none) : .others
         }
         guard mine else { return .others }
@@ -331,17 +358,19 @@ public enum CleanupPolicy {
         if parts.count == 1 && standard.contains(parts[0]) { return .account }
         if parts[0] == ".trash" { return .system }
         if parts[0] == "library" {
-            guard parts.count >= 3, open.contains(parts[1]) else { return .account }
+            guard parts.count >= 3 else { return .account }
+            guard open.contains(parts[1]) else { return Leftovers.care(parts) }
             let owner = parts[2]
-            if owner.hasPrefix("org.brisa.") { return .brisa }
+            // The quarantine, what the person trusts and the record of health are in the second one.
+            if owner.hasPrefix("org.brisa.") || (owner == "brisa" && parts[1] == "application support") { return .brisa }
             switch parts[1] {
             case "caches":
                 if kind == .directory && !empty { return .folder }
-                if owner.hasPrefix("com.apple.") { return .apple }
+                if Leftovers.isSystem(owner) { return .apple }
                 let private_ = ["cookies", "login data", "history", "bookmarks", "preferences"].contains(name)
                 return owner.contains(".") && parts.count >= 4 && !private_ ? .none : .unknown
             case "application support":
-                return owner.hasPrefix("com.apple.") || appleSupport.contains(owner) ? .account : .support
+                return Leftovers.isSystem(owner) || appleSupport.contains(owner) ? .account : .support
             default: return kind == .directory && !empty ? .folder : .none
             }
         }
@@ -355,5 +384,13 @@ public enum CleanupPolicy {
         if kind == .package && libraries.contains(ext) { return .library }
         if kind == .package || (kind == .directory && !empty) { return .folder }
         return .none
+    }
+
+    /// What is outside the personal folder stays, and this says whose it is.
+    private static func outside(_ path: String, _ home: String) -> Care {
+        if Scope.inside(home, path) { return path == home ? .account : .system }
+        if path.hasPrefix("/Users/") { return .others }
+        let shared = ["/usr/local", "/opt", "/Library", "/private"].contains { Scope.inside(path, $0) }
+        return shared && !Scope.inside(path, "/Library/Apple") ? .tools : .system
     }
 }

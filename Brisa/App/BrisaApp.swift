@@ -6,6 +6,7 @@ enum Destination: String, CaseIterable, Identifiable {
     case overview = "Overview"
     case processes = "Processes"
     case temperature = "Temperature"
+    case health = "Health"
     case storage = "Storage"
     case cleanup = "Cleanup"
     case security = "Security"
@@ -17,6 +18,7 @@ enum Destination: String, CaseIterable, Identifiable {
         case .overview: "square.grid.2x2"
         case .processes: "cpu"
         case .temperature: "thermometer.medium"
+        case .health: "heart"
         case .storage: "internaldrive"
         case .cleanup: "trash"
         case .security: "shield"
@@ -31,11 +33,9 @@ enum Destination: String, CaseIterable, Identifiable {
     var search = ""
     var processByCPU = false
     var everySensor = false
-    /// What the assistant opens with, when another screen sends the person there.
-    var topic = Topic.slow
-    var question: String?
     var assistantPane = AssistantPane.chat
     var networkPane = NetworkPane.status
+    var securityPane = SecurityPane.protection
     /// The sheet with what Brisa may do on this Mac.
     var permissions = false
     var previous: [Destination] = []
@@ -48,13 +48,13 @@ enum Destination: String, CaseIterable, Identifiable {
             search = ""
         }
     }
+    /// A question about another screen starts a conversation of its own. The one before waits in the history. With nobody
+    /// to answer here, the same question can go to the app the person already uses.
     func ask(_ topic: Topic, question: String? = nil) {
-        self.topic = topic
-        self.question = question
         let talk = Engine.shared.talk
-        // Without a provider for the chat, the question goes to the app or the site of the assistant.
-        assistantPane = talk.provider == nil ? .share : .chat
+        if talk.history.keeps { talk.startNew() }
         talk.draft = question ?? topic.question
+        assistantPane = .chat
         go(.assistant)
     }
     func show(_ pane: NetworkPane) {
@@ -105,10 +105,11 @@ struct BrisaApp: App {
                 Button("Find") {
                     // Screens without a list send the search to the processes.
                     let searchable =
-                        router.current == .processes || (router.current == .cleanup && library.canReview)
+                        router.current == .processes || (router.current == .cleanup && !library.cleaning)
                         || (router.current == .storage && library.hasResults)
                         || (router.current == .temperature && router.everySensor && heat.main != nil)
-                    if !searchable { router.go(.processes) }
+                    let conversations = router.current == .assistant && !Engine.shared.talk.history.list.isEmpty
+                    if conversations { router.assistantPane = .chat } else if !searchable { router.go(.processes) }
                     router.finding = true
                 }.keyboardShortcut("f")
                 Button("Refresh Readings") {
@@ -140,8 +141,10 @@ private struct Surroundings: ViewModifier {
         content
             .environment(Engine.shared.router).environment(Engine.shared.monitor)
             .environment(Engine.shared.library).environment(Engine.shared.heat).environment(Engine.shared.network)
-            .environment(Engine.shared.permissions).environment(Engine.shared.speed).environment(Engine.shared.blocker)
+            .environment(Engine.shared.permissions).environment(Engine.shared.guide).environment(Engine.shared.speed).environment(Engine.shared.blocker)
             .environment(Engine.shared.guardian).environment(Engine.shared.talk).environment(Engine.shared.links)
+            .environment(Engine.shared.alerts).environment(Engine.shared.health).environment(Engine.shared.sentinel)
+            .environment(Engine.shared.seeker)
             .environment(\.locale, Fmt.locale).font(Face.text()).modifier(MotionSetting())
             .preferredColorScheme(.dark)
     }
@@ -154,6 +157,7 @@ private struct Shell: View {
     @Environment(HeatMonitor.self) private var heat
     @Environment(Guardian.self) private var guardian
     @Environment(\.still) private var still
+    @Environment(\.openWindow) private var openWindow
     @State private var settings = false
 
     /// Screens that need to know what is running.
@@ -167,6 +171,7 @@ private struct Shell: View {
                 case .overview: Dashboard()
                 case .processes: ProcessView()
                 case .temperature: TemperatureView()
+                case .health: HealthView()
                 case .storage: StorageView()
                 case .cleanup: CleanupView()
                 case .security: SecurityView()
@@ -176,7 +181,9 @@ private struct Shell: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .entrance().id(router.current)
         }
-        .background(Ink.background).foregroundStyle(Ink.text).tint(Ink.pink)
+        .background(Ink.background)
+        .overlay(alignment: .bottomLeading) { AlertToast().padding(.leading, 86).padding(.bottom, 16) }
+        .foregroundStyle(Ink.text).tint(Ink.pink)
         .modifier(Feedback()).modifier(WorkFeedback())
         .modifier(PermissionSheet())
         .task(id: monitor.visible && listsProcesses) {
@@ -194,6 +201,7 @@ private struct Shell: View {
             AppDelegate.dock(false)
         }
         .onAppear {
+            Engine.shared.openMain = { [openWindow] in openWindow(id: "main") }
             Engine.shared.window = true
             AppDelegate.dock(true)
         }
@@ -215,6 +223,7 @@ private struct Shell: View {
             }
             Spacer()
             activity.padding(.bottom, 4)
+            AlertBell()
             Button {
                 settings.toggle()
             } label: {
@@ -280,10 +289,14 @@ private struct Feedback: ViewModifier {
             }
             .onChange(of: library.selected.count) { old, new in
                 // The selection also empties when a scan or a cleanup begins. Only the person's own marks sound.
-                if library.canReview { board.tap(new > old ? .mark : .unmark) }
+                let own = library.canReview || (!library.busy && !library.cleaning && library.report.isEmpty)
+                if own { board.tap(new > old ? .mark : .unmark) }
             }
             .onChange(of: heat.reading?.state) { old, new in
-                if let new, new >= .serious, new > (old ?? .nominal) { board.play(.notice) }
+                // With alerts on, the alert has the sound.
+                if let new, new >= .serious, new > (old ?? .nominal), !Engine.shared.alerts.hears(.performance) {
+                    board.play(.notice)
+                }
             }
     }
 }
@@ -309,7 +322,7 @@ private struct NavItem: View {
     let screen: Destination
     let active: Bool
     let choose: () -> Void
-    static let step: CGFloat = 56
+    static let step: CGFloat = 52
     @State private var hovering = false
     @Environment(\.still) private var still
     var body: some View {

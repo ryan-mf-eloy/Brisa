@@ -1,6 +1,7 @@
 import AppKit
 import BrisaCore
 import Observation
+import Security
 import os
 
 /// Runs a program of the system and waits for its answer. Arguments go one by one, never through a shell.
@@ -197,13 +198,22 @@ enum Administrator {
 
 /// What Brisa may do on this Mac, as macOS tells it. Nothing here opens a question by itself.
 @MainActor @Observable final class Permissions {
-    enum State { case on, off, ask }
+    enum State {
+        case on, off, ask
+        /// Allowed, but for another build of Brisa. macOS keeps the signature together with the answer.
+        case old
+    }
     static let seen = "permissionsSeen"
     /// The person knows and does not want to be reminded.
     static let quiet = "permissionsQuiet"
     private(set) var disk = State.off
     private(set) var finder = State.ask
     private(set) var folders = State.ask
+    /// Nil while macOS does not tell.
+    private(set) var apps: State?
+    /// Notifications of macOS, for the alerts.
+    private(set) var notices = State.ask
+    private(set) var askingNotices = false
     private(set) var asking = false
     private let isolated: Bool
 
@@ -222,8 +232,11 @@ enum Administrator {
     var first: Bool { !isolated && missing && !UserDefaults.standard.bool(forKey: Self.seen) }
 
     func refresh() async {
-        let (disk, finder) = await Task.detached(priority: .utility) { (Self.readsEverything(), Self.finder(ask: false)) }.value
+        let (disk, finder, apps) = await Task.detached(priority: .utility) {
+            (Self.readsEverything(), Self.finder(ask: false), Self.managesApps())
+        }.value
         self.disk = disk ? .on : .off
+        self.apps = apps
         self.finder = finder
         if disk {
             folders = .on
@@ -231,6 +244,20 @@ enum Administrator {
             // Already decided once, so reading again asks nothing and shows a change made in System Settings.
             folders = await Self.readsFolders() ? .on : .off
         }
+        await refreshNotices()
+    }
+
+    /// While its question is open, macOS already answers "no", and that is not the answer of the person.
+    func refreshNotices() async {
+        let state = await Notices.state()
+        if !askingNotices { notices = state }
+    }
+    func askNotices() async {
+        guard !askingNotices else { return }
+        if notices == .off { return Notices.openSettings() }
+        askingNotices = true
+        notices = await Notices.ask()
+        askingNotices = false
     }
 
     private nonisolated static func readsFolders() async -> Bool {
@@ -249,6 +276,36 @@ enum Administrator {
         guard handle >= 0 else { return false }
         close(handle)
         return true
+    }
+
+    /// What the lists that take a dragged app say about this one.
+    func state(of pane: PrivacyPane) -> State? { pane == .disk ? disk : pane == .apps ? apps : nil }
+
+    /// There is no question for this one that shows nothing to the person. The register tells, to apps with full access.
+    private nonisolated static func managesApps() -> State? {
+        guard let app = Bundle.main.bundleIdentifier else { return nil }
+        let file = "/Library/Application Support/com.apple.TCC/TCC.db"
+        var answer: State?
+        for path in [file, FileManager.default.homeDirectoryForCurrentUser.path + file] {
+            do {
+                guard let entry = try Register.entry("kTCCServiceSystemPolicyAppBundles", app: app, at: path) else {
+                    answer = answer ?? .ask
+                    continue
+                }
+                guard entry.allowed else { return .off }
+                return entry.signature.map(isThisApp) ?? true ? .on : .old
+            } catch { continue }
+        }
+        return answer
+    }
+
+    private nonisolated static func isThisApp(_ signature: Data) -> Bool {
+        var rule: SecRequirement?
+        var code: SecCode?
+        guard SecRequirementCreateWithData(signature as CFData, [], &rule) == errSecSuccess, let rule,
+            SecCodeCopySelf([], &code) == errSecSuccess, let code
+        else { return false }
+        return SecCodeCheckValidity(code, [], rule) == errSecSuccess
     }
 
     nonisolated static func finder(ask: Bool) -> State {

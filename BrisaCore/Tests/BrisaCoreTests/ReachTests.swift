@@ -66,13 +66,16 @@ final class ReachTests: XCTestCase {
         XCTAssertEqual(text.components(separatedBy: BlockPlan.begin).count, 2)
         let daemon = try XCTUnwrap(f.fm.contents(atPath: f.home + "/daemon.plist"))
         let property = try PropertyListSerialization.propertyList(from: daemon, format: nil) as? [String: Any]
-        XCTAssertEqual((property?["ProgramArguments"] as? [String])?.last, f.home + "/rules")
+        XCTAssertEqual(property?["ProgramArguments"] as? [String], [f.home + "/org.brisa.blocker/Brisa", "keep"])
+        XCTAssertEqual(try String(contentsOfFile: hosts + ".before-brisa", encoding: .utf8), original)
         XCTAssertEqual(try run(BlockList(sites: ["other.org"])), 0)
         XCTAssertEqual(plan.current(), BlockList(sites: ["other.org"]))
         XCTAssertFalse(f.fm.fileExists(atPath: f.home + "/rules"))
         XCTAssertEqual(try run(BlockList()), 0)
-        XCTAssertEqual(try String(contentsOfFile: hosts, encoding: .utf8), original + "\n")
-        XCTAssertEqual(try String(contentsOfFile: hosts + ".before-brisa", encoding: .utf8), original)
+        XCTAssertEqual(try String(contentsOfFile: hosts, encoding: .utf8), original, "Letter by letter")
+        for left in ["hosts.before-brisa", "daemon.plist", "org.brisa.blocker"] {
+            XCTAssertFalse(f.fm.fileExists(atPath: f.home + "/" + left), left)
+        }
         // Windows line endings and a byte that is not text, as other tools leave them.
         var odd = Data("127.0.0.1 localhost\r\n# caf".utf8)
         odd.append(contentsOf: [0xE9, 13, 10])
@@ -86,14 +89,6 @@ final class ReachTests: XCTestCase {
         try broken.write(toFile: hosts, atomically: true, encoding: .utf8)
         XCTAssertEqual(try run(BlockList()), 3)
         XCTAssertEqual(try String(contentsOfFile: hosts, encoding: .utf8), broken)
-    }
-
-    /// Writes the scripts for the validation, which runs them on a disposable machine.
-    func testScriptsForTheSystem() throws {
-        guard let folder = ProcessInfo.processInfo.environment["BRISA_SCRIPTS"] else { throw XCTSkip("Only in the validation") }
-        let list = BlockList(sites: ["example.com"], addresses: ["1.1.1.1"])
-        try BlockPlan.system.script(list).write(toFile: folder + "/apply.sh", atomically: true, encoding: .utf8)
-        try BlockPlan.system.script(BlockList()).write(toFile: folder + "/remove.sh", atomically: true, encoding: .utf8)
     }
 
     // MARK: Assistants
@@ -144,7 +139,9 @@ final class ReachTests: XCTestCase {
     func testRequestsOfEachProvider() throws {
         let messages = [ChatMessage(mine: true, text: "Hot?"), ChatMessage(mine: false, text: "No."), ChatMessage(mine: true, text: "Sure?")]
         func body(_ provider: ChatProvider, _ model: String) throws -> (Chat.Request, [String: Any]) {
-            let request = try Chat.request(provider, key: " key-1\n", model: model, instructions: "Rules", messages: messages)
+            let request = try Chat.request(
+                provider, key: " key-1\n", model: model, effort: provider == .claude && model.contains("-5-") ? .low : nil,
+                instructions: "Rules", messages: messages)
             return (request, try XCTUnwrap(JSONSerialization.jsonObject(with: request.body) as? [String: Any]))
         }
         let (claude, first) = try body(.claude, "claude-family-5-9")
@@ -152,6 +149,7 @@ final class ReachTests: XCTestCase {
         XCTAssertNil(claude.headers["authorization"])
         XCTAssertEqual(first["system"] as? String, "Rules")
         XCTAssertEqual(first["fallbacks"] as? String, "default")
+        XCTAssertEqual((first["output_config"] as? [String: String])?["effort"], "low")
         XCTAssertEqual((first["messages"] as? [[String: String]])?.map { $0["role"] }, ["user", "assistant", "user"])
         let (old, second) = try body(.claude, "claude-family-4-9")
         XCTAssertNil(old.headers["anthropic-beta"])
@@ -162,6 +160,12 @@ final class ReachTests: XCTestCase {
         XCTAssertEqual(third["store"] as? Bool, false)
         let (gemini, fourth) = try body(.gemini, "m")
         XCTAssertEqual(gemini.url.host, "generativelanguage.googleapis.com")
+        XCTAssertEqual(gemini.headers["authorization"], "Bearer key-1")
+        // The list of models of Google reads a key only in another header.
+        let catalog = try Chat.catalog(.gemini, key: "key-1")
+        XCTAssertEqual(catalog.headers["x-goog-api-key"], "key-1")
+        XCTAssertNil(catalog.headers["authorization"])
+        XCTAssertEqual(try Chat.catalog(.openai, key: "key-1").headers, ["authorization": "Bearer key-1"])
         XCTAssertEqual((fourth["messages"] as? [[String: String]])?.first?["role"], "system")
         XCTAssertThrowsError(try Chat.request(.claude, key: "a b", model: "m", instructions: "", messages: messages))
         XCTAssertThrowsError(try Chat.request(.claude, key: "", model: "m", instructions: "", messages: messages))
@@ -200,12 +204,13 @@ final class ReachTests: XCTestCase {
 
     func testModelsComeFromTheAccount() throws {
         let claude = #"{"data":[{"id":"claude-sonnet-9"},{"id":"claude-opus-9"},{"id":"claude-opus-8"}]}"#
-        XCTAssertEqual(try Chat.models(.claude, status: 200, data: Data(claude.utf8)).first, "claude-opus-9")
+        XCTAssertEqual(try Chat.models(.claude, status: 200, data: Data(claude.utf8)).first.id, "claude-opus-9")
         let openai = #"{"data":[{"id":"gpt-8","created":1},{"id":"gpt-9","created":2},{"id":"gpt-9-2026-11-02","created":3},{"id":"gpt-image-9","created":3},{"id":"whisper","created":4}]}"#
         let list = try Chat.models(.openai, status: 200, data: Data(openai.utf8))
-        XCTAssertEqual(list.all, ["gpt-9", "gpt-8"])
+        XCTAssertEqual(list.all.map(\.id), ["gpt-9", "gpt-8"])
+        XCTAssertEqual(list.first.name, "GPT-9")
         let gemini = #"{"data":[{"id":"models/gemini-8-flash"},{"id":"models/gemini-9-flash"},{"id":"models/gemini-9-flash-lite"},{"id":"models/text-embedding"}]}"#
-        XCTAssertEqual(try Chat.models(.gemini, status: 200, data: Data(gemini.utf8)).first, "gemini-9-flash")
+        XCTAssertEqual(try Chat.models(.gemini, status: 200, data: Data(gemini.utf8)).first.id, "gemini-9-flash")
         XCTAssertThrowsError(try Chat.models(.claude, status: 401, data: Data()))
         XCTAssertThrowsError(try Chat.models(.openai, status: 200, data: Data()))
         XCTAssertEqual(try Chat.catalog(.claude, key: "k").headers["x-api-key"], "k")
@@ -242,7 +247,7 @@ final class ReachTests: XCTestCase {
         XCTAssertThrowsError(try Chat.codexAnswer("", errors: "Error: unexpected argument '--x' found")) {
             XCTAssertEqual(($0 as? Chat.Failure)?.text, "Codex stopped. unexpected argument '--x' found")
         }
-        XCTAssertTrue(Chat.codexArguments.contains("read-only"))
+        XCTAssertTrue(Chat.codexArguments().contains("read-only"))
         XCTAssertTrue(Chat.transcript("Rules", [ChatMessage(mine: true, text: "Hi")]).hasSuffix("Person: Hi"))
     }
 
