@@ -36,7 +36,7 @@ jobs:
           APP=DerivedData/Build/Products/Debug/Brisa.app
           /usr/libexec/PlistBuddy -c "Add :BrisaBuild string 2" $APP/Contents/Info.plist
           codesign -f -s - --preserve-metadata=entitlements,flags,identifier $APP; codesign -d --verbose=4 $APP 2>&1 | grep CDHash=
-          bash stage.sh rebuilt testTheListOfMacOSTakesTheApp
+          TEST_RUNNER_BRISA_LATER=1 bash stage.sh rebuilt testTheListOfMacOSTakesTheApp
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: 'look-${{ matrix.machine }}', path: look }

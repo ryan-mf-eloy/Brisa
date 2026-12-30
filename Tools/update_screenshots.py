@@ -7,6 +7,9 @@ Download the artifact `screenshots-macos-15-intel` of a Validation run, unzip it
 
 The names on the left are the files in `docs/images`. The names on the right are the pictures in
 `BrisaUITests/CleanupFlowTests.swift`. A picture that is missing stops the script before anything is copied.
+
+`guide.gif` is not one of them. It is a part of a recording of the screen of a test machine, made with
+`screencapture -v` during `testGuideStaysBesideSystemSettings`.
 """
 import json
 import shutil

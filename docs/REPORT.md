@@ -93,13 +93,14 @@ The rules are in the [visual language](DESIGN_SYSTEM.md).
 | Debug and Release builds of the app | macOS 15.8, Xcode 16.4 | Approved. The original version did not build |
 | Release app open for 20 seconds | macOS 15.8 | Stays open |
 | App, real Trash, asking an open app to quit, metrics and network against the system, stopping programs, sensors, assistant tools, malware rules of the machine, archives, installers and disk images, signatures, a real browser without false alarms, Keychain, connection, chat, blocking, fonts, sounds and gauge geometry | macOS 15.8 | 75 tests, 0 failures |
-| Interface with motion on: screens, temperature, cleanup, undo, keyboard, assistant, choosing a folder, malware scan, blocking, connection, chat, speed test, permissions, menu bar without the window, cancellation and error | macOS 15.8 | 11 tests, 0 failures |
+| Interface with motion on: screens, temperature, cleanup, undo, keyboard, assistant, choosing a folder, malware scan, blocking, connection, chat, speed test, permissions, guide in System Settings, menu bar without the window, cancellation and error | macOS 15.8 | 13 tests, 0 failures |
+| Brisa dragged into App Management, the password, Quit & Reopen and the permission shown as allowed, also after another build | macOS 15.8 | Approved |
 | Blocking a site and an address on the real files, loading the list again and undoing it | macOS 15.8 | Both stop answering, the rest works, and the files end as they were |
 | Rules of XProtect 5287 | macOS 15.8 | 222 rules used and 5 left out. A program of 1.3 MB in 9 to 16 ms, and no false alarm in the programs of macOS or in Firefox: 446 MB in 19 s on Apple Silicon and 53 s on Intel |
 | The Finder moves a file with the script of the app and gives it back | macOS 15.8 | Approved |
 | Release app opened as an assistant tool | macOS 15.8 | Answers the messages of the protocol |
-| Core in Debug and Release | macOS 15.8 | 78 tests in each, 0 failures |
-| Core in Debug | Ubuntu 24.04, Swift 6 | 78 tests, 0 failures. Two of them only run in the validation |
+| Core in Debug and Release | macOS 15.8 | 82 tests in each, 0 failures |
+| Core in Debug | Ubuntu 24.04, Swift 6 | 82 tests, 0 failures. Two of them only run in the validation |
 | Assistants open the Release app | macOS 15.8 | Claude Code 2.1 and Gemini CLI 0.74 say that Brisa is connected. Codex 0.180 lists it |
 | Malware engine against YARA 4.5.4, with 558 random rules on 480 random files | Ubuntu 24.04 | The same answer in every file |
 | Scan of 302 thousand synthetic items | Ubuntu 24.04 | 13 s to read. Each query in up to 0.35 s |
@@ -130,7 +131,7 @@ The screens are in the [visual review](VISUAL_REVIEW.md). Every cleanup test use
 - Emptying the Trash and removing an app of the administrator through the Finder. The Finder moved a test file with the same script and gave it back. Emptying was never run, because no test erases the Trash.
 - Real malware. The rules were tested with samples written for the test and the EICAR file, and with programs of macOS, which gave no false alarm. ClamAV 1.5 was tried on Linux, with a signature made for the test.
 - Opening at login, and energy use after hours in the menu bar.
-- macOS permission requests, both allowed and denied. If Brisa is built again without a developer identity, macOS may treat it as another app and ask once more.
+- macOS permission requests for folders and the Finder, both allowed and denied. The guide was followed to the end in App Management. Full Disk Access uses the same list and took the dragged app, but the test machines read everything already, so the effect of the permission was not seen. If Brisa is built again without a developer identity, macOS may treat it as another app and ask once more.
 - Reading and restoring from the Trash without Full Disk Access.
 - iCloud Drive items, above all those available only in the cloud.
 - macOS 14.

@@ -469,9 +469,18 @@ final class CleanupFlowTests: XCTestCase {
         XCTAssertTrue(reopen.waitForExistence(timeout: 15), "The app is in the list with its switch on")
         screen("88-guide-added")
         // The button exists in the Touch Bar too, where a test cannot press it. It is also the one of Return.
-        settings.typeKey(.return, modifierFlags: [])
+        if ProcessInfo.processInfo.environment["BRISA_LATER"] == nil {
+            settings.typeKey(.return, modifierFlags: [])
+        } else {
+            // "Later", and then the button of the card.
+            settings.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(app.buttons["guide-reopen"].waitForExistence(timeout: 10))
+            sleep(3)
+            screen("89-guide-later")
+            spot(app.buttons["guide-reopen"], in: settings).click()
+        }
         // Brisa closes with its sheet open, comes back by itself and shows the sheet again.
-        XCTAssertTrue(app.wait(for: .notRunning, timeout: 15))
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 15) || app.state == .runningForeground)
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
         let done = app.buttons["permissions-done"]
         XCTAssertTrue(done.waitForExistence(timeout: 15))

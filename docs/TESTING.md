@@ -20,7 +20,7 @@ To refresh the pictures of the README after a change in the interface, download 
 
 The virtual Intel machine reports the sensors of the Mac that hosts it, and the Apple Silicon one reports none. Pictures `08` and `09` show what each one reported. Pictures `30` to `35` use values made up by the test, through `BRISA_TEST_SENSORS`, accepted only in Debug, and the screen shows Test data. The answer in picture `74` was written for the test, through `BRISA_TEST_CHAT`, with the same label. The threat in picture `61` is the EICAR file, harmless and made to check scanners.
 
-The workflow also runs the script of Block on the real files of a disposable machine, checks that the site and the address stop answering, loads the list as a restart would, takes it out and compares the files. In another step the Finder moves a file of the test with the script of the app, and the file comes back. No test empties the Trash, removes an installed app or sends a question to a provider.
+The workflow also runs the script of Block on the real files of a disposable machine, checks that the site and the address stop answering, loads the list as a restart would, takes it out and compares the files. The guide of the permissions is tested on the real System Settings: the app is dragged into the list, the password of an administrator made for that machine is given, and Brisa quits, reopens and says that it is allowed. Without that administrator, as on your Mac, the test stops at the password and refuses it. In another step the Finder moves a file of the test with the script of the app, and the file comes back. No test empties the Trash, removes an installed app or sends a question to a provider.
 
 ## By hand, on a Mac
 

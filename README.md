@@ -296,9 +296,17 @@ Brisa asks once, the first time it opens, and works without them. To see them ag
 | Finder | Empties the Trash and removes apps that need your password |
 | App Management | macOS asks the first time an app goes to the Trash |
 
-For Full Disk Access and App Management, a guide opens beside System Settings. It shows the way, and you drag Brisa from it straight into the list, without looking for the app. Then leave the switch on.
+For Full Disk Access and App Management, Brisa goes with you into System Settings:
 
-Your password is asked by macOS itself, only to block a site or to remove an app of the administrator. If you build Brisa again from the source, macOS may ask for the permissions once more.
+<div align="center">
+<img src="docs/images/guide.gif" width="640" alt="Guide beside System Settings: Brisa leaves its card, goes to the list of apps and its switch turns on">
+</div>
+
+1. Press **Open Settings**. A card with Brisa stays beside the window and shows the way.
+2. Drag Brisa from the card into the list. macOS asks for your password.
+3. Press **Quit & Reopen**. Brisa comes back and shows what is allowed.
+
+Your password is asked by macOS itself, only for these lists, to block a site or to remove an app of the administrator. If you build Brisa again from the source, give the permissions once more in the same way. Brisa takes its old entry out of the list first.
 
 The app uses the Hardened Runtime and runs outside the App Sandbox, because it reads processes and the folders you choose. The list of files lives in a temporary database, discarded when the app closes.
 

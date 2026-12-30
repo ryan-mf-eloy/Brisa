@@ -17,7 +17,7 @@ import SwiftUI
     /// A click on the app, without dragging it, shows the way again.
     private(set) var replay = 0
 
-    /// False when an entry of another build of Brisa could not be taken out of the list.
+    /// False when the list may still have an entry of another build of Brisa.
     private(set) var clean = true
 
     private let permissions: Permissions
@@ -61,7 +61,9 @@ import SwiftUI
         guard phase == .showing, let app = Bundle.main.bundleIdentifier, let name = pane.register else { return }
         switch permissions.state(of: pane) {
         case .on, .ask: return
-        default: clean = await Command.run("/usr/bin/tccutil", ["reset", name, app]).status == 0
+        // It may be right. Only macOS can tell, and only with full access to the disk.
+        case nil: clean = false
+        case .off, .old: clean = await Command.run("/usr/bin/tccutil", ["reset", name, app]).status == 0
         }
     }
 
@@ -130,6 +132,7 @@ import SwiftUI
     private func follow() async {
         let start = ContinuousClock.now
         var seen = false
+        var met = false
         var checked = start
         var moved = start
         while !Task.isCancelled {
@@ -154,8 +157,9 @@ import SwiftUI
             if windows.count != 1 { touched = now }
             let shown = windows.count == 1 && (front?.bundleIdentifier == Self.app || phase == .dragging)
             show(shown)
+            met = met || shown
             // Back in Brisa with the job done.
-            if front == .current && (phase == .added || phase == .done) { return end() }
+            if met && front == .current && (phase == .added || phase == .done) { return end() }
             if phase != .done && checked.duration(to: now) > .seconds(1) {
                 checked = now
                 await permissions.refresh()
