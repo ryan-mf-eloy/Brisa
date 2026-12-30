@@ -174,7 +174,7 @@ index dbc252f..6f3eb0c 100644
  struct MoveProgress: View {
      @Environment(LibraryModel.self) private var model
 diff --git a/Brisa/Features/Cleanup/CleanupView.swift b/Brisa/Features/Cleanup/CleanupView.swift
-index f223aa3..090a07d 100644
+index f223aa3..a673739 100644
 --- a/Brisa/Features/Cleanup/CleanupView.swift
 +++ b/Brisa/Features/Cleanup/CleanupView.swift
 @@ -2,13 +2,19 @@ import BrisaCore
@@ -252,7 +252,19 @@ index f223aa3..090a07d 100644
          .onChange(of: request.filter) { _, _ in
              offset = 0
              focusedItem = nil
-@@ -175,7 +188,7 @@ struct CleanupView: View {
+@@ -147,7 +160,10 @@ struct CleanupView: View {
+ 
+     @ViewBuilder private var start: some View {
+         if model.status.cancelled {
+-            EmptyPane(symbol: "stop.circle", title: "Scan cancelled", text: "Finish a scan to choose what to clean.") {
++            EmptyPane(
++                symbol: "stop.circle", title: "Scan cancelled",
++                text: "Finish a scan to see what can go, or look for a name above."
++            ) {
+                 again
+             }
+         } else if let error = model.errorText {
+@@ -175,7 +191,7 @@ struct CleanupView: View {
                      }
                  }.frame(maxWidth: 680).padding(.top, 30)
                  HStack(spacing: 10) {
@@ -261,7 +273,7 @@ index f223aa3..090a07d 100644
                          .disabled(!model.deep && model.chosen.isEmpty).accessibilityIdentifier("find-cleanup")
                      Button("Choose folders") { router.go(.storage) }.buttonStyle(ActionStyle())
                          .accessibilityIdentifier("go-storage")
-@@ -186,7 +199,7 @@ struct CleanupView: View {
+@@ -186,7 +202,7 @@ struct CleanupView: View {
                              .accessibilityIdentifier("empty-trash")
                      }
                      InfoTip(
@@ -270,7 +282,7 @@ index f223aa3..090a07d 100644
                      )
                  }.padding(.top, 28).entrance(5)
                  if let text = model.emptyProblem ?? (model.emptied ? "The Trash is empty." : nil) {
-@@ -198,7 +211,7 @@ struct CleanupView: View {
+@@ -198,7 +214,7 @@ struct CleanupView: View {
          }
      }
  
@@ -279,7 +291,7 @@ index f223aa3..090a07d 100644
      private var places: String {
          if model.deep { return "In the whole internal disk" }
          let names = model.chosen.sorted().map { ($0 as NSString).lastPathComponent }
-@@ -229,33 +242,62 @@ struct CleanupView: View {
+@@ -229,33 +245,62 @@ struct CleanupView: View {
  
      // MARK: Toolbar and advice
  
@@ -358,7 +370,7 @@ index f223aa3..090a07d 100644
      private var advice: some View {
          let tiers = tiers.isEmpty ? model.tiers : tiers
          let whole = Tier.allCases.reduce(Int64(0)) { $0 + (tiers[$1]?[.all]?.bytes ?? 0) }
-@@ -430,7 +472,7 @@ struct CleanupView: View {
+@@ -430,7 +475,7 @@ struct CleanupView: View {
                      toggle(group)
                  } else {
                      guard let item = focusedItem, item.canSelect else { return .ignored }
@@ -367,7 +379,7 @@ index f223aa3..090a07d 100644
                  }
                  return .handled
              }
-@@ -524,65 +566,32 @@ struct CleanupView: View {
+@@ -524,65 +569,32 @@ struct CleanupView: View {
  
      @ViewBuilder private func itemDetail(_ item: Entry) -> some View {
          ItemIcon(item: item, size: 60)
@@ -445,7 +457,7 @@ index f223aa3..090a07d 100644
      }
  
      // MARK: Footer
-@@ -598,7 +607,9 @@ struct CleanupView: View {
+@@ -598,7 +610,9 @@ struct CleanupView: View {
                      .font(count == 0 ? Face.text(14, .medium) : Face.display(20)).monospacedDigit()
                      .foregroundStyle(count == 0 ? Ink.muted : Ink.text)
                      .accessibilityIdentifier("selection-summary")
@@ -456,7 +468,7 @@ index f223aa3..090a07d 100644
                      Text(notice).font(Face.text(12)).foregroundStyle(Ink.gold)
                  } else if count > 0 {
                      mix
-@@ -608,13 +619,13 @@ struct CleanupView: View {
+@@ -608,13 +622,13 @@ struct CleanupView: View {
              if count > 0 {
                  Button("Clear") { model.unmarkAll() }.buttonStyle(ActionStyle(quiet: true))
                      .accessibilityIdentifier("clear-selection").transition(.opacity)
@@ -1835,10 +1847,10 @@ index 0000000..9b0ded8
 +}
 diff --git a/BrisaCore/Sources/BrisaCore/Inspector.swift b/BrisaCore/Sources/BrisaCore/Inspector.swift
 new file mode 100644
-index 0000000..1a42d42
+index 0000000..3e20eb3
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/Inspector.swift
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,202 @@
 +import FileProbe
 +import Foundation
 +
@@ -1974,7 +1986,9 @@ index 0000000..1a42d42
 +                result.project = result.project || (mine && Walker.versioned(AT_FDCWD, folder + "/"))
 +            }
 +        }
-+        result.writable = faccessat(AT_FDCWD, folder, W_OK | X_OK, 0) == 0
++        // A folder of the person that waits for a permission of macOS answers EPERM, which is not a locked folder. The
++        // question comes when the item moves, and the rule is asked again then.
++        result.writable = faccessat(AT_FDCWD, folder, W_OK | X_OK, 0) == 0 || errno == EPERM
 +        memory.folders[folder] = result
 +        return result
 +    }
