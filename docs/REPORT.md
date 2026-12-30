@@ -113,21 +113,27 @@ The rules are in the [visual language](DESIGN_SYSTEM.md).
 | Check | Where | Result |
 |---|---|---|
 | Debug and Release builds of the app | macOS 15.8, Xcode 16.4 | Approved. The original version did not build |
-| Release app open for 20 seconds | macOS 15.8 | Stays open |
-| App, real Trash, asking an open app to quit, metrics and network against the system, stopping programs, sensors, assistant tools, malware rules of the machine, archives, installers and disk images, signatures, a real browser without false alarms, Keychain, connection, chat, blocking, fonts, sounds and gauge geometry | macOS 15.8 | 75 tests, 0 failures |
-| Interface with motion on: screens, temperature, cleanup, undo, keyboard, assistant, choosing a folder, malware scan, blocking, connection, chat, speed test, permissions, guide in System Settings, menu bar without the window, cancellation and error | macOS 15.8 | 13 tests, 0 failures |
-| Brisa dragged into App Management, the password, both ways to reopen and the permission shown as allowed, also after another build | macOS 15.8 on Intel and 26.7 on Apple Silicon | Approved |
-| Blocking a site and an address on the real files, loading the list again and undoing it | macOS 15.8 | Both stop answering, the rest works, and the files end as they were |
-| Rules of XProtect 5287 | macOS 15.8 | 222 rules used and 5 left out. A program of 1.3 MB in 9 to 16 ms, and no false alarm in the programs of macOS or in Firefox: 446 MB in 19 s on Apple Silicon and 53 s on Intel |
+| Release app open for 20 seconds, and opened as an assistant tool | macOS 15.8 | Stays open, and answers the messages of the protocol |
+| Core in Debug and Release | macOS 15.8 | 231 tests in each, 6 skipped, 0 failures |
+| Core in Debug | Ubuntu 24.04, Swift 6 | 231 tests, 5 skipped, 0 failures |
+| App on macOS: real Trash, asking an open app to quit, metrics and network against the system, stopping programs, sensors, battery and disks, alerts, search with Spotlight, malware rules of the machine, live protection, quarantine, what opens by itself, archives, installers and disk images, signatures, Keychain, connections, conversations, blocking, fonts, sounds and gauge geometry | macOS 15.8 | 150 tests, 6 skipped, 0 failures |
+| Interface with motion on: screens, temperature, health, alerts, cleanup, search, undo, keyboard, assistants and their history, choosing a folder, malware scan, quarantine, blocking, speed test, permissions, guide in System Settings, menu bar without the window, cancellation, error and the smallest window | macOS 15.8 | 36 tests, 2 skipped, 0 failures |
+| Brisa dragged into App Management, the password, both ways to reopen and the permission shown as allowed, also after another build | macOS 15.8 on both, 26.7 on Apple Silicon | Approved |
+| YouTube blocked with the script of the app: Safari, Chrome, Edge and Firefox, open before and opened after, six addresses of the site, after the list is loaded again as in a restart, and undone | macOS 15.8 and 26.7 on Apple Silicon. Safari and Firefox on Intel | YouTube closed and another site open in all of them. The system ends as it was |
+| The block with two locations, a new network, a network with its own proxy, and macOS refusing the change | macOS 15.8 | Each network gets its own settings back |
+| Rules of XProtect 5287 | macOS 15.8 | 330 rules used, none left out. A program of 1.3 MB in 10 to 23 ms |
+| Malware engine against YARA 4.5.4, with the rules of Apple on 1,758 files made of pieces of them | macOS 15.8 | The same answer in every file, with 1,217 matches |
+| Malware engine against YARA 4.5.4, with 2,546 random rules on 2,100 random files | Ubuntu 24.04 | The same answer in every file |
+| False alarms in programs and scripts of macOS, Homebrew, Node, Python, Java, Xcode and browsers | macOS 15.8 on Intel, 26.7 on Apple Silicon | None in 327 thousand files (17.7 GB) and in 204 thousand (13.3 GB) |
 | The Finder moves a file with the script of the app and gives it back | macOS 15.8 | Approved |
-| Release app opened as an assistant tool | macOS 15.8 | Answers the messages of the protocol |
-| Core in Debug and Release | macOS 15.8 | 82 tests in each, 0 failures |
-| Core in Debug | Ubuntu 24.04, Swift 6 | 82 tests, 0 failures. Two of them only run in the validation |
 | Assistants open the Release app | macOS 15.8 | Claude Code 2.1 and Gemini CLI 0.74 say that Brisa is connected. Codex 0.180 lists it |
-| Malware engine against YARA 4.5.4, with 558 random rules on 480 random files | Ubuntu 24.04 | The same answer in every file |
 | Scan of 302 thousand synthetic items | Ubuntu 24.04 | 13 s to read. Each query in up to 0.35 s |
 
-The macOS lines are valid for Apple Silicon and Intel, both on virtual machines. Latest complete run on Intel: [52663477769](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52663477769), at commit `9fc7934`. The latest one on Apple Silicon is [52627200086](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52627200086), at commit `1e1e753`, before the guide. The guide itself passed on Apple Silicon, with macOS 26, in [52663477752](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52663477752).
+Where the machine is not named, the line is valid for Apple Silicon and Intel, both virtual. The numbers come from the complete run [52742860014](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52742860014), at commit `e185419`. It ended in red for one reason: the list of symbols of the check itself had a name that does not exist and that Brisa does not use. The lines about random rules, false alarms, the two assistants and macOS 26 were measured apart, while each part was made, and some of them before the last corrections.
+
+The tests that were skipped need something the test machines do not have, or run only when asked: notifications turned on, permission to control the Finder, Spotlight turned off, an installed Codex, the account of the administrator, and the long measures against YARA and of false alarms. The ones of blocking run in steps of their own, which passed.
+
+Two independent reviews, by agents that did not write the code, found 11 serious mistakes and 20 others. All of them were corrected before the complete run.
 
 The screens are in the [visual review](VISUAL_REVIEW.md). Every cleanup test uses files created by the test in temporary folders. The items sent to the Trash came back by restoring. No personal file was scanned or removed.
 

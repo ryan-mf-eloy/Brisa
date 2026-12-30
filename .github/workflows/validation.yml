@@ -33,8 +33,9 @@ jobs:
             | sed -E 's/^[a-zA-Z]+: //; s/"//g' | grep -vE '^(brisa|hw|kern|com|org|ai|company|public)\.|^[0-9.]+$' | sort -u > "$RUNNER_TEMP/symbols.txt"
           printf '%s\n' circle square doc shippingbox externaldrive macwindow gearshape sparkles globe laptopcomputer \
             wifi network exclamationmark checkmark archivebox folder display memorychip bolt fanblades \
-            shield number flame questionmark timer speedometer cpu trash internaldrive xmark heart bell battery \
-            powerplug calendar lock clock nosign app photo film waveform ellipsis >> "$RUNNER_TEMP/symbols.txt"
+            shield number flame questionmark timer speedometer cpu trash internaldrive xmark heart bell \
+            powerplug calendar lock clock nosign app photo film waveform ellipsis \
+            eye lightbulb magnifyingglass plus textformat wind >> "$RUNNER_TEMP/symbols.txt"
           cat > "$RUNNER_TEMP/symbols.swift" <<'END'
           import AppKit
           var missing = [String]()
