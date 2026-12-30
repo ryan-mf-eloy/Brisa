@@ -65,7 +65,8 @@ enum MenuValue: String, CaseIterable, Identifiable {
         blocker = Blocker(
             plan: test.map {
                 BlockPlan(hosts: $0 + "/hosts", rules: $0 + "/rules", daemon: $0 + "/daemon.plist", live: false)
-            } ?? .system)
+            } ?? .system, probe: test.map { BlockFileProbe(facts: $0 + "/block-facts.json") }, store: test == nil ? .standard : nil)
+        blocker.alarm = { [alerts] title, text in alerts.raise(.block, .warning, title, text) }
         health = Health(file: test.map { URL(fileURLWithPath: $0 + "/health.json") } ?? Health.place)
         health.sensor = { [heat] in heat.reading?.typical(.battery) }
         health.alert = { [alerts] in alerts.raise($0, $1, $2, $3) }
@@ -108,6 +109,7 @@ enum MenuValue: String, CaseIterable, Identifiable {
         Engine.shared.alerts.start()
         Engine.shared.health.start()
         Engine.shared.sentinel.start()
+        Engine.shared.blocker.start()
         // Opened by macOS together with the session: only the menu bar, without a window in the way.
         let event = NSAppleEventManager.shared().currentAppleEvent
         let session = event?.eventID == AEEventID(kAEOpenApplication)
