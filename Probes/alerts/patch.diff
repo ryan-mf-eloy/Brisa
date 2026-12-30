@@ -598,7 +598,7 @@ index a1a2123..f259f0c 100644
              }
          }.padding(.horizontal, 12).frame(minHeight: 64).rowSurface().accessibilityElement(children: .contain)
 diff --git a/Brisa/Services/AlertWatch.swift b/Brisa/Services/AlertWatch.swift
-index 886f173..444f091 100644
+index 886f173..3f970b5 100644
 --- a/Brisa/Services/AlertWatch.swift
 +++ b/Brisa/Services/AlertWatch.swift
 @@ -1,2 +1,434 @@
@@ -881,7 +881,7 @@ index 886f173..444f091 100644
 +            look.free = volume.free + volume.purgeable
 +            look.total = volume.total
 +        }
-+        if connection { look.link = await connection(answer, awake) }
++        if connection { look.link = await self.connection(answer, awake) }
 +        guard !Task.isCancelled else { return }
 +        looks += 1
 +        let changes = rules.look(look)
@@ -2737,7 +2737,7 @@ index 0000000..ec438a5
 +    }
 +}
 diff --git a/BrisaTests/AlertTests.swift b/BrisaTests/AlertTests.swift
-index 783985c..2e1f6eb 100644
+index 783985c..b24f34d 100644
 --- a/BrisaTests/AlertTests.swift
 +++ b/BrisaTests/AlertTests.swift
 @@ -1,4 +1,378 @@
@@ -2944,7 +2944,7 @@ index 783985c..2e1f6eb 100644
 +    }
 +
 +    func testAppleIsAskedOnlyWhenNobodyAnswers() async {
-+        func wires(_ again: Int, heard: UInt32) -> [Wire] {
++        @Sendable nonisolated func wires(_ again: Int, heard: UInt32) -> [Wire] {
 +            ["17.0.0.1", "140.82.0.1", "151.101.0.1"].map { Wire(id: $0, host: $0, open: true, again: again, delay: 0.05, heard: heard) }
 +        }
 +        let mac = FakeMac()
@@ -3121,10 +3121,10 @@ index 783985c..2e1f6eb 100644
 +    func stop() { listener.cancel() }
 +}
 diff --git a/BrisaUITests/AlertsFlowTests.swift b/BrisaUITests/AlertsFlowTests.swift
-index d9c84e7..b6bd0f2 100644
+index d9c84e7..ee2095a 100644
 --- a/BrisaUITests/AlertsFlowTests.swift
 +++ b/BrisaUITests/AlertsFlowTests.swift
-@@ -1,4 +1,97 @@
+@@ -1,4 +1,116 @@
  import XCTest
  
 +/// What the person sees of the alerts. No test machine is hot, full and offline on request, so these walks use hours made
@@ -3220,6 +3220,25 @@ index d9c84e7..b6bd0f2 100644
 +        // The window was closed. The click brings it back in the right place.
 +        app.buttons["alert-space"].firstMatch.click()
 +        XCTAssertTrue(app.staticTexts["Cleanup"].waitForExistence(timeout: 10))
++        app.terminate()
++    }
++
++    /// The real way: the question of macOS, a real notification and a click on it, with the window closed.
++    func testNotificationsOfMacOS() throws {
++        let app = try open("story macos")
++        app.buttons["settings"].click()
++        app.buttons["review-permissions"].click()
++        XCTAssertTrue(app.buttons["permissions-done"].waitForExistence(timeout: 5))
++        sleep(1)
++        capture(app, "b0-permissions")
++        let center = XCUIApplication(bundleIdentifier: "com.apple.notificationcenterui")
++        let allow = app.buttons["allow-notifications"].firstMatch
++        if allow.exists {
++            allow.click()
++            sleep(3)
++            screen("b1-question")
++            print(center.debugDescription)
++        }
 +        app.terminate()
 +    }
 +}
