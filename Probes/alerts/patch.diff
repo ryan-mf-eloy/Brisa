@@ -78,10 +78,10 @@ index 74eee08..686eb17 100644
  
      /// The number in the menu bar is a setting, so it follows the settings.
 diff --git a/Brisa/Features/Alerts/AlertSettings.swift b/Brisa/Features/Alerts/AlertSettings.swift
-index 257ec24..ae3157e 100644
+index 257ec24..4125435 100644
 --- a/Brisa/Features/Alerts/AlertSettings.swift
 +++ b/Brisa/Features/Alerts/AlertSettings.swift
-@@ -1,7 +1,52 @@
+@@ -1,7 +1,53 @@
  import BrisaCore
  import SwiftUI
  
@@ -129,18 +129,19 @@ index 257ec24..ae3157e 100644
 +    private var page: some View {
 +        @Bindable var alerts = alerts
 +        return HStack(spacing: 2) {
-+            Toggle("Confirm outages with Apple", isOn: $alerts.usesPage).accessibilityIdentifier("alerts-page")
++            Toggle("Confirm with Apple", isOn: $alerts.usesPage).accessibilityIdentifier("alerts-page")
 +            InfoTip(
 +                "Brisa follows the connections your apps already have, and sends nothing. Only when they stop getting "
-+                    + "answers, it asks Apple for the small page macOS uses to test a network.")
++                    + "answers, it asks Apple for the small page macOS uses to test a network. Then an outage is not "
++                    + "confused with one site that is down.")
 +        }.frame(height: 18)
 +    }
  }
 diff --git a/Brisa/Features/Alerts/AlertsView.swift b/Brisa/Features/Alerts/AlertsView.swift
-index fcf56cf..76c8f41 100644
+index fcf56cf..0d37c82 100644
 --- a/Brisa/Features/Alerts/AlertsView.swift
 +++ b/Brisa/Features/Alerts/AlertsView.swift
-@@ -1,7 +1,317 @@
+@@ -1,7 +1,318 @@
  import BrisaCore
  import SwiftUI
  
@@ -281,7 +282,7 @@ index fcf56cf..76c8f41 100644
 +            TileIcon(symbol: alerts.on ? "bell" : "bell.slash", size: 38).foregroundStyle(Ink.muted)
 +            VStack(alignment: .leading, spacing: 3) {
 +                Text(alerts.on ? "All quiet" : "Alerts are off").font(Face.text(14, .bold))
-+                Text(alerts.on ? "What cannot wait shows here, once." : "Nothing is watched while they are off.").secondaryText(12)
++                Text(alerts.on ? "What cannot wait shows here, once." : "Nothing is watched now.").secondaryText(12)
 +            }
 +            Spacer(minLength: 0)
 +            if !alerts.on { Button("Turn on") { alerts.on = true }.buttonStyle(LinkStyle()) }
@@ -328,7 +329,8 @@ index fcf56cf..76c8f41 100644
 +    private var when: String {
 +        let start = Self.ago(note.date)
 +        guard let ended = note.ended else { return start }
-+        return start + " · Over " + Self.after(ended.timeIntervalSince(note.date))
++        let length = ended.timeIntervalSince(note.date)
++        return start + (length > 0 ? " · Over " + Self.after(length) : " · Over")
 +    }
 +
 +    var body: some View {
@@ -343,7 +345,7 @@ index fcf56cf..76c8f41 100644
 +                    Text(note.text).secondaryText(12).lineLimit(3).fixedSize(horizontal: false, vertical: true)
 +                    Text(when).font(Face.text(11)).foregroundStyle(Ink.muted.opacity(0.75)).lineLimit(1)
 +                }.multilineTextAlignment(.leading)
-+                Spacer(minLength: 16)
++                Spacer(minLength: 8)
 +            }.padding(8).contentShape(Rectangle()).rowSurface()
 +        }
 +        .buttonStyle(.plain).help("Open " + note.kind.place)
@@ -460,7 +462,7 @@ index fcf56cf..76c8f41 100644
 +    }
  }
 diff --git a/Brisa/Features/MenuBar/MenuPanel.swift b/Brisa/Features/MenuBar/MenuPanel.swift
-index 9ae01c4..838e9c7 100644
+index 9ae01c4..588bacf 100644
 --- a/Brisa/Features/MenuBar/MenuPanel.swift
 +++ b/Brisa/Features/MenuBar/MenuPanel.swift
 @@ -1,8 +1,32 @@
@@ -562,7 +564,7 @@ index 9ae01c4..838e9c7 100644
 -                Image(systemName: settings ? "xmark" : "gearshape.fill").font(.system(size: 12))
 -                    .foregroundStyle(Ink.muted).frame(width: 28, height: 28).contentShape(Rectangle())
 -            }.buttonStyle(.plain).accessibilityLabel(settings ? "Close settings" : "Settings")
-+            turn(.alerts, alerts.unread > 0 ? "bell.fill" : "bell", "Alerts")
++            turn(.alerts, !alerts.on ? "bell.slash" : alerts.unread > 0 ? "bell.fill" : "bell", "Alerts")
 +                .overlay(alignment: .topTrailing) {
 +                    if page != .alerts { AlertCount(count: alerts.unread).offset(x: 1, y: -1).allowsHitTesting(false) }
 +                }
@@ -617,10 +619,10 @@ index a1a2123..f259f0c 100644
              }
          }.padding(.horizontal, 12).frame(minHeight: 64).rowSurface().accessibilityElement(children: .contain)
 diff --git a/Brisa/Services/AlertWatch.swift b/Brisa/Services/AlertWatch.swift
-index 886f173..fb3366f 100644
+index 886f173..80e80f3 100644
 --- a/Brisa/Services/AlertWatch.swift
 +++ b/Brisa/Services/AlertWatch.swift
-@@ -1,2 +1,441 @@
+@@ -1,2 +1,458 @@
 +import AppKit
  import BrisaCore
 -import Foundation
@@ -763,6 +765,7 @@ index 886f173..fb3366f 100644
 +/// programs only when the processor is working, and what macOS tells by itself is heard instead of asked.
 +@MainActor final class AlertWatch {
 +    static let pace: TimeInterval = 15
++    static let quick: TimeInterval = 5
 +    /// Between two readings of what changes slowly or costs more.
 +    static let seldom: TimeInterval = 55
 +    /// The same, for a disk with a lot of space.
@@ -787,12 +790,17 @@ index 886f173..fb3366f 100644
 +    private var path: NWPathMonitor?
 +    private var tokens = [any NSObjectProtocol]()
 +
++    private var last: (date: Date, awake: TimeInterval)?
 +    private var ticks: Ticks?
 +    private var working = false, pressed = false, roomy = false
-+    private var spaceAt = -TimeInterval.infinity, networkAt = -TimeInterval.infinity, pageAt = -TimeInterval.infinity
++    private var spaceAt = -TimeInterval.infinity, networkAt = -TimeInterval.infinity
 +    /// Time each program had used the processor, to know its average since then.
 +    private var used: (at: TimeInterval, seconds: [ProcessRow.Key: Double])?
 +    private var wires = WireWatch()
++    private var doubt = Doubt()
++    /// The next look comes sooner while something may be wrong with the connection.
++    private var soon = false
++    private var silentAt: TimeInterval?
 +    private var link = LinkLook()
 +    private var way = RouteState.unknown
 +
@@ -842,7 +850,7 @@ index 886f173..fb3366f 100644
 +
 +    /// macOS chooses the exact moment, together with the work of other programs, so that the Mac wakes up less.
 +    private func rest() async {
-+        let seconds = hurry ? 1 : Self.pace
++        let seconds = hurry ? 1 : soon ? Self.quick : Self.pace
 +        hurry = false
 +        let nap = Task { () -> Void in try? await Task.sleep(for: .seconds(seconds), tolerance: .seconds(seconds / 3)) }
 +        self.nap = nap
@@ -873,6 +881,7 @@ index 886f173..fb3366f 100644
 +    }
 +    func follow(_ state: RouteState) {
 +        way = state
++        doubt.forget()
 +        networkAt = -.infinity
 +        nudge()
 +    }
@@ -884,6 +893,8 @@ index 886f173..fb3366f 100644
 +        looking = true
 +        defer { looking = false }
 +        let (date, awake) = clock()
++        if let last, date.timeIntervalSince(last.date) - (awake - last.awake) > 30 { wake() }
++        last = (date, awake)
 +        var order = AlertSource.Order()
 +        let performance = groups.contains(.performance)
 +        let connection = groups.contains(.connection)
@@ -912,6 +923,15 @@ index 886f173..fb3366f 100644
 +        looks += 1
 +        let changes = rules.look(look)
 +        if !changes.isEmpty { report(changes, date) }
++    }
++
++    /// The Mac slept. What was read before says nothing about now.
++    private func wake() {
++        ticks = nil
++        used = nil
++        wires.forget()
++        link.answer = .unknown
++        networkAt = -.infinity
 +    }
 +
 +    private func load(_ answer: AlertSource.Answer, _ look: inout MacLook) {
@@ -993,30 +1013,29 @@ index 886f173..fb3366f 100644
 +        link.way = way
 +        guard let list = answer.wires, !answer.proxied, way == .available else {
 +            wires.forget()
++            soon = false
 +            link.answer = .unknown
 +            link.delay = nil
 +            return link
 +        }
 +        let voices = wires.look(list, awake: awake)
 +        link.delay = voices.delay
-+        if voices.heard > 0 {
-+            link.answer = .yes
-+        } else if voices.silence >= Self.pace {
-+            await doubt(voices, awake)
-+        }
++        if voices.heard > 0 { link.answer = .yes } else { await decide(voices, awake) }
++        // Until it is sure, and then until it is said.
++        silentAt = link.answer == .none ? silentAt ?? awake : nil
++        soon = silentAt.map { awake - $0 < 30 } ?? doubt.grows(voices, awake: awake)
 +        return link
 +    }
 +
 +    /// The programs get no answer. It may be their server, so the test page of Apple decides.
-+    private func doubt(_ voices: WireWatch.Voices, _ awake: TimeInterval) async {
++    private func decide(_ voices: WireWatch.Voices, _ awake: TimeInterval) async {
 +        guard usesPage else {
-+            // Without it, only several silent servers for longer are a proof.
-+            if voices.silence >= 90 && voices.deaf >= 3 { link.answer = .none }
++            if Doubt.proves(voices) { link.answer = .none }
 +            return
 +        }
-+        guard awake - pageAt >= 40 else { return }
-+        pageAt = awake
++        guard doubt.asks(voices, awake: awake) else { return }
 +        link.answer = await source.page()
++        doubt.heard(link.answer, awake: awake)
 +        if link.answer == .yes { wires.answered() }
 +    }
 +}
@@ -1064,10 +1083,10 @@ index 886f173..fb3366f 100644
 +    }
 +#endif
 diff --git a/Brisa/Services/Alerts.swift b/Brisa/Services/Alerts.swift
-index d49f836..ec22582 100644
+index d49f836..9f5b3fa 100644
 --- a/Brisa/Services/Alerts.swift
 +++ b/Brisa/Services/Alerts.swift
-@@ -1,16 +1,379 @@
+@@ -1,16 +1,383 @@
  import AppKit
  import BrisaCore
  import Observation
@@ -1213,6 +1232,9 @@ index d49f836..ec22582 100644
 +                } else {
 +                    herald?.withdraw([key])
 +                }
++            case .left(let key):
++                log.end(key, at: nil)
++                herald?.withdraw([key])
 +            }
 +        }
 +        if let watch { log.memory = watch.memory }
@@ -1357,7 +1379,8 @@ index d49f836..ec22582 100644
 +        content.sound = sound ? .default : nil
 +        // Notifications of one subject stay together, and the Focus of the person decides about all of them.
 +        content.threadIdentifier = note.kind.group.rawValue
-+        content.interruptionLevel = note.level == .info ? .passive : .active
++        // Good news about something that was told is worth a banner too, without a sound. Other news only goes to the list.
++        content.interruptionLevel = note.level == .info && note.key == nil ? .passive : .active
 +        content.relevanceScore = note.level == .urgent ? 1 : 0.5
 +        content.categoryIdentifier = category
 +        content.userInfo = ["note": note.id.uuidString, "kind": note.kind.rawValue]
@@ -1489,10 +1512,10 @@ index d22870a..627ed53 100644
      private nonisolated static func readsFolders() async -> Bool {
 diff --git a/BrisaCore/Sources/BrisaCore/AlertRules.swift b/BrisaCore/Sources/BrisaCore/AlertRules.swift
 new file mode 100644
-index 0000000..317ea05
+index 0000000..235c95f
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/AlertRules.swift
-@@ -0,0 +1,521 @@
+@@ -0,0 +1,530 @@
 +import Foundation
 +
 +/// A program at work, as an average since the look before.
@@ -1572,6 +1595,10 @@ index 0000000..317ea05
 +    }
 +    var told = [String: Told]()
 +    public init() {}
++    /// The longest rest is of days. What is older only takes space.
++    mutating func trim(_ now: Date) {
++        told = told.filter { $0.value.open || abs(now.timeIntervalSince($0.value.date)) < AlertLog.age }
++    }
 +}
 +
 +public struct AlertFact: Sendable, Equatable {
@@ -1592,6 +1619,8 @@ index 0000000..317ea05
 +    case begins(AlertFact)
 +    /// It is over. Good news that the person waits for comes along.
 +    case ends(String, AlertFact?)
++    /// It was going on when Brisa closed or the Mac slept, and nobody knows when it was over.
++    case left(String)
 +}
 +
 +/// When a reading deserves an alert. Each one has a limit to begin and another to end, a time it has to last, and a rest
@@ -1610,12 +1639,13 @@ index 0000000..317ea05
 +        /// The person sees what is in front, so it may work three times longer.
 +        public static let front = 3.0
 +        public static let pressureFor: TimeInterval = 3 * 60
++        public static let big = 500_000_000.0
 +        public static let hotFor: TimeInterval = 60
 +        public static let spaceFor: TimeInterval = 60
 +        /// Two levels of space: a share of a small disk, and a fixed size on a large one.
 +        public static func low(_ total: Int64) -> Int64 { min(total / 10, 20_000_000_000) }
 +        public static func scarce(_ total: Int64) -> Int64 { min(total / 33, 5_000_000_000) }
-+        public static let offlineFor: TimeInterval = 30
++        public static let offlineFor: TimeInterval = 20
 +        public static let dropsFor: TimeInterval = 10 * 60
 +        public static let drops = 3
 +        /// Bars of the menu: at one of these the radio barely holds.
@@ -1648,26 +1678,23 @@ index 0000000..317ea05
 +    private var falls = [TimeInterval]()
 +    private var tunnels = [String: TimeInterval]()
 +    private var missing = [String: TimeInterval]()
-+    /// Notes left open by the last session that nobody follows anymore.
-+    private var left = [String]()
 +
 +    public init(memory: AlertMemory = AlertMemory()) {
 +        self.memory = memory
-+        for (key, told) in memory.told where told.open {
-+            // Only the disk stays as it was while the app is closed.
-+            if key == "space" { episodes[key] = Episode(told: told.level) } else { left.append(key) }
-+        }
++        if let told = memory.told["space"], told.open { episodes["space"] = Episode(told: told.level) }
 +    }
 +
 +    public mutating func look(_ look: MacLook) -> [AlertChange] {
 +        var out = [AlertChange]()
-+        for key in left { finish(key, nil, &out) }
-+        left = []
 +        if let last {
 +            let slept = look.date.timeIntervalSince(last.date) - (look.awake - last.awake)
-+            if slept > 30 || look.awake < last.awake { wake(look.awake) }
++            if slept > 30 || look.awake < last.awake {
++                quiet = look.awake + Limit.waking
++                restart(&out)
++            }
 +        } else {
 +            quiet = look.awake + Limit.opening
++            restart(&out)
 +        }
 +        last = (look.date, look.awake)
 +        guard look.awake >= quiet else {
@@ -1683,10 +1710,14 @@ index 0000000..317ea05
 +        return out
 +    }
 +
-+    /// Everything that was being counted starts again. What was said stays said.
-+    private mutating func wake(_ awake: TimeInterval) {
-+        quiet = awake + Limit.waking
-+        episodes = episodes.filter { $0.value.told != nil }.mapValues { Episode(began: $0.began, told: $0.told) }
++    /// The app was closed or the Mac slept. Only the disk stays as it was. The rest starts again, and good news about
++    /// yesterday would help nobody.
++    private mutating func restart(_ out: inout [AlertChange]) {
++        for key in memory.told.filter({ $0.value.open && $0.key != "space" }).keys.sorted() {
++            memory.told[key]?.open = false
++            out.append(.left(key))
++        }
++        episodes = episodes.filter { $0.key == "space" && $0.value.told != nil }.mapValues { Episode(told: $0.told) }
 +        runs = [:]
 +        falls = []
 +        tunnels = [:]
@@ -1823,7 +1854,8 @@ index 0000000..317ea05
 +            "memory", state, look, wait: { $0 == .urgent ? 0 : Limit.pressureFor }, calm: 60, rest: Limit.strain, &out
 +        ) { level in
 +            guard let programs = look.programs else { return nil }
-+            let first = Self.groups(programs, by: { Double($0.bytes) }).first
++            // Only a name that helps: an app the person can quit, and big enough to matter.
++            let first = Self.groups(programs, by: { Double($0.bytes) }).first { $0.stoppable && $0.value >= Limit.big }
 +            let who = first.map { "\($0.name) uses the most, \(Words.size(Int64($0.value))). " } ?? ""
 +            return level == .urgent
 +                ? AlertFact(
@@ -2015,7 +2047,7 @@ index 0000000..317ea05
 +    }
 +}
 diff --git a/BrisaCore/Sources/BrisaCore/Alerts.swift b/BrisaCore/Sources/BrisaCore/Alerts.swift
-index ad14a62..a2b0aa5 100644
+index ad14a62..b54861d 100644
 --- a/BrisaCore/Sources/BrisaCore/Alerts.swift
 +++ b/BrisaCore/Sources/BrisaCore/Alerts.swift
 @@ -3,6 +3,29 @@ import Foundation
@@ -2055,7 +2087,7 @@ index ad14a62..a2b0aa5 100644
 -    public init(kind: AlertKind, level: AlertLevel, title: String, text: String, date: Date = Date(), read: Bool = false) {
 +    /// What is being followed, so that the end of it finds this note. Alerts of other parts of the app have none.
 +    public let key: String?
-+    /// When it was over.
++    /// When it was over. The same as `date` when nobody knows, because Brisa was closed.
 +    public var ended: Date?
 +    /// Made for a test. The interface always says so.
 +    public let sample: Bool
@@ -2067,7 +2099,7 @@ index ad14a62..a2b0aa5 100644
          id = UUID()
          self.kind = kind
          self.level = level
-@@ -27,5 +60,87 @@ public struct AlertNote: Codable, Identifiable, Equatable, Sendable {
+@@ -27,5 +60,88 @@ public struct AlertNote: Codable, Identifiable, Equatable, Sendable {
          self.text = text
          self.date = date
          self.read = read
@@ -2106,12 +2138,13 @@ index ad14a62..a2b0aa5 100644
 +    public mutating func trim(_ now: Date) {
 +        notes.removeAll { now.timeIntervalSince($0.date) > Self.age }
 +        if notes.count > Self.limit { notes.removeLast(notes.count - Self.limit) }
++        memory.trim(now)
 +    }
 +
 +    /// The open note about something that is over. What is over needs no attention, so it counts as read.
-+    @discardableResult public mutating func end(_ key: String, at date: Date) -> AlertNote? {
++    @discardableResult public mutating func end(_ key: String, at date: Date?) -> AlertNote? {
 +        guard let index = notes.firstIndex(where: { $0.key == key && $0.ended == nil }) else { return nil }
-+        notes[index].ended = date
++        notes[index].ended = date ?? notes[index].date
 +        notes[index].read = true
 +        return notes[index]
 +    }
@@ -2157,10 +2190,10 @@ index ad14a62..a2b0aa5 100644
  }
 diff --git a/BrisaCore/Sources/BrisaCore/LinkWatch.swift b/BrisaCore/Sources/BrisaCore/LinkWatch.swift
 new file mode 100644
-index 0000000..872b923
+index 0000000..be501f7
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/LinkWatch.swift
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,129 @@
 +import Foundation
 +
 +/// One connection between a program of this Mac and a server, as the kernel describes it. Reading it sends nothing.
@@ -2245,6 +2278,37 @@ index 0000000..872b923
 +    }
 +}
 +
++/// When a silence deserves the question to the test page, and when it was asked enough. An app that insists on a server
++/// that is gone must not make Brisa ask Apple all night.
++public struct Doubt: Sendable {
++    private var asked: TimeInterval?
++    /// How many times in a row the page answered, so that the silence was only of those servers.
++    private var fine = 0
++    public init() {}
++
++    /// Two servers that do not answer are a stronger sign than one.
++    static func patience(_ deaf: Int) -> TimeInterval { deaf >= 2 ? 15 : 45 }
++    var pause: TimeInterval { [40, 300, 900][min(fine, 2)] }
++
++    /// Something may be wrong, so the next look should come soon.
++    public func grows(_ voices: WireWatch.Voices, awake: TimeInterval) -> Bool {
++        voices.heard == 0 && voices.deaf > 0 && may(awake)
++    }
++    public func asks(_ voices: WireWatch.Voices, awake: TimeInterval) -> Bool {
++        voices.silence >= Self.patience(voices.deaf) && may(awake)
++    }
++    private func may(_ awake: TimeInterval) -> Bool { asked.map { awake - $0 >= pause } ?? true }
++
++    public mutating func heard(_ answer: LinkAnswer, awake: TimeInterval) {
++        asked = awake
++        fine = answer == .yes ? fine + 1 : 0
++    }
++    /// Without the page, only several silent servers for longer are a proof.
++    public static func proves(_ voices: WireWatch.Voices) -> Bool { voices.silence >= 90 && voices.deaf >= 3 }
++    /// Another network, another story.
++    public mutating func forget() { self = Doubt() }
++}
++
 +/// The small page Apple keeps for testing a network. macOS asks for it whenever it joins one.
 +public enum TestPage {
 +    public static let host = "captive.apple.com"
@@ -2261,10 +2325,10 @@ index 0000000..872b923
 +}
 diff --git a/BrisaCore/Tests/BrisaCoreTests/AlertTests.swift b/BrisaCore/Tests/BrisaCoreTests/AlertTests.swift
 new file mode 100644
-index 0000000..80e7645
+index 0000000..b4dc971
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/AlertTests.swift
-@@ -0,0 +1,513 @@
+@@ -0,0 +1,562 @@
 +import Foundation
 +import XCTest
 +
@@ -2278,7 +2342,7 @@ index 0000000..80e7645
 +        var date = Date(timeIntervalSince1970: 1_800_000_000)
 +        var awake: TimeInterval = 5000
 +        var said = [AlertFact]()
-+        var over = [String]()
++        var over = [String](), left = [String]()
 +        var news = [AlertFact]()
 +
 +        /// Open for a while, with nothing wrong.
@@ -2288,10 +2352,10 @@ index 0000000..80e7645
 +            run(120) { $0.link = .fine }
 +        }
 +        mutating func run(_ seconds: TimeInterval, every step: TimeInterval = 15, _ set: (inout MacLook) -> Void) {
-+            var left = seconds
-+            while left > 0 {
-+                let part = min(step, left)
-+                left -= part
++            var rest = seconds
++            while rest > 0 {
++                let part = min(step, rest)
++                rest -= part
 +                date += part
 +                awake += part
 +                var look = MacLook(date: date, awake: awake)
@@ -2303,6 +2367,7 @@ index 0000000..80e7645
 +                    case .ends(let key, let fact):
 +                        over.append(key)
 +                        if let fact { news.append(fact) }
++                    case .left(let key): left.append(key)
 +                    }
 +                }
 +            }
@@ -2434,8 +2499,10 @@ index 0000000..80e7645
 +        mac.run(90) { $0.pressure = .normal }
 +        XCTAssertEqual(mac.over, ["memory"])
 +        var other = Mac()
-+        other.run(15) { $0.pressure = .critical; $0.programs = list }
++        let small = [program("Dock", 0, gigabytes: 0.9, stoppable: false), program("Notes", 0, gigabytes: 0.2)]
++        other.run(15) { $0.pressure = .critical; $0.programs = small }
 +        XCTAssertEqual(other.said.map(\.level), [.urgent], "At once")
++        XCTAssertEqual(other.said[0].text, "Quit something now, or apps may stop answering.", "No name that does not help")
 +    }
 +
 +    func testHeatFollowsTheLevelOfTheSystem() {
@@ -2495,7 +2562,8 @@ index 0000000..80e7645
 +        lost.run(60) { $0.link = .lost }
 +        XCTAssertEqual(lost.titles, ["No internet"])
 +        let next = Mac(memory: lost.rules.memory)
-+        XCTAssertEqual(next.over, ["internet"])
++        XCTAssertEqual(next.left, ["internet"])
++        XCTAssertEqual(next.over, [])
 +        XCTAssertEqual(next.news, [])
 +    }
 +
@@ -2527,6 +2595,16 @@ index 0000000..80e7645
 +        XCTAssertEqual(mac.titles, [], "The minutes before the sleep do not count")
 +        mac.run(120) { $0.cpu = 99; $0.programs = list; $0.link = .fine }
 +        XCTAssertEqual(mac.titles, ["Your Mac is very busy"])
++    }
++
++    func testTheNightEndsWhatWasGoingOn() {
++        var mac = Mac()
++        mac.run(60) { $0.link = .lost }
++        XCTAssertEqual(mac.titles, ["No internet"])
++        mac.sleep(8 * 3600)
++        mac.run(300) { $0.link = .fine }
++        XCTAssertEqual(mac.left, ["internet"])
++        XCTAssertEqual(mac.news, [], "Nobody wants to hear in the morning that it was away for 8 hours")
 +    }
 +
 +    func testAClockThatChangesIsNotASleepingMac() {
@@ -2673,6 +2751,37 @@ index 0000000..80e7645
 +        XCTAssertEqual(watch.look(back, awake: 95).silence, 0)
 +    }
 +
++    func testADeadServerDoesNotMakeBrisaAskAllNight() {
++        var doubt = Doubt()
++        var voices = WireWatch.Voices()
++        XCTAssertFalse(doubt.grows(voices, awake: 0))
++        voices.deaf = 1
++        voices.silence = 20
++        XCTAssertTrue(doubt.grows(voices, awake: 20))
++        XCTAssertFalse(doubt.asks(voices, awake: 20), "One server alone needs more time")
++        voices.heard = 1
++        XCTAssertFalse(doubt.grows(voices, awake: 20), "Somebody else answers")
++        voices.heard = 0
++        voices.deaf = 2
++        XCTAssertTrue(doubt.asks(voices, awake: 20))
++        var count = 0
++        voices.silence = 60
++        for second in stride(from: 20.0, to: 8 * 3600, by: 15) where doubt.asks(voices, awake: second) {
++            doubt.heard(.yes, awake: second)
++            count += 1
++        }
++        XCTAssertLessThan(count, 36, "About four times an hour in the worst case")
++        // A real outage is followed closely, to know when it ends.
++        doubt.forget()
++        doubt.heard(.none, awake: 0)
++        XCTAssertFalse(doubt.asks(voices, awake: 30))
++        XCTAssertTrue(doubt.asks(voices, awake: 45))
++        voices.silence = 100
++        XCTAssertFalse(Doubt.proves(voices))
++        voices.deaf = 3
++        XCTAssertTrue(Doubt.proves(voices))
++    }
++
 +    func testOneSlowServerIsNotASlowConnection() {
 +        var watch = WireWatch()
 +        func list(_ delays: [Double], _ heard: UInt32) -> [Wire] {
@@ -2722,8 +2831,12 @@ index 0000000..80e7645
 +        XCTAssertNotNil(log.end("space", at: now + 60))
 +        XCTAssertEqual(log.unread, 0)
 +        XCTAssertEqual(log.notes[0].ended, now + 60)
++        log.add(note(2, now, key: "heat"))
++        XCTAssertEqual(log.end("heat", at: nil)?.ended, now, "Nobody knows when")
++        log.memory.told = ["heat": .init(date: now, level: .urgent, open: false), "space": .init(date: now, level: .warning, open: true)]
 +        log.trim(now + 31 * 86400)
 +        XCTAssertEqual(log.notes, [])
++        XCTAssertEqual(Set(log.memory.told.keys), ["space"], "What still goes on is remembered")
 +    }
 +
 +    func testFileIsPrivateAndABrokenOneStartsAgain() throws {
@@ -2779,10 +2892,10 @@ index 0000000..80e7645
 +    }
 +}
 diff --git a/BrisaTests/AlertTests.swift b/BrisaTests/AlertTests.swift
-index 783985c..8665e5d 100644
+index 783985c..cb138fa 100644
 --- a/BrisaTests/AlertTests.swift
 +++ b/BrisaTests/AlertTests.swift
-@@ -1,4 +1,392 @@
+@@ -1,4 +1,399 @@
 +import AppKit
 +import BrisaCore
 +import Network
@@ -3018,12 +3131,14 @@ index 783985c..8665e5d 100644
 +        await run(watch, time, minutes: 1)
 +        XCTAssertEqual(mac.pages, 1)
 +        XCTAssertEqual(said, [], "Apple answered, so it was only that server")
-+        // And now nobody.
++        // And now nobody. After a false alarm, Brisa waits some minutes before it asks again.
 +        mac.set { $0.page = .none }
-+        await run(watch, time, minutes: 2.5)
++        await run(watch, time, minutes: 3)
++        XCTAssertEqual(mac.pages, 1)
++        await run(watch, time, minutes: 4)
 +        guard case .begins(let fact)? = said.first else { return XCTFail("\(said)") }
 +        XCTAssertEqual(fact.title, "No internet")
-+        XCTAssertLessThanOrEqual(mac.pages, 5, "Less than twice a minute")
++        XCTAssertLessThanOrEqual(mac.pages, 6, "Less than twice a minute")
 +        mac.set { $0.wires = wires(0, heard: 2) }
 +        await run(watch, time, minutes: 0.5)
 +        guard case .ends("internet", let news)? = said.last else { return XCTFail("\(said)") }
@@ -3039,6 +3154,11 @@ index 783985c..8665e5d 100644
 +        XCTAssertEqual(said, [])
 +        await run(watch, time, minutes: 2)
 +        XCTAssertEqual(said.count, 1)
++        XCTAssertEqual(mac.pages, asked)
++        // A Mac that wakes up finds every old connection silent, and that says nothing.
++        watch.usesPage = true
++        time.date += 8 * 3600
++        await run(watch, time, minutes: 0.25)
 +        XCTAssertEqual(mac.pages, asked)
 +    }
 +
