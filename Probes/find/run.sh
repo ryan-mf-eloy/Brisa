@@ -1,7 +1,10 @@
+swift test --package-path BrisaCore --filter "SeekTests|CleanupTests|InventoryTests" 2>&1 | grep -E 'error:|failed|Executed|Search of' | sort -u | head -30
 build || { grep -E "error:" -A3 out/build.log | grep -v ScanDep | head -60; exit 0; }
-$PROJECT -only-testing:BrisaTests/FindTests -test-iterations 4 test-without-building > out/many.log 2>&1 & P=$!
-( sleep 600; kill -9 $P 2>/dev/null; pkill -9 -f xctest ) & wait $P
-grep -E "error: -|Test Case.*(passed|failed|skipped)|First results|Learned" out/many.log | cut -c1-220
-grep "Index " out/many.log | head -20 | cut -c1-120
-tail -5 out/many.log | cut -c1-200
-tests BrisaUITests/FindFlowTests
+many() { # SECONDS NAME ITERATIONS
+  $PROJECT -only-testing:$2 -test-iterations $3 test-without-building > out/many.log 2>&1 & local p=$!
+  ( sleep $1; kill -9 $p 2>/dev/null ) & local g=$!; wait $p; kill $g 2>/dev/null
+  grep -E "error: -|Test Case.*(failed)|First results|Learned" out/many.log | sort | uniq -c | cut -c1-240 | head -40; grep -c "passed (" out/many.log
+}
+many 420 BrisaTests/FindTests 5
+many 540 BrisaUITests/FindFlowTests/testFindWithoutAScan 6
+tests BrisaTests/LibraryFlowTests BrisaTests/ServiceTests BrisaUITests/FindFlowTests BrisaUITests/CleanupFlowTests/testReviewCleanAndUndo BrisaUITests/CleanupFlowTests/testChoosingInTheExplorer BrisaUITests/CleanupFlowTests/testAnalysisCanBeFollowedAndCancelled BrisaUITests/NavigationTests

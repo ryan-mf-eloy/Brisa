@@ -1230,10 +1230,10 @@ index 91cfa49..5f7eca0 100644
          else { return }
          cleaning = true
 diff --git a/Brisa/Services/Seeker.swift b/Brisa/Services/Seeker.swift
-index d491bf6..1f35dd7 100644
+index d491bf6..5b12b32 100644
 --- a/Brisa/Services/Seeker.swift
 +++ b/Brisa/Services/Seeker.swift
-@@ -1,6 +1,606 @@
+@@ -1,6 +1,620 @@
 +import AppKit
  import BrisaCore
 -import Foundation
@@ -1267,9 +1267,8 @@ index d491bf6..1f35dd7 100644
 +                (try? FileManager.default.destinationOfSymbolicLink(atPath: $0)) == nil
 +            })
 +        guard there.count > 2 else { return true }
-+        guard let list = await find("kMDItemContentTypeTree == 'com.apple.application'", in: folder, limit: 0) else {
-+            return false
-+        }
++        let question = "kMDItemContentTypeTree == 'com.apple.application'"
++        guard let list = await find(question, in: folder, limit: 0, patience: 8) else { return false }
 +        let known = Set(list.map(\.path))
 +        return Double(there.subtracting(known).count) <= max(2, Double(there.count) * 0.25)
 +    }
@@ -1429,16 +1428,24 @@ index d491bf6..1f35dd7 100644
 +    }
 +
 +    private func end(_ result: [Sighting]?) {
-+        let (next, query, observer) = lock.withLock {
++        let (next, observer) = lock.withLock {
 +            defer {
 +                over = true
-+                (self.next, self.query, self.observer) = (nil, nil, nil)
++                (self.next, self.observer) = (nil, nil)
 +            }
-+            return (self.next, self.query, self.observer)
++            return (self.next, self.observer)
 +        }
 +        if let observer { NotificationCenter.default.removeObserver(observer) }
-+        if let query { queue.async { MDQueryStop(query) } }
++        queue.async { self.stop() }
 +        next?.resume(returning: result)
++    }
++
++    private func stop() {
++        let query = lock.withLock {
++            defer { self.query = nil }
++            return self.query
++        }
++        if let query { MDQueryStop(query) }
 +    }
 +}
 +
@@ -1491,6 +1498,8 @@ index d491bf6..1f35dd7 100644
 +    @ObservationIgnored private var queue = [Found]()
 +    @ObservationIgnored private var works = [Int64: (task: Task<Entry?, Never>, number: Int)]()
 +    @ObservationIgnored private var begun = 0
++    /// The number that the hunter gave to the question on screen.
++    @ObservationIgnored private var turn = 0
 +    @ObservationIgnored private var due = false
 +    /// Asking macOS about its index takes a moment, and the answer is good for a while.
 +    @ObservationIgnored private var health: (good: Bool, time: ContinuousClock.Instant)?
@@ -1565,6 +1574,7 @@ index d491bf6..1f35dd7 100644
 +            guard !Task.isCancelled else { return }
 +            let turn = await hunter.start(wanted, terms)
 +            guard !Task.isCancelled else { return }
++            self.turn = turn
 +            // The folders of the person are read whatever the index says. They begin a little later, because most
 +            // questions are over by then, and a slow one already shows something.
 +            let everywhere = terms.place.isEmpty || terms.place == "/"
@@ -1576,9 +1586,10 @@ index d491bf6..1f35dd7 100644
 +                if wanted.genre == .apps || (wanted.genre == .all && !terms.words.isEmpty), let apps = list.popFirst() {
 +                    guard await ask(apps, terms, turn, began) else { return }
 +                }
-+                // Without the index the other questions would make macOS read the whole disk each time.
-+                if await !health { gaps.insert(.index) }
++                let good = await health
 +                guard !Task.isCancelled else { return }
++                // Without the index the other questions would make macOS read the whole disk each time.
++                if !good { gaps.insert(.index) }
 +                while !gaps.contains(.index), let question = list.popFirst() {
 +                    guard await ask(question, terms, turn, began) else { return }
 +                }
@@ -1647,6 +1658,8 @@ index d491bf6..1f35dd7 100644
 +            guard let new = await hunter.add(part, turn: turn), !Task.isCancelled else { return false }
 +            guard new else { continue }
 +            await show()
++            // The question may have changed meanwhile, and the times are of the new one.
++            guard !Task.isCancelled else { return false }
 +            if pace == nil { pace = (began.duration(to: .now), nil) }
 +        }
 +        return !Task.isCancelled
@@ -1696,7 +1709,8 @@ index d491bf6..1f35dd7 100644
 +
 +    private func show() async {
 +        let new = await hunter.answer(order: wanted.order, short: Self.short, long: long)
-+        guard !Task.isCancelled, !wanted.isEmpty else { return }
++        // Two lists may be on the way at the same time, and only the one of this question counts.
++        guard !Task.isCancelled, !wanted.isEmpty, new.turn == turn else { return }
 +        if new != answer { answer = new }
 +        // A filter cannot decide about a folder before somebody reads it. The last of the queue goes first.
 +        for item in new.waiting.prefix(300).reversed() {
@@ -2608,10 +2622,10 @@ index 3edeeaa..c1d6b32 100644
          _ bytes: Int64, _ empty: Bool, _ cache: Bool, _ verdict: (risk: Risk, care: Care), _ incomplete: Bool
 diff --git a/BrisaCore/Sources/BrisaCore/Seek.swift b/BrisaCore/Sources/BrisaCore/Seek.swift
 new file mode 100644
-index 0000000..c623e9d
+index 0000000..71c3084
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/Seek.swift
-@@ -0,0 +1,464 @@
+@@ -0,0 +1,467 @@
 +import FileProbe
 +import Foundation
 +
@@ -2875,6 +2889,8 @@ index 0000000..c623e9d
 +        public let bytes: Int64
 +        public var id: Genre { genre }
 +    }
++    /// Which question it answers.
++    public internal(set) var turn = 0
 +    public var parts = [Part]()
 +    public var total = 0
 +    /// Folders and apps that have to be read before anybody knows whether, or where, they appear.
@@ -3010,6 +3026,7 @@ index 0000000..c623e9d
 +    /// - Parameter short: how many apps and folders come before the files.
 +    public func answer(order: Wanted.Order, short: Int, long: Int) -> Answer {
 +        var answer = Answer()
++        answer.turn = turn
 +        var items = Array(found.values)
 +        if wanted.size != .any || wanted.age != .any || order == .size {
 +            let unknown = items.filter { order == .size ? $0.entry.glance : passes($0.entry, $0.date) == nil }
@@ -3328,10 +3345,10 @@ index a5f8c12..cc1e367 100644
  int br_rename(int from, const char *name, int to, const char *target);
 diff --git a/BrisaCore/Tests/BrisaCoreTests/SeekTests.swift b/BrisaCore/Tests/BrisaCoreTests/SeekTests.swift
 new file mode 100644
-index 0000000..a27478e
+index 0000000..c3cb771
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/SeekTests.swift
-@@ -0,0 +1,542 @@
+@@ -0,0 +1,543 @@
 +@testable import BrisaCore
 +import XCTest
 +
@@ -3396,7 +3413,7 @@ index 0000000..a27478e
 +        let decomposed = try await search("relatório".decomposedStringWithCanonicalMapping)
 +        XCTAssertEqual(decomposed.total, 2)
 +        let nothing = try await search("relatorio 2025")
-+        XCTAssertEqual(nothing, Answer())
++        XCTAssertTrue(nothing.parts.isEmpty && nothing.total == 0 && nothing.waiting.isEmpty)
 +    }
 +
 +    func testEndingsAndPlaces() async throws {
@@ -3571,6 +3588,7 @@ index 0000000..a27478e
 +        XCTAssertNil(late)
 +        let answer = await hunter.answer(order: .best, short: 5, long: 100)
 +        XCTAssertEqual(answer.total, 0)
++        XCTAssertEqual(answer.turn, second, "The screen knows which question it is about")
 +        let other = await hunter.add([Sighting(f.home + "/one.txt")], turn: second)
 +        XCTAssertEqual(other, false, "It does not have the words of the new question")
 +    }
@@ -3875,10 +3893,10 @@ index 0000000..a27478e
 +    }
 +}
 diff --git a/BrisaTests/FindTests.swift b/BrisaTests/FindTests.swift
-index 4be3fd4..e1df1f5 100644
+index 4be3fd4..c2d4382 100644
 --- a/BrisaTests/FindTests.swift
 +++ b/BrisaTests/FindTests.swift
-@@ -1,4 +1,319 @@
+@@ -1,4 +1,321 @@
 +import AppKit
 +import BrisaCore
  import XCTest
@@ -4037,6 +4055,8 @@ index 4be3fd4..e1df1f5 100644
 +        for text in ["safari", "xcode", "safari"] {
 +            seeker.wanted.text = text
 +            try await wait(60) { seeker.pace != nil }
++            let names = seeker.answer.items.map { $0.entry.name.lowercased() }
++            XCTAssertEqual(names.filter { !$0.contains(text) }, [], "The answer of the last question does not stay")
 +            print("First results for “\(text)”: \(seeker.pace!.first), \(seeker.answer.total) results")
 +            try await wait(20) { seeker.answer.parts.first?.genre == .apps }
 +        }
