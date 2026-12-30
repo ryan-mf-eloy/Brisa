@@ -788,10 +788,10 @@ index 093a075..3afcc66 100644
  }
 diff --git a/BrisaCore/Sources/BrisaCore/BlockPlan.swift b/BrisaCore/Sources/BrisaCore/BlockPlan.swift
 new file mode 100644
-index 0000000..682cbd0
+index 0000000..fd33667
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/BlockPlan.swift
-@@ -0,0 +1,411 @@
+@@ -0,0 +1,421 @@
 +import Foundation
 +
 +/// What has to be written so that macOS blocks the list, in layers, because each one alone has a way around it:
@@ -948,11 +948,12 @@ index 0000000..682cbd0
 +        }
 +        let head = [
 +            "# What Brisa blocks. Change it in Brisa, Network, Block. Without Brisa, this takes everything out:",
-+            "# sudo sh -c ': > \(folder)/list; sh \(folder)/Brisa apply'",
++            "# sudo sh -c ': > \(folder)/wanted; sh \(folder)/Brisa apply'",
 +        ]
-+        write((head + self.lines(list, near: near)).joined(separator: "\n"), to: "\"$F/list\"", mode: "644")
++        // The item of the system may be working on the list of now, so the new one waits beside it for its turn.
 +        write(program, to: "\"$F/Brisa\"", mode: "755")
-+        if !list.isEmpty { write(property(list, calendar: calendar), to: "'\(daemon)'", mode: "644") }
++        write(property(list, calendar: calendar), to: "\"$F/item\"", mode: "644")
++        write((head + self.lines(list, near: near)).joined(separator: "\n"), to: "\"$F/wanted\"", mode: "644")
 +        lines.append("exec /bin/sh \"$F/Brisa\" apply")
 +        return lines.joined(separator: "\n") + "\n"
 +    }
@@ -1001,12 +1002,14 @@ index 0000000..682cbd0
 +        set -f
 +        MODE=${1:-keep}; CODE=0; EMPTY=; P=
 +        fail() { CODE=$1; echo "$2" >&2; }
-+        [ -f "$F/list" ] || exit 0
++        [ -d "$F" ] || exit 0
 +        # Only one at a time. What was left by a program that ended badly is not waited for.
 +        i=0; while ! mkdir "$F/busy" 2>/dev/null; do i=$((i + 1)); [ $i -gt 30 ] && break; sleep 1; done
 +        W=$(mktemp -d "$F/work.XXXXXX") || exit 5
 +        trap 'rm -rf "$W" "$F/busy"' EXIT
 +        trap 'exit 1' HUP INT TERM
++        if [ "$MODE" = apply ] && [ -f "$F/wanted" ]; then mv -f "$F/wanted" "$F/list"; fi
++        [ -f "$F/list" ] || exit 0
 +
 +        # The list without what is over.
 +        awk -v now="$(date +%s)" '
@@ -1128,14 +1131,18 @@ index 0000000..682cbd0
 +                case $url in *[!A-Za-z0-9._~:/?#@!\$\&\(\)*+,\;=%-]*) continue;; esac
 +                [ ${#url} -lt 1500 ] || continue
 +                case $I in *'<dictionary>'*) had=1;; *) had=0;; esac
++                # Written down first, so that nothing is lost if the Mac turns off in between.
++                remember "$had ${on:--} ${url:--}" || continue
 +                networksetup -setautoproxyurl "$name" "$V" > /dev/null 2>&1
-+                before="$had ${on:--} ${url:--}"
 +                I=$(show "$id/Proxies"); url=$(key ProxyAutoConfigURLString)
-+                case $url in "$S"*) grep -v "^$id " "$F/networks" > "$W/taken"; echo "$id $before" >> "$W/taken"
-+                    cp "$W/taken" "$F/new" && mv -f "$F/new" "$F/networks";; esac
++                case $url in "$S"*) ;; *) remember '';; esac
 +            done < "$W/services"
 +            if [ -s "$W/undo" ]; then { cat "$W/undo"; echo commit; echo apply; } | scutil --prefs > /dev/null; fi
 +            [ -s "$W/zones" ] || rm -f "$F/networks"
++        }
++        remember() {
++            { grep -v "^$id " "$F/networks"; [ -z "$1" ] || echo "$id $1"; } > "$W/taken"
++            cp "$W/taken" "$F/new" && mv -f "$F/new" "$F/networks"
 +        }
 +        undo() {
 +            set -- $known
@@ -1180,6 +1187,7 @@ index 0000000..682cbd0
 +        if [ -n "$LIVE" ]; then networks; domains; fi
 +        names; firewall
 +        if [ -z "$EMPTY" ]; then
++            [ "$MODE" != apply ] || [ ! -f "$F/item" ] || mv -f "$F/item" "$D"
 +            if [ -n "$LIVE" ]; then
 +                cut
 +                if [ "$MODE" = apply ]; then
@@ -1191,6 +1199,8 @@ index 0000000..682cbd0
 +        fi
 +        # Nothing is blocked. If a part could not be taken out, what is needed to try again stays.
 +        [ $CODE = 0 ] || exit $CODE
++        # Somebody asked for something new in the meantime. That one goes on from here.
++        [ ! -f "$F/wanted" ] || exit 0
 +        if [ -n "$LIVE" ]; then
 +            pfctl -q -a "$A.open" -F all 2>/dev/null
 +            T=$(cat "$F/token" 2>/dev/null); [ -z "$T" ] || pfctl -X "$T" 2>/dev/null
@@ -1638,10 +1648,10 @@ index edb8ca6..8446e7b 100644
 -}
 diff --git a/BrisaCore/Tests/BrisaCoreTests/BlockPlanTests.swift b/BrisaCore/Tests/BrisaCoreTests/BlockPlanTests.swift
 new file mode 100644
-index 0000000..f531a6b
+index 0000000..d203970
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/BlockPlanTests.swift
-@@ -0,0 +1,562 @@
+@@ -0,0 +1,584 @@
 +import XCTest
 +
 +@testable import BrisaCore
@@ -2092,6 +2102,28 @@ index 0000000..f531a6b
 +                XCTAssertNoThrow(try one.add(name), name)
 +            }
 +        }
++    }
++
++    /// The item of the system may run at the same time as a change. It works on the list of before and leaves the new one.
++    func testANewListIsNeverLostToTheOneBeforeIt() throws {
++        let plan = try mac()
++        try write("1800000000", "now")
++        var list = BlockList()
++        try list.add("example.com", until: Date(timeIntervalSince1970: 1_800_000_100))
++        XCTAssertEqual(try shell(["-c", plan.script(list)]).status, 0)
++        XCTAssertFalse(exists("tools/brisa/wanted"))
++        try write("site other.org 0\nname other.org\nzone other.org\n", "tools/brisa/wanted")
++        XCTAssertEqual(try shell([home + "/tools/brisa/Brisa", "keep"]).status, 0)
++        XCTAssertEqual(plan.current(at: Date(timeIntervalSince1970: 1_800_000_000)), list)
++        // Even when everything of before is over.
++        try write("1800000101", "now")
++        XCTAssertEqual(try shell([home + "/tools/brisa/Brisa", "keep"]).status, 0)
++        XCTAssertTrue(exists("tools/brisa/wanted"))
++        XCTAssertEqual(try shell([home + "/tools/brisa/Brisa", "apply"]).status, 0)
++        XCTAssertEqual(plan.current().entries, ["other.org"])
++        XCTAssertTrue(plan.named().contains("other.org"))
++        XCTAssertEqual(try shell(["-c", plan.script(BlockList())]).status, 0)
++        XCTAssertFalse(exists("tools"))
 +    }
 +
 +    func testAFolderPreparedBySomebodyElseIsNotTrusted() throws {
@@ -2624,10 +2656,10 @@ index 44dca86..1592135 100644
  }
 diff --git a/Tools/check_block.py b/Tools/check_block.py
 new file mode 100644
-index 0000000..c81b951
+index 0000000..a8d9622
 --- /dev/null
 +++ b/Tools/check_block.py
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,217 @@
 +#!/usr/bin/env python3
 +"""Proves Block on the real files, network and browsers of a disposable Mac.
 +
@@ -2820,7 +2852,9 @@ index 0000000..c81b951
 +    print("== A list of the first version", flush=True)
 +    script("first")
 +    expect("the first version blocks", run("dscacheutil -q host -a name www.youtube.com | grep -c 0.0.0.0") == "1")
-+    script("apply"); script("remove"); time.sleep(2)
++    # One right after the other: the item of the system starts in the middle and may not bring anything back.
++    for _ in range(3): script("apply"); script("remove")
++    time.sleep(2)
 +    same({key: before[key] for key in before if key not in ("firewall", "file")}, "upgraded and removed")
 +
 +    if os.path.exists(folder + "/timed.sh"):

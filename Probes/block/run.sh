@@ -42,9 +42,23 @@ TEST_RUNNER_BRISA_REAL=1 check testTheWholeWayWithSafariOpen && WHOLE=0 || WHOLE
 sudo security authorizationdb write system.privilege.admin < "$RUNNER_TEMP/right.plist"
 [ $SEEN$WHOLE = 00 ]
 STEP
-export BRISA_BROWSERS="${BROWSERS:-firefox safari}"
-echo "=== step one"; SECONDS=0; bash -e out/one.sh 2>&1 | grep -v "  ok  "; echo "status ${PIPESTATUS[0]} in $SECONDS s"
+cat > out/neighbors.py <<'STEP'
+import sys, time; sys.path.insert(0, "Tools"); import check_block as c
+b = c.Browser("safari"); print(b.visit("https://www.google.com/")); first = b.ask("GET", "/window")
+new = b.ask("POST", "/window/new", {"type": "tab"})["handle"]; b.ask("POST", "/window", {"handle": new}); print(b.visit(c.SITE)); time.sleep(3)
+b.ask("POST", "/window", {"handle": first}); print("google before", b.fetch())
+print(c.run("sudo sh out/temp/apply.sh")); print("rules", c.run("sudo pfctl -a com.apple/org.brisa.blocker.open -sr 2>/dev/null | wc -l"))
+for i in range(5):
+    t = time.time(); print("google after", b.fetch(), round(time.time() - t, 1))
+b.ask("POST", "/window", {"handle": new})
+for i in range(3):
+    t = time.time(); print("youtube after", b.fetch(), round(time.time() - t, 1))
+b.close(); print(c.run("sudo sh out/temp/remove.sh"))
+STEP
+export BRISA_BROWSERS="chrome edge firefox safari"
+echo "=== step one"; SECONDS=0; bash -e out/one.sh 2>&1 | grep -v -E "  ok  |Compiling|^\\+|Test S"; echo "status ${PIPESTATUS[0]} in $SECONDS s"
+echo "=== neighbors"; python3 out/neighbors.py
 build || { grep -E 'error' -A6 out/build.log | grep -v "^--" | head -80; return 1; }
-echo "=== step two"; SECONDS=0; bash -e out/two.sh; echo "status $? in $SECONDS s"
-tests BrisaTests/BlockTests BrisaTests/ServiceTests BrisaUITests/BlockFlowTests BrisaUITests/NavigationTests
-ls /Library/PrivilegedHelperTools /etc/hosts*; sudo pfctl -s info 2>/dev/null | head -1
+echo "=== step two"; SECONDS=0; bash -e out/two.sh | grep -v IDETest; echo "status ${PIPESTATUS[0]} in $SECONDS s"
+tests BrisaTests/BlockTests BrisaUITests/BlockFlowTests
+ls /Library/PrivilegedHelperTools /etc/hosts*
