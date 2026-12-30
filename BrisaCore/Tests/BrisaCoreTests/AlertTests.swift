@@ -11,7 +11,7 @@ final class AlertTests: XCTestCase {
         var date = Date(timeIntervalSince1970: 1_800_000_000)
         var awake: TimeInterval = 5000
         var said = [AlertFact]()
-        var over = [String]()
+        var over = [String](), left = [String]()
         var news = [AlertFact]()
 
         /// Open for a while, with nothing wrong.
@@ -21,10 +21,10 @@ final class AlertTests: XCTestCase {
             run(120) { $0.link = .fine }
         }
         mutating func run(_ seconds: TimeInterval, every step: TimeInterval = 15, _ set: (inout MacLook) -> Void) {
-            var left = seconds
-            while left > 0 {
-                let part = min(step, left)
-                left -= part
+            var rest = seconds
+            while rest > 0 {
+                let part = min(step, rest)
+                rest -= part
                 date += part
                 awake += part
                 var look = MacLook(date: date, awake: awake)
@@ -36,6 +36,7 @@ final class AlertTests: XCTestCase {
                     case .ends(let key, let fact):
                         over.append(key)
                         if let fact { news.append(fact) }
+                    case .left(let key): left.append(key)
                     }
                 }
             }
@@ -167,8 +168,10 @@ final class AlertTests: XCTestCase {
         mac.run(90) { $0.pressure = .normal }
         XCTAssertEqual(mac.over, ["memory"])
         var other = Mac()
-        other.run(15) { $0.pressure = .critical; $0.programs = list }
+        let small = [program("Dock", 0, gigabytes: 0.9, stoppable: false), program("Notes", 0, gigabytes: 0.2)]
+        other.run(15) { $0.pressure = .critical; $0.programs = small }
         XCTAssertEqual(other.said.map(\.level), [.urgent], "At once")
+        XCTAssertEqual(other.said[0].text, "Quit something now, or apps may stop answering.", "No name that does not help")
     }
 
     func testHeatFollowsTheLevelOfTheSystem() {
@@ -228,7 +231,8 @@ final class AlertTests: XCTestCase {
         lost.run(60) { $0.link = .lost }
         XCTAssertEqual(lost.titles, ["No internet"])
         let next = Mac(memory: lost.rules.memory)
-        XCTAssertEqual(next.over, ["internet"])
+        XCTAssertEqual(next.left, ["internet"])
+        XCTAssertEqual(next.over, [])
         XCTAssertEqual(next.news, [])
     }
 
@@ -260,6 +264,16 @@ final class AlertTests: XCTestCase {
         XCTAssertEqual(mac.titles, [], "The minutes before the sleep do not count")
         mac.run(120) { $0.cpu = 99; $0.programs = list; $0.link = .fine }
         XCTAssertEqual(mac.titles, ["Your Mac is very busy"])
+    }
+
+    func testTheNightEndsWhatWasGoingOn() {
+        var mac = Mac()
+        mac.run(60) { $0.link = .lost }
+        XCTAssertEqual(mac.titles, ["No internet"])
+        mac.sleep(8 * 3600)
+        mac.run(300) { $0.link = .fine }
+        XCTAssertEqual(mac.left, ["internet"])
+        XCTAssertEqual(mac.news, [], "Nobody wants to hear in the morning that it was away for 8 hours")
     }
 
     func testAClockThatChangesIsNotASleepingMac() {
@@ -406,6 +420,37 @@ final class AlertTests: XCTestCase {
         XCTAssertEqual(watch.look(back, awake: 95).silence, 0)
     }
 
+    func testADeadServerDoesNotMakeBrisaAskAllNight() {
+        var doubt = Doubt()
+        var voices = WireWatch.Voices()
+        XCTAssertFalse(doubt.grows(voices, awake: 0))
+        voices.deaf = 1
+        voices.silence = 20
+        XCTAssertTrue(doubt.grows(voices, awake: 20))
+        XCTAssertFalse(doubt.asks(voices, awake: 20), "One server alone needs more time")
+        voices.heard = 1
+        XCTAssertFalse(doubt.grows(voices, awake: 20), "Somebody else answers")
+        voices.heard = 0
+        voices.deaf = 2
+        XCTAssertTrue(doubt.asks(voices, awake: 20))
+        var count = 0
+        voices.silence = 60
+        for second in stride(from: 20.0, to: 8 * 3600, by: 15) where doubt.asks(voices, awake: second) {
+            doubt.heard(.yes, awake: second)
+            count += 1
+        }
+        XCTAssertLessThan(count, 36, "About four times an hour in the worst case")
+        // A real outage is followed closely, to know when it ends.
+        doubt.forget()
+        doubt.heard(.none, awake: 0)
+        XCTAssertFalse(doubt.asks(voices, awake: 30))
+        XCTAssertTrue(doubt.asks(voices, awake: 45))
+        voices.silence = 100
+        XCTAssertFalse(Doubt.proves(voices))
+        voices.deaf = 3
+        XCTAssertTrue(Doubt.proves(voices))
+    }
+
     func testOneSlowServerIsNotASlowConnection() {
         var watch = WireWatch()
         func list(_ delays: [Double], _ heard: UInt32) -> [Wire] {
@@ -455,8 +500,12 @@ final class AlertTests: XCTestCase {
         XCTAssertNotNil(log.end("space", at: now + 60))
         XCTAssertEqual(log.unread, 0)
         XCTAssertEqual(log.notes[0].ended, now + 60)
+        log.add(note(2, now, key: "heat"))
+        XCTAssertEqual(log.end("heat", at: nil)?.ended, now, "Nobody knows when")
+        log.memory.told = ["heat": .init(date: now, level: .urgent, open: false), "space": .init(date: now, level: .warning, open: true)]
         log.trim(now + 31 * 86400)
         XCTAssertEqual(log.notes, [])
+        XCTAssertEqual(Set(log.memory.told.keys), ["space"], "What still goes on is remembered")
     }
 
     func testFileIsPrivateAndABrokenOneStartsAgain() throws {

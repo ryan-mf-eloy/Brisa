@@ -43,10 +43,11 @@ struct AlertSettings: View {
     private var page: some View {
         @Bindable var alerts = alerts
         return HStack(spacing: 2) {
-            Toggle("Confirm outages with Apple", isOn: $alerts.usesPage).accessibilityIdentifier("alerts-page")
+            Toggle("Confirm with Apple", isOn: $alerts.usesPage).accessibilityIdentifier("alerts-page")
             InfoTip(
                 "Brisa follows the connections your apps already have, and sends nothing. Only when they stop getting "
-                    + "answers, it asks Apple for the small page macOS uses to test a network.")
+                    + "answers, it asks Apple for the small page macOS uses to test a network. Then an outage is not "
+                    + "confused with one site that is down.")
         }.frame(height: 18)
     }
 }

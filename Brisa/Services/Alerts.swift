@@ -138,6 +138,9 @@ import UserNotifications
                 } else {
                     herald?.withdraw([key])
                 }
+            case .left(let key):
+                log.end(key, at: nil)
+                herald?.withdraw([key])
             }
         }
         if let watch { log.memory = watch.memory }
@@ -282,7 +285,8 @@ import UserNotifications
         content.sound = sound ? .default : nil
         // Notifications of one subject stay together, and the Focus of the person decides about all of them.
         content.threadIdentifier = note.kind.group.rawValue
-        content.interruptionLevel = note.level == .info ? .passive : .active
+        // Good news about something that was told is worth a banner too, without a sound. Other news only goes to the list.
+        content.interruptionLevel = note.level == .info && note.key == nil ? .passive : .active
         content.relevanceScore = note.level == .urgent ? 1 : 0.5
         content.categoryIdentifier = category
         content.userInfo = ["note": note.id.uuidString, "kind": note.kind.rawValue]

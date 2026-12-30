@@ -44,7 +44,7 @@ public struct AlertNote: Codable, Identifiable, Equatable, Sendable {
     public var read: Bool
     /// What is being followed, so that the end of it finds this note. Alerts of other parts of the app have none.
     public let key: String?
-    /// When it was over.
+    /// When it was over. The same as `date` when nobody knows, because Brisa was closed.
     public var ended: Date?
     /// Made for a test. The interface always says so.
     public let sample: Bool
@@ -95,12 +95,13 @@ public struct AlertLog: Codable, Equatable, Sendable {
     public mutating func trim(_ now: Date) {
         notes.removeAll { now.timeIntervalSince($0.date) > Self.age }
         if notes.count > Self.limit { notes.removeLast(notes.count - Self.limit) }
+        memory.trim(now)
     }
 
     /// The open note about something that is over. What is over needs no attention, so it counts as read.
-    @discardableResult public mutating func end(_ key: String, at date: Date) -> AlertNote? {
+    @discardableResult public mutating func end(_ key: String, at date: Date?) -> AlertNote? {
         guard let index = notes.firstIndex(where: { $0.key == key && $0.ended == nil }) else { return nil }
-        notes[index].ended = date
+        notes[index].ended = date ?? notes[index].date
         notes[index].read = true
         return notes[index]
     }

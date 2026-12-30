@@ -77,6 +77,10 @@ public struct AlertMemory: Codable, Equatable, Sendable {
     }
     var told = [String: Told]()
     public init() {}
+    /// The longest rest is of days. What is older only takes space.
+    mutating func trim(_ now: Date) {
+        told = told.filter { $0.value.open || abs(now.timeIntervalSince($0.value.date)) < AlertLog.age }
+    }
 }
 
 public struct AlertFact: Sendable, Equatable {
@@ -97,6 +101,8 @@ public enum AlertChange: Sendable, Equatable {
     case begins(AlertFact)
     /// It is over. Good news that the person waits for comes along.
     case ends(String, AlertFact?)
+    /// It was going on when Brisa closed or the Mac slept, and nobody knows when it was over.
+    case left(String)
 }
 
 /// When a reading deserves an alert. Each one has a limit to begin and another to end, a time it has to last, and a rest
@@ -115,12 +121,13 @@ public struct AlertRules: Sendable {
         /// The person sees what is in front, so it may work three times longer.
         public static let front = 3.0
         public static let pressureFor: TimeInterval = 3 * 60
+        public static let big = 500_000_000.0
         public static let hotFor: TimeInterval = 60
         public static let spaceFor: TimeInterval = 60
         /// Two levels of space: a share of a small disk, and a fixed size on a large one.
         public static func low(_ total: Int64) -> Int64 { min(total / 10, 20_000_000_000) }
         public static func scarce(_ total: Int64) -> Int64 { min(total / 33, 5_000_000_000) }
-        public static let offlineFor: TimeInterval = 30
+        public static let offlineFor: TimeInterval = 20
         public static let dropsFor: TimeInterval = 10 * 60
         public static let drops = 3
         /// Bars of the menu: at one of these the radio barely holds.
@@ -153,26 +160,23 @@ public struct AlertRules: Sendable {
     private var falls = [TimeInterval]()
     private var tunnels = [String: TimeInterval]()
     private var missing = [String: TimeInterval]()
-    /// Notes left open by the last session that nobody follows anymore.
-    private var left = [String]()
 
     public init(memory: AlertMemory = AlertMemory()) {
         self.memory = memory
-        for (key, told) in memory.told where told.open {
-            // Only the disk stays as it was while the app is closed.
-            if key == "space" { episodes[key] = Episode(told: told.level) } else { left.append(key) }
-        }
+        if let told = memory.told["space"], told.open { episodes["space"] = Episode(told: told.level) }
     }
 
     public mutating func look(_ look: MacLook) -> [AlertChange] {
         var out = [AlertChange]()
-        for key in left { finish(key, nil, &out) }
-        left = []
         if let last {
             let slept = look.date.timeIntervalSince(last.date) - (look.awake - last.awake)
-            if slept > 30 || look.awake < last.awake { wake(look.awake) }
+            if slept > 30 || look.awake < last.awake {
+                quiet = look.awake + Limit.waking
+                restart(&out)
+            }
         } else {
             quiet = look.awake + Limit.opening
+            restart(&out)
         }
         last = (look.date, look.awake)
         guard look.awake >= quiet else {
@@ -188,10 +192,14 @@ public struct AlertRules: Sendable {
         return out
     }
 
-    /// Everything that was being counted starts again. What was said stays said.
-    private mutating func wake(_ awake: TimeInterval) {
-        quiet = awake + Limit.waking
-        episodes = episodes.filter { $0.value.told != nil }.mapValues { Episode(began: $0.began, told: $0.told) }
+    /// The app was closed or the Mac slept. Only the disk stays as it was. The rest starts again, and good news about
+    /// yesterday would help nobody.
+    private mutating func restart(_ out: inout [AlertChange]) {
+        for key in memory.told.filter({ $0.value.open && $0.key != "space" }).keys.sorted() {
+            memory.told[key]?.open = false
+            out.append(.left(key))
+        }
+        episodes = episodes.filter { $0.key == "space" && $0.value.told != nil }.mapValues { Episode(told: $0.told) }
         runs = [:]
         falls = []
         tunnels = [:]
@@ -328,7 +336,8 @@ public struct AlertRules: Sendable {
             "memory", state, look, wait: { $0 == .urgent ? 0 : Limit.pressureFor }, calm: 60, rest: Limit.strain, &out
         ) { level in
             guard let programs = look.programs else { return nil }
-            let first = Self.groups(programs, by: { Double($0.bytes) }).first
+            // Only a name that helps: an app the person can quit, and big enough to matter.
+            let first = Self.groups(programs, by: { Double($0.bytes) }).first { $0.stoppable && $0.value >= Limit.big }
             let who = first.map { "\($0.name) uses the most, \(Words.size(Int64($0.value))). " } ?? ""
             return level == .urgent
                 ? AlertFact(

@@ -121,7 +121,7 @@ struct MenuPanel: View {
             if let state = heat.reading?.state, state != .nominal {
                 Chip(state.name + " heat", symbol: "thermometer.medium", tint: state.color)
             }
-            turn(.alerts, alerts.unread > 0 ? "bell.fill" : "bell", "Alerts")
+            turn(.alerts, !alerts.on ? "bell.slash" : alerts.unread > 0 ? "bell.fill" : "bell", "Alerts")
                 .overlay(alignment: .topTrailing) {
                     if page != .alerts { AlertCount(count: alerts.unread).offset(x: 1, y: -1).allowsHitTesting(false) }
                 }

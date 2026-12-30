@@ -232,12 +232,14 @@ final class AlertTests: XCTestCase {
         await run(watch, time, minutes: 1)
         XCTAssertEqual(mac.pages, 1)
         XCTAssertEqual(said, [], "Apple answered, so it was only that server")
-        // And now nobody.
+        // And now nobody. After a false alarm, Brisa waits some minutes before it asks again.
         mac.set { $0.page = .none }
-        await run(watch, time, minutes: 2.5)
+        await run(watch, time, minutes: 3)
+        XCTAssertEqual(mac.pages, 1)
+        await run(watch, time, minutes: 4)
         guard case .begins(let fact)? = said.first else { return XCTFail("\(said)") }
         XCTAssertEqual(fact.title, "No internet")
-        XCTAssertLessThanOrEqual(mac.pages, 5, "Less than twice a minute")
+        XCTAssertLessThanOrEqual(mac.pages, 6, "Less than twice a minute")
         mac.set { $0.wires = wires(0, heard: 2) }
         await run(watch, time, minutes: 0.5)
         guard case .ends("internet", let news)? = said.last else { return XCTFail("\(said)") }
@@ -253,6 +255,11 @@ final class AlertTests: XCTestCase {
         XCTAssertEqual(said, [])
         await run(watch, time, minutes: 2)
         XCTAssertEqual(said.count, 1)
+        XCTAssertEqual(mac.pages, asked)
+        // A Mac that wakes up finds every old connection silent, and that says nothing.
+        watch.usesPage = true
+        time.date += 8 * 3600
+        await run(watch, time, minutes: 0.25)
         XCTAssertEqual(mac.pages, asked)
     }
 

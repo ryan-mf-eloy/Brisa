@@ -139,6 +139,7 @@ enum WireProbe {
 /// programs only when the processor is working, and what macOS tells by itself is heard instead of asked.
 @MainActor final class AlertWatch {
     static let pace: TimeInterval = 15
+    static let quick: TimeInterval = 5
     /// Between two readings of what changes slowly or costs more.
     static let seldom: TimeInterval = 55
     /// The same, for a disk with a lot of space.
@@ -163,12 +164,17 @@ enum WireProbe {
     private var path: NWPathMonitor?
     private var tokens = [any NSObjectProtocol]()
 
+    private var last: (date: Date, awake: TimeInterval)?
     private var ticks: Ticks?
     private var working = false, pressed = false, roomy = false
-    private var spaceAt = -TimeInterval.infinity, networkAt = -TimeInterval.infinity, pageAt = -TimeInterval.infinity
+    private var spaceAt = -TimeInterval.infinity, networkAt = -TimeInterval.infinity
     /// Time each program had used the processor, to know its average since then.
     private var used: (at: TimeInterval, seconds: [ProcessRow.Key: Double])?
     private var wires = WireWatch()
+    private var doubt = Doubt()
+    /// The next look comes sooner while something may be wrong with the connection.
+    private var soon = false
+    private var silentAt: TimeInterval?
     private var link = LinkLook()
     private var way = RouteState.unknown
 
@@ -218,7 +224,7 @@ enum WireProbe {
 
     /// macOS chooses the exact moment, together with the work of other programs, so that the Mac wakes up less.
     private func rest() async {
-        let seconds = hurry ? 1 : Self.pace
+        let seconds = hurry ? 1 : soon ? Self.quick : Self.pace
         hurry = false
         let nap = Task { () -> Void in try? await Task.sleep(for: .seconds(seconds), tolerance: .seconds(seconds / 3)) }
         self.nap = nap
@@ -249,6 +255,7 @@ enum WireProbe {
     }
     func follow(_ state: RouteState) {
         way = state
+        doubt.forget()
         networkAt = -.infinity
         nudge()
     }
@@ -260,6 +267,8 @@ enum WireProbe {
         looking = true
         defer { looking = false }
         let (date, awake) = clock()
+        if let last, date.timeIntervalSince(last.date) - (awake - last.awake) > 30 { wake() }
+        last = (date, awake)
         var order = AlertSource.Order()
         let performance = groups.contains(.performance)
         let connection = groups.contains(.connection)
@@ -288,6 +297,15 @@ enum WireProbe {
         looks += 1
         let changes = rules.look(look)
         if !changes.isEmpty { report(changes, date) }
+    }
+
+    /// The Mac slept. What was read before says nothing about now.
+    private func wake() {
+        ticks = nil
+        used = nil
+        wires.forget()
+        link.answer = .unknown
+        networkAt = -.infinity
     }
 
     private func load(_ answer: AlertSource.Answer, _ look: inout MacLook) {
@@ -369,30 +387,29 @@ enum WireProbe {
         link.way = way
         guard let list = answer.wires, !answer.proxied, way == .available else {
             wires.forget()
+            soon = false
             link.answer = .unknown
             link.delay = nil
             return link
         }
         let voices = wires.look(list, awake: awake)
         link.delay = voices.delay
-        if voices.heard > 0 {
-            link.answer = .yes
-        } else if voices.silence >= Self.pace {
-            await doubt(voices, awake)
-        }
+        if voices.heard > 0 { link.answer = .yes } else { await decide(voices, awake) }
+        // Until it is sure, and then until it is said.
+        silentAt = link.answer == .none ? silentAt ?? awake : nil
+        soon = silentAt.map { awake - $0 < 30 } ?? doubt.grows(voices, awake: awake)
         return link
     }
 
     /// The programs get no answer. It may be their server, so the test page of Apple decides.
-    private func doubt(_ voices: WireWatch.Voices, _ awake: TimeInterval) async {
+    private func decide(_ voices: WireWatch.Voices, _ awake: TimeInterval) async {
         guard usesPage else {
-            // Without it, only several silent servers for longer are a proof.
-            if voices.silence >= 90 && voices.deaf >= 3 { link.answer = .none }
+            if Doubt.proves(voices) { link.answer = .none }
             return
         }
-        guard awake - pageAt >= 40 else { return }
-        pageAt = awake
+        guard doubt.asks(voices, awake: awake) else { return }
         link.answer = await source.page()
+        doubt.heard(link.answer, awake: awake)
         if link.answer == .yes { wires.answered() }
     }
 }

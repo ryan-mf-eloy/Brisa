@@ -137,7 +137,7 @@ struct AlertList: View {
             TileIcon(symbol: alerts.on ? "bell" : "bell.slash", size: 38).foregroundStyle(Ink.muted)
             VStack(alignment: .leading, spacing: 3) {
                 Text(alerts.on ? "All quiet" : "Alerts are off").font(Face.text(14, .bold))
-                Text(alerts.on ? "What cannot wait shows here, once." : "Nothing is watched while they are off.").secondaryText(12)
+                Text(alerts.on ? "What cannot wait shows here, once." : "Nothing is watched now.").secondaryText(12)
             }
             Spacer(minLength: 0)
             if !alerts.on { Button("Turn on") { alerts.on = true }.buttonStyle(LinkStyle()) }
@@ -184,7 +184,8 @@ struct AlertRow: View {
     private var when: String {
         let start = Self.ago(note.date)
         guard let ended = note.ended else { return start }
-        return start + " · Over " + Self.after(ended.timeIntervalSince(note.date))
+        let length = ended.timeIntervalSince(note.date)
+        return start + (length > 0 ? " · Over " + Self.after(length) : " · Over")
     }
 
     var body: some View {
@@ -199,7 +200,7 @@ struct AlertRow: View {
                     Text(note.text).secondaryText(12).lineLimit(3).fixedSize(horizontal: false, vertical: true)
                     Text(when).font(Face.text(11)).foregroundStyle(Ink.muted.opacity(0.75)).lineLimit(1)
                 }.multilineTextAlignment(.leading)
-                Spacer(minLength: 16)
+                Spacer(minLength: 8)
             }.padding(8).contentShape(Rectangle()).rowSurface()
         }
         .buttonStyle(.plain).help("Open " + note.kind.place)

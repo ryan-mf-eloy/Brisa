@@ -82,6 +82,37 @@ public struct WireWatch: Sendable {
     }
 }
 
+/// When a silence deserves the question to the test page, and when it was asked enough. An app that insists on a server
+/// that is gone must not make Brisa ask Apple all night.
+public struct Doubt: Sendable {
+    private var asked: TimeInterval?
+    /// How many times in a row the page answered, so that the silence was only of those servers.
+    private var fine = 0
+    public init() {}
+
+    /// Two servers that do not answer are a stronger sign than one.
+    static func patience(_ deaf: Int) -> TimeInterval { deaf >= 2 ? 15 : 45 }
+    var pause: TimeInterval { [40, 300, 900][min(fine, 2)] }
+
+    /// Something may be wrong, so the next look should come soon.
+    public func grows(_ voices: WireWatch.Voices, awake: TimeInterval) -> Bool {
+        voices.heard == 0 && voices.deaf > 0 && may(awake)
+    }
+    public func asks(_ voices: WireWatch.Voices, awake: TimeInterval) -> Bool {
+        voices.silence >= Self.patience(voices.deaf) && may(awake)
+    }
+    private func may(_ awake: TimeInterval) -> Bool { asked.map { awake - $0 >= pause } ?? true }
+
+    public mutating func heard(_ answer: LinkAnswer, awake: TimeInterval) {
+        asked = awake
+        fine = answer == .yes ? fine + 1 : 0
+    }
+    /// Without the page, only several silent servers for longer are a proof.
+    public static func proves(_ voices: WireWatch.Voices) -> Bool { voices.silence >= 90 && voices.deaf >= 3 }
+    /// Another network, another story.
+    public mutating func forget() { self = Doubt() }
+}
+
 /// The small page Apple keeps for testing a network. macOS asks for it whenever it joins one.
 public enum TestPage {
     public static let host = "captive.apple.com"
