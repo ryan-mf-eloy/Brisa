@@ -48,20 +48,26 @@ struct Vault: Sendable {
 }
 
 /// The conversation inside Brisa. Each question goes with the readings of that moment, to the provider the person chose
-/// and nowhere else. Nothing is kept after the app closes.
+/// and nowhere else. What was said stays on this Mac, if the person lets it.
 @MainActor @Observable final class Talk {
     enum Setup { static let provider = "chatProvider" }
     typealias Transport = @Sendable (Chat.Request) async throws -> (Int, Data)
 
-    private(set) var messages = [ChatMessage]()
-    private(set) var busy = false
+    /// The conversation on screen. The others wait in the history.
+    private(set) var current = Conversation()
+    /// Conversations with an answer on its way. The person may look at another one meanwhile.
+    private var waiting = [UUID: Conversation]()
+    private var works = [UUID: Task<Void, Never>]()
     private(set) var problem: String?
+    /// Something that changed by itself, as a model that is no longer offered.
+    private(set) var notice: String?
     /// Readings that go with each question. What the person takes out stays out, on every screen and next time.
     var subjects = Set(ReadingKind.allCases) {
         didSet { store?.set(ReadingKind.allCases.filter { !subjects.contains($0) }.map(\.rawValue), forKey: "chatWithout") }
     }
-    /// What was typed and not sent yet. Another screen may fill it.
+    /// What was typed and not sent yet. Another screen may fill it. Each conversation has its own.
     var draft = ""
+    private var drafts = [UUID: String]()
     private(set) var provider: ChatProvider?
     /// Path of Codex, and whether it is signed in with a ChatGPT account.
     private(set) var codex: String?
@@ -70,47 +76,63 @@ struct Vault: Sendable {
     /// Codex was asked at least once since the app opened.
     private(set) var looked = false
     private(set) var ready = Set<ChatProvider>()
-    private(set) var models = [ChatProvider: [String]]()
+    private(set) var models = [ChatProvider: [ChatModel]]()
     private(set) var chosen = [ChatProvider: String]()
+    private var efforts = [ChatProvider: ChatEffort]()
+    /// Providers that were asked for their models and did not answer yet.
+    private(set) var listing = Set<ChatProvider>()
     private(set) var connecting: ChatProvider?
     /// Answers written for a picture. The screen says so.
     let scripted: Bool
+    let history: Conversations
 
     private let vault: Vault
     private let transport: Transport
     private let store: UserDefaults?
     private let isolated: Bool
-    private var work: Task<Void, Never>?
+    private let tool: String?
     private var login: Task<Void, Never>?
+    /// Settings that this version of Codex does not know, so that it is not asked twice.
+    private var strange = Set<String>()
 
-    init(vault: Vault? = nil, store: UserDefaults? = nil, transport: Transport? = nil) {
-        var test = false
+    /// `tool` is a Codex for the tests, in place of the one of this Mac.
+    init(
+        vault: Vault? = nil, store: UserDefaults? = nil, history: Conversations? = nil, tool: String? = nil,
+        transport: Transport? = nil
+    ) {
+        var home: String?
         var script = false
         #if DEBUG
-            test = ProcessInfo.processInfo.environment["BRISA_TEST_HOME"] != nil
+            home = ProcessInfo.processInfo.environment["BRISA_TEST_HOME"]
             script = ProcessInfo.processInfo.environment["BRISA_TEST_CHAT"] != nil
         #endif
-        isolated = test || vault != nil
+        isolated = home != nil || vault != nil
+        self.tool = tool
         scripted = script
-        self.vault = vault ?? (test ? .memory() : .keychain)
-        self.store = store ?? (test || vault != nil ? nil : .standard)
+        self.vault = vault ?? (home != nil ? .memory() : .keychain)
+        let store = store ?? (isolated ? nil : .standard)
+        self.store = store
         self.transport = transport ?? Self.send
-        provider = self.store?.string(forKey: Setup.provider).flatMap(ChatProvider.init(rawValue:))
-        for item in ChatProvider.allCases where item.usesKey {
-            chosen[item] = self.store?.string(forKey: "chatModel-" + item.rawValue)
+        let place = isolated ? home : NSHomeDirectory()
+        self.history = history ?? Conversations(folder: vault == nil ? place.map(Conversations.place) : nil, settings: store)
+        provider = store?.string(forKey: Setup.provider).flatMap(ChatProvider.init(rawValue:))
+        for item in ChatProvider.allCases {
+            chosen[item] = store?.string(forKey: "chatModel-" + item.rawValue)
+            efforts[item] = store?.string(forKey: "chatEffort-" + item.rawValue).flatMap(ChatEffort.init(rawValue:))
             // Only whether there is a key. The key itself is read when a question goes.
-            if self.store?.bool(forKey: "chatKey-" + item.rawValue) == true { ready.insert(item) }
+            if item.usesKey && store?.bool(forKey: "chatKey-" + item.rawValue) == true { ready.insert(item) }
         }
-        let without = Set(self.store?.stringArray(forKey: "chatWithout") ?? [])
+        let without = Set(store?.stringArray(forKey: "chatWithout") ?? [])
         subjects = Set(ReadingKind.allCases.filter { !without.contains($0.rawValue) })
-        if script {
-            provider = .claude
-            ready = [.claude]
-        }
+        if script { rehearse() }
     }
-    var canSend: Bool { provider.map(ready.contains) == true && !busy }
-    /// The chosen one stopped working, as when Codex signs out.
-    var lost: Bool { provider.map { !ready.contains($0) && ($0 != .plan || looked) } ?? false }
+
+    var messages: [ChatMessage] { current.messages }
+    var busy: Bool { works[current.id] != nil }
+    /// The chosen one answers now. It may have stopped, as when Codex signs out.
+    var answers: Bool { provider.map(ready.contains) == true }
+    /// Nobody was chosen, or the one that was is gone. Codex takes a moment to say whether it is there.
+    var silent: Bool { !answers && (provider != .plan || looked) }
 
     private static let send: Transport = { request in
         let session = URLSession(configuration: .ephemeral)
@@ -134,14 +156,21 @@ struct Vault: Sendable {
 
     // MARK: Who answers
 
+    /// The plan is used only while the person wants it. Codex stays signed in for the rest of the Mac.
+    private var planOff: Bool { store?.bool(forKey: "chatPlanOff") ?? false }
+
     /// Looks for Codex and asks it, without a question, whether an account is signed in.
     func look() async {
-        guard !isolated else { return }
+        guard !isolated || tool != nil else {
+            looked = true
+            return
+        }
         defer { looked = true }
         let home = NSHomeDirectory()
         var places: [String] = Chat.codexPlaces.map { $0.hasPrefix("/") ? $0 : "\(home)/\($0)" }
         places.append("/Applications/Codex.app/Contents/Resources/codex")
         places.append("/Applications/ChatGPT.app/Contents/Resources/codex")
+        if let tool { places = [tool] }
         codex = places.first { FileManager.default.isExecutableFile(atPath: $0) }
         guard let codex else {
             signedIn = false
@@ -150,7 +179,7 @@ struct Vault: Sendable {
         }
         let answer = await Command.run(codex, ["login", "status"], environment: Self.surroundings(codex))
         signedIn = answer.status == 0
-        if signedIn { ready.insert(.plan) } else { ready.remove(.plan) }
+        if signedIn && !planOff { ready.insert(.plan) } else { ready.remove(.plan) }
     }
 
     /// Codex opens the browser and does the whole sign-in by itself. Brisa only waits for it to finish.
@@ -162,11 +191,20 @@ struct Vault: Sendable {
             let answer = await Command.run(codex, ["login"], environment: Self.surroundings(codex))
             signing = false
             guard !Task.isCancelled else { return }
+            store?.set(false, forKey: "chatPlanOff")
             await look()
             if signedIn { use(.plan) } else if answer.status != 0 { problem = "The sign-in did not finish. Try again." }
         }
     }
     func stopSigning() { login?.cancel() }
+
+    /// Codex is already signed in, so one click is enough.
+    func connectPlan() {
+        guard signedIn else { return }
+        store?.set(false, forKey: "chatPlanOff")
+        ready.insert(.plan)
+        use(.plan)
+    }
 
     /// Programs installed with npm need to find node, and an app does not get the PATH of the Terminal.
     static func surroundings(_ program: String) -> [String: String] {
@@ -177,10 +215,12 @@ struct Vault: Sendable {
         return values
     }
 
+    /// Also in the middle of a conversation, which goes on with the new one.
     func use(_ item: ChatProvider) {
         guard ready.contains(item) else { return }
         provider = item
         problem = nil
+        notice = nil
         store?.set(item.rawValue, forKey: Setup.provider)
     }
 
@@ -195,11 +235,12 @@ struct Vault: Sendable {
             guard vault.write(item.rawValue, key.trimmingCharacters(in: .whitespacesAndNewlines)) else {
                 throw Chat.Failure("The Keychain did not keep the key.")
             }
-            models[item] = list.all
-            if chosen[item].map(list.all.contains) != true { choose(list.first, for: item) }
+            offer(list.all, first: list.first, for: item)
+            let new = !ready.contains(item)
             ready.insert(item)
             store?.set(true, forKey: "chatKey-" + item.rawValue)
-            use(item)
+            // A new key for one that was already connected does not change who answers.
+            if new || !answers { use(item) }
             return true
         } catch {
             problem = (error as? Chat.Failure)?.text ?? "The key could not be tried."
@@ -207,29 +248,76 @@ struct Vault: Sendable {
         }
     }
 
+    /// Takes the key out of the Keychain, or leaves the plan alone. When it was answering, another one that is ready takes
+    /// its place.
+    func forget(_ item: ChatProvider) {
+        if item.usesKey {
+            _ = vault.write(item.rawValue, nil)
+            store?.removeObject(forKey: "chatKey-" + item.rawValue)
+        } else {
+            store?.set(true, forKey: "chatPlanOff")
+        }
+        ready.remove(item)
+        models[item] = nil
+        guard provider == item else { return }
+        provider = nil
+        store?.removeObject(forKey: Setup.provider)
+        if let other = ChatProvider.allCases.first(where: ready.contains) { use(other) }
+    }
+
+    // MARK: Models
+
+    /// The model that answers now. Before the list arrives, only its exact name is known.
+    func model(_ item: ChatProvider) -> ChatModel? {
+        guard let id = chosen[item] else { return nil }
+        return models[item]?.first { $0.id == id } ?? ChatModel(id: id)
+    }
+
+    /// The level chosen for this provider, when the model of now takes it.
+    func effort(_ item: ChatProvider) -> ChatEffort? {
+        guard let model = self.model(item) else { return nil }
+        if let level = efforts[item], model.levels.contains(level) { return level }
+        return model.usual
+    }
+
     func choose(_ model: String, for item: ChatProvider) {
         chosen[item] = model
+        problem = nil
+        notice = nil
         store?.set(model, forKey: "chatModel-" + item.rawValue)
     }
 
-    func forget(_ item: ChatProvider) {
-        _ = vault.write(item.rawValue, nil)
-        ready.remove(item)
-        store?.removeObject(forKey: "chatKey-" + item.rawValue)
-        if provider == item {
-            provider = nil
-            store?.removeObject(forKey: Setup.provider)
+    func choose(_ effort: ChatEffort, for item: ChatProvider) {
+        efforts[item] = effort
+        store?.set(effort.rawValue, forKey: "chatEffort-" + item.rawValue)
+    }
+
+    /// Asks the provider which models the account may use. It costs nothing.
+    func loadModels(_ item: ChatProvider) async {
+        guard !scripted, ready.contains(item), models[item] == nil else { return }
+        listing.insert(item)
+        defer { listing.remove(item) }
+        if item == .plan {
+            guard let codex else { return }
+            let answer = await Command.run(codex, Chat.codexCatalog, environment: Self.surroundings(codex))
+            let list = Chat.codexModels(answer.out)
+            // An older Codex has no list, and answers with the model that it prefers.
+            if let first = list.first { offer(list, first: first, for: item) } else { chosen[item] = nil }
+        } else {
+            guard let key = vault.read(item.rawValue), let request = try? Chat.catalog(item, key: key),
+                let (status, data) = try? await transport(request), let list = try? Chat.models(item, status: status, data: data)
+            else { return }
+            offer(list.all, first: list.first, for: item)
         }
     }
 
-    /// The other models of the key, for the menu.
-    func loadModels() async {
-        guard !scripted, let provider, provider.usesKey, models[provider] == nil, let key = vault.read(provider.rawValue),
-            let request = try? Chat.catalog(provider, key: key), let (status, data) = try? await transport(request),
-            let list = try? Chat.models(provider, status: status, data: data)
-        else { return }
-        models[provider] = list.all
-        if chosen[provider].map(list.all.contains) != true { choose(list.first, for: provider) }
+    /// The last choice stays while it is offered. When it is gone, the person is told what took its place.
+    private func offer(_ all: [ChatModel], first: ChatModel, for item: ChatProvider) {
+        models[item] = all
+        let old = chosen[item]
+        guard old.map({ id in all.contains { $0.id == id } }) != true else { return }
+        choose(first.id, for: item)
+        if let old { notice = "\(ChatModel.readable(old)) is no longer offered. \(first.name) answers now." }
     }
 
     // MARK: Conversation
@@ -238,71 +326,185 @@ struct Vault: Sendable {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !busy, let provider else { return }
         guard ready.contains(provider) else {
-            problem = "One moment. Codex is still answering whether it is signed in."
+            problem = looked ? nil : "One moment. Codex is still answering whether it is signed in."
             return
         }
-        messages.append(ChatMessage(mine: true, text: text))
+        current.add(ChatMessage(mine: true, text: text))
         draft = ""
         problem = nil
-        busy = true
-        work = Task {
-            defer { busy = false }
+        notice = nil
+        let id = current.id
+        waiting[id] = current
+        history.save(current)
+        works[id] = Task {
+            var words: String?
             do {
                 let instructions = Chat.instructions(await readings())
                 // Long conversations keep the last part, which always begins with a question.
-                let recent = Array(messages.suffix(21).drop { !$0.mine })
-                let answer = try await answer(provider, instructions, recent)
+                let recent = Array((waiting[id]?.messages ?? []).suffix(21).drop { !$0.mine })
+                let (answer, author) = try await answer(provider, instructions, recent)
                 try Task.checkCancellation()
-                let (words, actions) = ChatAction.read(answer)
-                messages.append(ChatMessage(mine: false, text: Chat.readable(words), actions: actions))
+                let (said, actions) = ChatAction.read(answer)
+                waiting[id]?.add(ChatMessage(mine: false, text: Chat.readable(said), actions: actions, author: author))
             } catch {
-                // The question goes back to the field, so that nothing has to be typed again.
-                if messages.last?.mine == true {
-                    let last = messages.removeLast().text
-                    if draft.isEmpty { draft = last }
-                }
-                if error as? Chat.Failure == .signedOut {
-                    ready.remove(.plan)
-                    signedIn = false
-                }
-                problem = error is CancellationError ? nil : (error as? Chat.Failure)?.text ?? "The question did not go. Try again."
+                words = explain(error, provider)
             }
+            finish(id, problem: words)
         }
     }
 
-    private func answer(_ provider: ChatProvider, _ instructions: String, _ messages: [ChatMessage]) async throws -> String {
-        if scripted {
-            try? await Task.sleep(for: .seconds(1))
-            return "This answer was written for a test. A real one comes from your own account, with the readings of this moment.\n[[processes]]\n[[cleanup]]\n[[speed]]"
+    /// The conversation may have been left, renamed or deleted while the answer was on its way.
+    private func finish(_ id: UUID, problem words: String?) {
+        works[id] = nil
+        guard let item = waiting.removeValue(forKey: id) else { return }
+        guard current.id == id else {
+            history.save(item)
+            return
         }
+        current = item
+        problem = words
+        giveBack()
+        if current.messages.isEmpty { history.delete(id) } else { history.save(current) }
+    }
+
+    /// A question without an answer goes back to the field, so that nothing has to be typed again.
+    private func giveBack() {
+        if let question = current.takeBack(), draft.isEmpty { draft = question }
+    }
+
+    private func explain(_ error: Error, _ provider: ChatProvider) -> String? {
+        if error is CancellationError { return nil }
+        guard let failure = error as? Chat.Failure else { return "The question did not go. Try again." }
+        switch failure.cause {
+        case .other: return failure.text
+        case .signedOut:
+            ready.remove(.plan)
+            signedIn = false
+            return failure.text
+        case .model:
+            // The list is asked again, because it changed.
+            models[provider] = nil
+            Task { await loadModels(provider) }
+            return model(provider).map { Chat.Failure.missing($0.name).text } ?? failure.text
+        }
+    }
+
+    private func answer(
+        _ provider: ChatProvider, _ instructions: String, _ messages: [ChatMessage]
+    ) async throws -> (String, ChatAuthor) {
+        if scripted { return await rehearsed(provider) }
+        // The list tells which levels the model takes, and whether it is still offered.
+        await loadModels(provider)
+        let model = self.model(provider)
+        let author = ChatAuthor(provider, model: model?.id ?? "", name: model?.short(provider) ?? "")
         guard provider == .plan else {
             guard let key = vault.read(provider.rawValue) else {
                 forget(provider)
-                throw Chat.Failure("The key is no longer in the Keychain. Add it again.")
+                throw Chat.Failure("The key is no longer in the Keychain. Add it again in Connections.")
             }
-            if chosen[provider] == nil { await loadModels() }
-            guard let model = chosen[provider] else { throw Chat.Failure("Choose a model and try again.") }
-            let request = try Chat.request(provider, key: key, model: model, instructions: instructions, messages: messages)
+            guard let model else { throw Chat.Failure("The models of \(provider.rawValue) did not arrive. Check the internet and try again.") }
+            let request = try Chat.request(
+                provider, key: key, model: model.id, effort: effort(provider), instructions: instructions, messages: messages)
             let (status, data) = try await transport(request)
-            return try Chat.answer(provider, status: status, data: data)
+            return (try Chat.answer(provider, status: status, data: data), author)
         }
         guard let codex else { throw Chat.Failure("Codex was not found on this Mac.") }
         // An empty folder of its own: there is nothing of the person for it to read.
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Brisa-chat-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let result = await Command.run(
-            codex, Chat.codexArguments, input: Chat.transcript(instructions, messages), folder: folder,
-            environment: Self.surroundings(codex))
-        try Task.checkCancellation()
-        return try Chat.codexAnswer(result.out, errors: result.error)
+        while true {
+            let result = await Command.run(
+                codex, Chat.codexArguments(model: model?.id, effort: effort(provider), without: strange),
+                input: Chat.transcript(instructions, messages), folder: folder, environment: Self.surroundings(codex))
+            try Task.checkCancellation()
+            // It stops at once, before asking anybody. What this version does not know is left out, one at a time.
+            if result.status != 0, let name = Chat.codexUnknown(result.error), strange.insert(name).inserted { continue }
+            return (try Chat.codexAnswer(result.out, errors: result.error), author)
+        }
     }
 
-    func stop() { work?.cancel() }
-    func clear() {
-        work?.cancel()
-        messages = []
+    func stop() { works[current.id]?.cancel() }
+
+    // MARK: Other conversations
+
+    /// The one before stays in the history, with its answer still on its way if there was one.
+    func startNew() {
+        guard !current.messages.isEmpty else { return }
+        if !history.keeps { cancel(current.id) }
+        show(Conversation())
+    }
+
+    func open(_ id: UUID) async {
+        guard id != current.id else { return }
+        let found: Conversation?
+        if let item = waiting[id] { found = item } else { found = await history.open(id) }
+        guard let found else { return }
+        show(found)
+        if waiting[id] == nil { giveBack() }
+    }
+
+    private func show(_ item: Conversation) {
+        drafts[current.id] = draft
+        current = item
+        draft = drafts[item.id] ?? ""
         problem = nil
+        notice = nil
+    }
+
+    func rename(_ id: UUID, _ title: String) {
+        if current.id == id { current.rename(title) }
+        waiting[id]?.rename(title)
+        history.rename(id, title)
+    }
+
+    func delete(_ id: UUID) {
+        cancel(id)
+        history.delete(id)
+        if current.id == id { show(Conversation()) }
+        drafts[id] = nil
+    }
+
+    func deleteAll() {
+        works.keys.forEach(cancel)
+        history.deleteAll()
+        show(Conversation())
+        drafts = [:]
+    }
+
+    private func cancel(_ id: UUID) {
+        works[id]?.cancel()
+        waiting[id] = nil
+    }
+
+    // MARK: Test data
+
+    /// Two providers ready, with models that nobody could take for real ones.
+    private func rehearse() {
+        provider = .plan
+        ready = [.plan, .claude]
+        codex = "/test/codex"
+        signedIn = true
+        looked = true
+        models = [
+            .plan: [
+                ChatModel(id: "example-large", name: "Example Large", about: "The most capable one.", levels: ChatEffort.allCases, usual: .low),
+                ChatModel(id: "example-small", name: "Example Small", about: "Fast, for everyday questions.", levels: ChatEffort.allCases, usual: .medium),
+            ],
+            .claude: [
+                ChatModel(id: "sample-one", name: "Sample One", levels: ChatEffort.allCases, usual: .low), ChatModel(id: "sample-two", name: "Sample Two"),
+            ],
+        ]
+        chosen = [.plan: "example-large", .claude: "sample-one"]
+    }
+
+    private func rehearsed(_ provider: ChatProvider) async -> (String, ChatAuthor) {
+        try? await Task.sleep(for: .seconds(1))
+        let model = self.model(provider)
+        let text = provider == .plan
+            ? "This answer was written for a test. A real one comes from your own account, with the readings of this moment.\n[[processes]]\n[[cleanup]]\n[[speed]]"
+            : "This one was also written for a test, by **another provider**, with everything said before.\n[[health]]"
+        return (text, ChatAuthor(provider, model: model?.id ?? "", name: model?.short(provider) ?? ""))
     }
 }
 

@@ -33,9 +33,6 @@ enum Destination: String, CaseIterable, Identifiable {
     var search = ""
     var processByCPU = false
     var everySensor = false
-    /// What the assistant opens with, when another screen sends the person there.
-    var topic = Topic.slow
-    var question: String?
     var assistantPane = AssistantPane.chat
     var networkPane = NetworkPane.status
     /// The sheet with what Brisa may do on this Mac.
@@ -50,13 +47,13 @@ enum Destination: String, CaseIterable, Identifiable {
             search = ""
         }
     }
+    /// A question about another screen starts a conversation of its own. The one before waits in the history. With nobody
+    /// to answer here, the same question can go to the app the person already uses.
     func ask(_ topic: Topic, question: String? = nil) {
-        self.topic = topic
-        self.question = question
         let talk = Engine.shared.talk
-        // Without a provider for the chat, the question goes to the app or the site of the assistant.
-        assistantPane = talk.provider == nil ? .share : .chat
+        if talk.history.keeps { talk.startNew() }
         talk.draft = question ?? topic.question
+        assistantPane = .chat
         go(.assistant)
     }
     func show(_ pane: NetworkPane) {
@@ -110,7 +107,8 @@ struct BrisaApp: App {
                         router.current == .processes || (router.current == .cleanup && library.canReview)
                         || (router.current == .storage && library.hasResults)
                         || (router.current == .temperature && router.everySensor && heat.main != nil)
-                    if !searchable { router.go(.processes) }
+                    let conversations = router.current == .assistant && !Engine.shared.talk.history.list.isEmpty
+                    if conversations { router.assistantPane = .chat } else if !searchable { router.go(.processes) }
                     router.finding = true
                 }.keyboardShortcut("f")
                 Button("Refresh Readings") {

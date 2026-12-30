@@ -192,7 +192,7 @@ final class MacIntegrationTests: XCTestCase {
 
     func testAssistantReadsWithoutAddressesOrNames() async throws {
         let bridge = BridgeHost.make()
-        for tool in ["mac_overview", "top_processes", "temperature", "network"] {
+        for tool in ["mac_overview", "top_processes", "temperature", "health", "network", "recent_alerts"] {
             let answer = await bridge.answer(
                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"\(tool)\"}}")
             let text = try XCTUnwrap(answer)

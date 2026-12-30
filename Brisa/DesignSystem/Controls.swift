@@ -16,6 +16,8 @@ struct PageHeader<Actions: View>: View {
 /// Appears only on the screens where it filters something. ⌘F brings the focus here.
 struct SearchField: View {
     let placeholder: String
+    /// Darker than the panel where it is, when it is inside one.
+    var fill = Ink.panel
     @Environment(Router.self) private var router
     @FocusState private var searching: Bool
     var body: some View {
@@ -39,7 +41,7 @@ struct SearchField: View {
             }
         }
         .padding(.horizontal, 13).frame(minWidth: 130, maxWidth: 220).frame(height: 34)
-        .background(Ink.panel, in: Capsule())
+        .background(fill, in: Capsule())
         .overlay(Capsule().strokeBorder(searching ? Ink.pink : Color.clear, lineWidth: 1.5))
         .onAppear { take() }
         .onChange(of: router.finding) { _, _ in take() }

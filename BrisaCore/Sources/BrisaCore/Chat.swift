@@ -1,26 +1,13 @@
 import Foundation
 
-public struct ChatMessage: Sendable, Identifiable, Equatable {
-    public let id: UUID
-    public let mine: Bool
-    public let text: String
-    public let actions: [ChatAction]
-    public init(mine: Bool, text: String, actions: [ChatAction] = []) {
-        id = UUID()
-        self.mine = mine
-        self.text = text
-        self.actions = actions
-    }
-}
-
 /// Something the assistant suggests. It becomes a button. A click only opens the place where the person decides, and
 /// every place keeps its own confirmation.
 public enum ChatAction: Sendable, Equatable, Hashable {
-    case processes, stop(String), temperature, storage, cleanup, network, speed, security, block(String)
+    case processes, stop(String), temperature, health, storage, cleanup, network, speed, security, block(String)
 
     static let guide = """
         [[processes]] shows what is running; [[stop:NAME]] offers to end one process of the list; [[temperature]]; \
-        [[storage]] shows what takes up space; [[cleanup]] finds what can go; [[network]]; [[speed]] tests the internet; \
+        [[health]] shows the battery and the disks; [[storage]] shows what takes up space; [[cleanup]] finds what can go; [[network]]; [[speed]] tests the internet; \
         [[security]] looks for malware; [[block:SITE]] offers to block a site
         """
 
@@ -33,6 +20,7 @@ public enum ChatAction: Sendable, Equatable, Hashable {
             guard !value.isEmpty, value.count < 120 else { return nil }
             self = .stop(value)
         case "temperature": self = .temperature
+        case "health": self = .health
         case "storage": self = .storage
         case "cleanup": self = .cleanup
         case "network": self = .network
@@ -43,6 +31,22 @@ public enum ChatAction: Sendable, Equatable, Hashable {
             guard (try? list.add(value)) != nil, let entry = (list.sites + list.addresses).first else { return nil }
             self = .block(entry)
         default: return nil
+        }
+    }
+
+    /// The same words that `init` reads, to keep the action with its answer.
+    var mark: String {
+        switch self {
+        case .processes: "processes"
+        case .stop(let name): "stop:" + name
+        case .temperature: "temperature"
+        case .health: "health"
+        case .storage: "storage"
+        case .cleanup: "cleanup"
+        case .network: "network"
+        case .speed: "speed"
+        case .security: "security"
+        case .block(let entry): "block:" + entry
         }
     }
 
@@ -67,7 +71,7 @@ public enum ChatAction: Sendable, Equatable, Hashable {
 
 /// Who answers inside Brisa. The plan of ChatGPT is used through Codex, which OpenAI lets other programs run. The others
 /// answer with a key that the person creates, because their plans do not allow it.
-public enum ChatProvider: String, CaseIterable, Sendable, Identifiable {
+public enum ChatProvider: String, Codable, CaseIterable, Sendable, Identifiable {
     case plan = "ChatGPT plan"
     case claude = "Claude"
     case openai = "OpenAI"
@@ -87,7 +91,7 @@ public enum ChatProvider: String, CaseIterable, Sendable, Identifiable {
         case .plan: nil
         case .claude: "https://api.anthropic.com/v1/models?limit=100"
         case .openai: "https://api.openai.com/v1/models"
-        case .gemini: "https://generativelanguage.googleapis.com/v1beta/openai/models"
+        case .gemini: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000"
         }
     }
     /// The family used until the person chooses another model.
@@ -109,6 +113,61 @@ public enum ChatProvider: String, CaseIterable, Sendable, Identifiable {
     }
 }
 
+/// How long a model thinks before it answers. Only the levels that every provider with levels has.
+public enum ChatEffort: String, Codable, CaseIterable, Sendable, Identifiable {
+    case low, medium, high
+    public var id: Self { self }
+    public var title: String {
+        switch self {
+        case .low: "Quick"
+        case .medium: "Balanced"
+        case .high: "Deep"
+        }
+    }
+}
+
+/// One model, as the account of the person offers it now.
+public struct ChatModel: Sendable, Identifiable, Equatable {
+    /// The exact name, which goes in the request.
+    public let id: String
+    public let name: String
+    public let about: String?
+    /// Empty when the provider does not say which levels the model takes.
+    public let levels: [ChatEffort]
+    /// The level used until the person chooses another one.
+    public let usual: ChatEffort?
+    public init(id: String, name: String? = nil, about: String? = nil, levels: [ChatEffort] = [], usual: ChatEffort? = nil) {
+        self.id = id
+        self.name = name ?? Self.readable(id)
+        self.about = about
+        self.levels = levels
+        self.usual = usual.flatMap { levels.contains($0) ? $0 : nil }
+    }
+
+    /// "gpt-6.2-sol" and "GPT-6.2-Sol" become "GPT-6.2 Sol", as OpenAI writes it for people. The numbers of a version may
+    /// also come apart, as in "claude-opus-9-1".
+    public static func readable(_ id: String) -> String {
+        guard !id.contains(" ") else { return id }
+        var words = [String]()
+        for part in id.split(separator: "-") {
+            let number = part.count < 3 && part.allSatisfy(\.isNumber)
+            if number, let last = words.last, last.count < 3, last.allSatisfy(\.isNumber) {
+                words[words.count - 1] += "." + part
+            } else {
+                words.append(part.prefix(1).uppercased() + part.dropFirst())
+            }
+        }
+        if words.count > 1, words[0].lowercased() == "gpt" { words[0] = "GPT-" + words.remove(at: 1) }
+        return words.joined(separator: " ")
+    }
+
+    /// Without the name of the company, for a place where it is already written.
+    public func short(_ provider: ChatProvider) -> String {
+        let start = provider.assistant.rawValue + " "
+        return name.hasPrefix(start) && name.count > start.count ? String(name.dropFirst(start.count)) : name
+    }
+}
+
 public enum Chat {
     public struct Request: Sendable, Equatable {
         public let url: URL
@@ -116,9 +175,17 @@ public enum Chat {
         public let body: Data
     }
     public struct Failure: Error, Sendable, Equatable {
+        public enum Cause: Sendable { case other, signedOut, model }
         public let text: String
-        public init(_ text: String) { self.text = text }
-        public static let signedOut = Failure("Codex is signed out of ChatGPT. Sign in again to go on.")
+        public let cause: Cause
+        public init(_ text: String, cause: Cause = .other) {
+            self.text = text
+            self.cause = cause
+        }
+        public static let signedOut = Failure("Codex is signed out of ChatGPT. Sign in again to go on.", cause: .signedOut)
+        public static func missing(_ model: String) -> Failure {
+            Failure("\(model) is not available for your account now. Choose another model.", cause: .model)
+        }
     }
 
     /// What the assistant is and what it may do. The readings come last, because they change with each question.
@@ -153,30 +220,52 @@ public enum Chat {
     }
 
     /// Models that answer in text, with the newest first, and the one to start with.
-    public static func models(_ provider: ChatProvider, status: Int, data: Data) throws -> (all: [String], first: String) {
+    public static func models(_ provider: ChatProvider, status: Int, data: Data) throws -> (all: [ChatModel], first: ChatModel) {
         let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         guard (200..<300).contains(status) else { throw failure(provider, status, object) }
-        let other = ["embed", "image", "audio", "tts", "realtime", "transcribe", "live", "vision", "robotics", "search", "instruct", "aqa", "veo", "imagen", "codex", "computer"]
-        let start = provider == .openai ? "gpt-" : provider == .gemini ? "gemini-" : "claude-"
-        let list = (object["data"] as? [[String: Any]] ?? []).compactMap { item -> (id: String, date: Double)? in
-            guard var id = item["id"] as? String else { return nil }
-            if id.hasPrefix("models/") { id = String(id.dropFirst(7)) }
-            // The same model also comes with a date at the end.
-            let dated = id.range(of: #"-\d{4}-?\d{2}-?\d{2}$"#, options: .regularExpression) != nil
-            guard id.hasPrefix(start), !other.contains(where: id.contains), !dated, id.count < 100 else { return nil }
-            return (id, (item["created"] as? NSNumber)?.doubleValue ?? 0)
+        let items = (object["data"] ?? object["models"]) as? [[String: Any]] ?? []
+        let found = items.compactMap { item in model(provider, item).map { (model: $0, item: item) } }
+        // Claude already answers with the newest first and Gemini with the newest last. OpenAI gives dates.
+        var all = found.map(\.model)
+        if provider == .openai {
+            func date(_ item: [String: Any]) -> Double { (item["created"] as? NSNumber)?.doubleValue ?? 0 }
+            all = found.sorted { date($0.item) > date($1.item) }.map(\.model)
         }
-        // Claude already answers with the newest first and Gemini with the newest last. The other one gives dates.
-        var all = list.map { $0.id }
-        if provider == .openai { all = list.sorted { $0.date > $1.date }.map { $0.id } }
         if provider == .gemini { all.reverse() }
-        guard let first = all.first(where: { $0.contains(provider.family) && !$0.contains("lite") && !$0.contains("preview") }) ?? all.first
-        else { throw Failure("This key has no model that answers in text.") }
+        // The usual one of each company: not the smallest, not the most expensive and not one still being tested.
+        let special = ["-lite", "-mini", "-nano", "-pro", "-preview", "-latest"]
+        let usual = all.first { model in model.id.contains(provider.family) && !special.contains(where: model.id.contains) }
+        guard let first = usual ?? all.first(where: { $0.id.contains(provider.family) }) ?? all.first else {
+            throw Failure("This key has no model that answers in text.")
+        }
         return (all, first)
     }
 
+    /// Words of models that make or hear something else.
+    private static let others = [
+        "embed", "image", "audio", "tts", "realtime", "transcribe", "translate", "live", "vision", "robotics", "search",
+        "instruct", "aqa", "veo", "imagen", "codex", "computer", "banana", "omni", "decision", "cyber", "native",
+    ]
+
+    private static func model(_ provider: ChatProvider, _ item: [String: Any]) -> ChatModel? {
+        guard var id = (item["id"] ?? item["name"]) as? String else { return nil }
+        if id.hasPrefix("models/") { id = String(id.dropFirst(7)) }
+        // The same model also comes with a date at the end.
+        let dated = id.range(of: #"-\d{4}-?\d{2}-?\d{2}$"#, options: .regularExpression) != nil
+        let start = provider == .openai ? "gpt-" : provider == .gemini ? "gemini-" : "claude-"
+        guard id.hasPrefix(start), !others.contains(where: id.contains), !dated, id.count < 100 else { return nil }
+        if let ways = item["supportedGenerationMethods"] as? [String], !ways.contains("generateContent") { return nil }
+        guard item["lifecycle"] as? String != "retired" else { return nil }
+        let name = (item["display_name"] ?? item["displayName"]) as? String
+        let effort = (item["capabilities"] as? [String: Any])?["effort"] as? [String: Any] ?? [:]
+        let levels = ChatEffort.allCases.filter { (effort[$0.rawValue] as? [String: Any])?["supported"] as? Bool == true }
+        // Short answers about a few readings need little thought, and the person waits less.
+        return ChatModel(id: id, name: name, levels: levels, usual: .low)
+    }
+
     public static func request(
-        _ provider: ChatProvider, key: String, model: String, instructions: String, messages: [ChatMessage]
+        _ provider: ChatProvider, key: String, model: String, effort: ChatEffort? = nil, instructions: String,
+        messages: [ChatMessage]
     ) throws -> Request {
         var headers = try headers(provider, key)
         headers["content-type"] = "application/json"
@@ -190,15 +279,13 @@ public enum Chat {
             body["max_tokens"] = 16_000
             body["system"] = instructions
             body["messages"] = turns
-            // Models since the fifth generation take an effort, and another model may answer what the first declines.
-            // The small ones have no such replacement.
+            if let effort { body["output_config"] = ["effort": effort.rawValue] }
+            // Since the fifth generation another model may answer what the first one declines. The small ones have no
+            // such replacement.
             let parts = model.split(separator: "-")
-            if parts.count > 2, let generation = Int(parts[2]), generation >= 5 {
-                body["output_config"] = ["effort": "low"]
-                if parts[1] != "haiku" {
-                    headers["anthropic-beta"] = "server-side-fallback-2026-07-01"
-                    body["fallbacks"] = "default"
-                }
+            if parts.count > 2, let generation = Int(parts[2]), generation >= 5, parts[1] != "haiku" {
+                headers["anthropic-beta"] = "server-side-fallback-2026-07-01"
+                body["fallbacks"] = "default"
             }
         case .openai:
             address = "https://api.openai.com/v1/responses"
@@ -240,22 +327,33 @@ public enum Chat {
 
     private static func failure(_ provider: ChatProvider, _ status: Int, _ object: [String: Any]) -> Failure {
         let detail = (object["error"] as? [String: Any])?["message"] as? String ?? ""
-        // Each company has its own number for the same two problems, so the words decide first.
+        // Each company has its own number for the same problems, so the words decide first.
         let words = detail.lowercased()
-        if status == 400 && words.contains("api key") {
-            return Failure("\(provider.rawValue) did not accept the key. Check it in the settings of the chat.")
+        let code = (object["error"] as? [String: Any])?["code"] as? String
+        let refused = Failure("\(provider.rawValue) did not accept the key. Change it in Connections.")
+        if status == 400 && words.contains("api key") { return refused }
+        if code == "model_not_found" || status == 404 || missingModel(words) {
+            return Failure("\(provider.rawValue) does not offer this model to your key now. Choose another one.", cause: .model)
         }
         if words.contains("credit balance") || words.contains("insufficient_quota") || words.contains("exceeded your current quota") {
             return Failure("The account of \(provider.rawValue) has no credit left. Add some on its site and try again.")
         }
         switch status {
-        case 401, 403: return Failure("\(provider.rawValue) did not accept the key. Check it in the settings of the chat.")
+        case 401, 403: return refused
         case 402: return Failure("The account of \(provider.rawValue) has no credit.")
-        case 404: return Failure("\(provider.rawValue) does not have this model for your key. Choose another one.")
         case 429: return Failure("\(provider.rawValue) reached a limit of your account. " + String(detail.prefix(200)))
         case 500...: return Failure("\(provider.rawValue) is having problems. Try again in a moment.")
         default: return Failure("\(provider.rawValue) refused the question. " + String(detail.prefix(200)))
         }
+    }
+
+    /// The words OpenAI, Google and Codex use for a model that the account does not have.
+    static func missingModel(_ words: String) -> Bool {
+        guard words.contains("model") else { return false }
+        return [
+            "does not exist", "not have access", "not supported when using codex", "is not found", "no longer available",
+            "requires a newer version of codex",
+        ].contains(where: words.contains)
     }
 
     /// Answers come with marks of Markdown. The ones for whole lines become plain text, and bold and italics stay.
@@ -288,11 +386,56 @@ public enum Chat {
 
     public static let codexPlaces = ["/opt/homebrew/bin/codex", "/usr/local/bin/codex", ".local/bin/codex", ".codex/bin/codex"]
 
-    /// One question, read only, without tools, without the settings of the person and without keeping the conversation.
-    public static let codexArguments = [
-        "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--sandbox", "read-only",
-        "-c", "web_search=\"disabled\"", "-c", "features.shell_tool=false", "-",
+    /// Asks which models the account may use, and says nothing else to anybody. Codex keeps its own list up to date.
+    public static let codexCatalog = ["debug", "models", "-c", "model_provider=\"openai\""]
+
+    /// The list of Codex, in its order, which begins with the recommended one. Empty when this version has no list.
+    public static func codexModels(_ text: String) -> [ChatModel] {
+        let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
+        let shown = (object?["models"] as? [[String: Any]] ?? []).filter { $0["visibility"] as? String == "list" }
+        func place(_ item: [String: Any]) -> Int { (item["priority"] as? NSNumber)?.intValue ?? Int.max }
+        return shown.enumerated().sorted { (place($0.element), $0.offset) < (place($1.element), $1.offset) }.compactMap { _, item in
+            guard let id = item["slug"] as? String, !id.isEmpty else { return nil }
+            let offered = (item["supported_reasoning_levels"] as? [[String: Any]] ?? []).compactMap { $0["effort"] as? String }
+            return ChatModel(
+                id: id, name: (item["display_name"] as? String).map(ChatModel.readable), about: item["description"] as? String,
+                levels: ChatEffort.allCases.filter { offered.contains($0.rawValue) },
+                usual: (item["default_reasoning_level"] as? String).flatMap(ChatEffort.init(rawValue:)))
+        }
+    }
+
+    /// What a chat about this Mac does not need: the connected apps and the plugins of the person, other agents, pictures
+    /// and the instructions for work with code. The question is shorter without them, and spends less of the plan.
+    static let codexExtras: [(key: String, value: String)] = [
+        ("features.apps", "false"), ("features.plugins", "false"), ("features.multi_agent", "false"),
+        ("agents.enabled", "false"), ("features.view_image", "false"), ("features.image_generation", "false"),
+        ("features.hooks", "false"), ("features.goals", "false"), ("features.memories", "false"),
+        ("features.sleep_tool", "false"), ("features.model_catalog_in_context", "false"),
+        ("skills.include_instructions", "false"), ("include_environment_context", "false"), ("project_doc_max_bytes", "0"),
     ]
+
+    /// One question, read only, without a shell, without the settings of the person and without keeping the conversation.
+    /// `without` are the settings that this version of Codex does not know.
+    public static func codexArguments(model: String? = nil, effort: ChatEffort? = nil, without: Set<String> = []) -> [String] {
+        var list = [
+            "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--sandbox", "read-only",
+            "-c", "approval_policy=\"never\"", "-c", "web_search=\"disabled\"", "-c", "features.shell_tool=false",
+        ]
+        for extra in codexExtras where !without.contains(extra.key) { list += ["-c", extra.key + "=" + extra.value] }
+        if let model, !model.isEmpty { list += ["--model", model] }
+        if let effort { list += ["-c", "model_reasoning_effort=\"" + effort.rawValue + "\""] }
+        return list + ["-"]
+    }
+
+    /// Codex stops before asking when it does not know a setting. What only makes the question shorter may be left out.
+    /// What keeps it from acting may not.
+    public static func codexUnknown(_ errors: String) -> String? {
+        guard let start = errors.range(of: "unknown configuration field `"),
+            let end = errors[start.upperBound...].firstIndex(of: "`")
+        else { return nil }
+        let name = String(errors[start.upperBound..<end])
+        return codexExtras.contains { $0.key == name } ? name : nil
+    }
 
     /// Codex takes one text, so the conversation goes inside it.
     public static func transcript(_ instructions: String, _ messages: [ChatMessage]) -> String {
@@ -320,6 +463,15 @@ public enum Chat {
             throw Failure.signedOut
         }
         problem = problem ?? errors.split(separator: "\n").last { $0.hasPrefix("Error: ") }.map { String($0.dropFirst(7)) }
+        // The words of the server sometimes come inside an object.
+        if let given = problem, let object = (try? JSONSerialization.jsonObject(with: Data(given.utf8))) as? [String: Any],
+            let detail = object["detail"] as? String
+        {
+            problem = detail
+        }
+        if let problem, missingModel(problem.lowercased()) {
+            throw Failure("Your ChatGPT plan does not offer this model in Codex now. Choose another one.", cause: .model)
+        }
         throw Failure(problem.map { "Codex stopped. " + String($0.prefix(240)) } ?? "Codex did not answer. Try again.")
     }
 }

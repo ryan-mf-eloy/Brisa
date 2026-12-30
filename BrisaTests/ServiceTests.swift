@@ -301,7 +301,7 @@ final class ServiceTests: XCTestCase {
             }
             return (200, Data(#"{"output":[{"type":"message","content":[{"text":"Fine.\n[[cleanup]]"}]}]}"#.utf8))
         }
-        XCTAssertFalse(talk.canSend)
+        XCTAssertFalse(talk.answers)
         let refused = await talk.connect(.openai, key: "bad")
         XCTAssertFalse(refused)
         XCTAssertNotNil(talk.problem)
@@ -319,7 +319,7 @@ final class ServiceTests: XCTestCase {
         XCTAssertTrue(String(decoding: try XCTUnwrap(last).body, as: UTF8.self).contains("CPU: 50 °C"))
         talk.forget(.openai)
         XCTAssertNil(vault.read("OpenAI"))
-        XCTAssertFalse(talk.canSend)
+        XCTAssertFalse(talk.answers)
     }
 
     /// The choice of what goes belongs to the conversation, not to the screen.

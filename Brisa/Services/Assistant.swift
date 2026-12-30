@@ -27,6 +27,20 @@ enum Machine {
     var guardian: Guardian?
     var speed: SpeedTest?
     var blocker: Blocker?
+    var health: Health?
+    var alerts: Alerts?
+
+    /// All the readings the person lets go, as the assistant receives them.
+    func text(_ subjects: Set<ReadingKind>) -> String {
+        Briefing.readings(facts(subjects), home: NSHomeDirectory(), user: NSUserName())
+    }
+    /// The same readings with a question, for an assistant outside Brisa.
+    func text(_ subjects: Set<ReadingKind>, question: String) -> String {
+        Briefing.compose(question: question, facts: facts(subjects), home: NSHomeDirectory(), user: NSUserName())
+    }
+    private func facts(_ subjects: Set<ReadingKind>) -> [(subject: ReadingKind, lines: [String])] {
+        ReadingKind.allCases.filter(subjects.contains).map { (subject: $0, lines: lines($0)) }
+    }
 
     func lines(_ subject: ReadingKind) -> [String] {
         switch subject {
@@ -39,6 +53,7 @@ enum Machine {
         case .load: return load
         case .processes: return processes(byCPU: true, limit: 8) + processes(byCPU: false, limit: 8)
         case .temperature: return temperature
+        case .health: return health?.summary ?? []
         case .storage:
             guard let disk = monitor.disk else { return [] }
             var lines = ["\(Fmt.bytes(disk.free)) free of \(Fmt.bytes(disk.total)) on the startup disk"]
@@ -47,6 +62,7 @@ enum Machine {
         case .cleanup: return cleanup
         case .network: return connection
         case .security: return guardian?.summary ?? []
+        case .alerts: return Briefing.alerts(alerts?.notes ?? [])
         }
     }
 
@@ -174,8 +190,11 @@ enum BridgeHost {
         let heat = HeatMonitor()
         let network = NetworkMonitor()
         let guardian = Guardian()
+        let health = Health()
+        // Alerts only read what Brisa left on this Mac. They do not start here, because this one may not warn anybody.
         let reader = Reader(
-            monitor: monitor, heat: heat, network: network, guardian: guardian, speed: SpeedTest(), blocker: Blocker())
+            monitor: monitor, heat: heat, network: network, guardian: guardian, speed: SpeedTest(), blocker: Blocker(),
+            health: health, alerts: Alerts())
         // CPU and traffic are differences between two readings.
         @Sendable func fresh(processes: Bool = false) async {
             for pass in 0..<2 {
@@ -186,8 +205,11 @@ enum BridgeHost {
         }
         @Sendable func text(_ subjects: [ReadingKind]) async -> String {
             await MainActor.run {
-                subjects.map { subject in "\(subject.rawValue)\n" + reader.lines(subject).map { "- " + $0 }.joined(separator: "\n") }
-                    .joined(separator: "\n\n")
+                subjects.map { subject in
+                    let lines = reader.lines(subject)
+                    let said = lines.isEmpty ? ["Nothing to report now"] : lines
+                    return "\(subject.rawValue)\n" + said.map { "- " + $0 }.joined(separator: "\n")
+                }.joined(separator: "\n\n")
             }
         }
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1"
@@ -220,6 +242,17 @@ enum BridgeHost {
                     return await text([.temperature])
                 },
                 .init(
+                    "health", title: "Battery and disks",
+                    about: "How the battery and the disks of this Mac are holding up. Without serial numbers."
+                ) { _ in
+                    await MainActor.run { if health.summary.isEmpty { health.start() } }
+                    // The first reading of a disk takes a moment. A Mac that reports nothing is not waited for longer.
+                    for _ in 0..<12 where await MainActor.run(body: { health.summary.isEmpty }) {
+                        try? await Task.sleep(for: .milliseconds(250))
+                    }
+                    return await text([.health])
+                },
+                .init(
                     "network", title: "Network",
                     about: "How this Mac is connected, the Wi-Fi signal and whether a VPN is on. Without addresses."
                 ) { _ in
@@ -235,6 +268,10 @@ enum BridgeHost {
                     await guardian.readShields()
                     return await text([.security])
                 },
+                .init(
+                    "recent_alerts", title: "Recent alerts",
+                    about: "What Brisa warned about in the last days: kind, title and how long ago. Without names of files or sites."
+                ) { _ in await text([.alerts]) },
             ])
     }
 }

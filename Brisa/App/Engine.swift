@@ -118,7 +118,10 @@ enum MenuValue: String, CaseIterable, Identifiable {
         #endif
     }
 
-    func applicationWillTerminate(_ notification: Notification) { Engine.shared.guardian.leave() }
+    func applicationWillTerminate(_ notification: Notification) {
+        Engine.shared.guardian.leave()
+        Engine.shared.talk.history.settle()
+    }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         !Preference.staysInMenuBar
@@ -173,6 +176,7 @@ struct Preferences: View {
     @AppStorage(Soundboard.setting) private var sounds = true
     @Environment(Permissions.self) private var permissions
     @Environment(Router.self) private var router
+    @Environment(Talk.self) private var talk
     @Environment(\.openWindow) private var openWindow
     @State private var login = LoginItem()
 
@@ -196,6 +200,7 @@ struct Preferences: View {
             Capsule().fill(Ink.track).frame(height: 1)
             Toggle("Interface sounds", isOn: $sounds)
             Toggle("Temperature in °F", isOn: $fahrenheit)
+            Toggle("Keep conversations with AI", isOn: Bindable(talk.history).keeps).accessibilityIdentifier("keep-conversations")
             AlertSettings()
             Capsule().fill(Ink.track).frame(height: 1)
             HStack {
