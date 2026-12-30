@@ -59,7 +59,7 @@ echo "$(date +%T) internet: silent for 100 s, with programs asking"
 sleep 9; sudo dnctl pipe 7 config plr 1; printf 'dummynet out proto {tcp udp icmp} from any to any pipe 7\ndummynet in proto {tcp udp icmp} from any to any pipe 7\n' | sudo pfctl -f - 2>/dev/null; sudo pfctl -E 2>/dev/null
 sleep 100; sudo pfctl -d 2>/dev/null; sudo pfctl -f /etc/pf.conf 2>/dev/null; echo "$(date +%T) internet open again"; sleep 35; see
 hot() { sudo notifyutil -s com.apple.system.thermalpressurelevel $1 -p com.apple.system.thermalpressurelevel > /dev/null; echo "$(date +%T) heat level of macOS $1"; }
-hot 3; sleep 85; hot 4; sleep 12; hot 0
+
 to 4000000000
 cat > tun.c <<'C'
 #include <stdio.h>
