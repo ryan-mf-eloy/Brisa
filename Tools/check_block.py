@@ -224,11 +224,28 @@ def each(names, closed, tag):
         browser.close()
 
 
+def online(address):
+    """The same address without the browser and without any proxy."""
+    return run("curl --noproxy '*' -m 8 -so /dev/null -w '%%{http_code}' '%s'" % address) not in ("", "000")
+
+
+def opens(browser, address):
+    """Whether it opens while the network works. The one of a test machine stops now and then, also with nothing blocked, and
+    a try made then says nothing. With the network there, the browser has one more try and no other."""
+    for _ in range(8):
+        opened, detail = browser.visit(address)
+        if opened: return opened, detail
+        if online(address): return browser.visit(address)
+        print("       the machine has no network", flush=True)
+        time.sleep(5)
+    return opened, detail
+
+
 def look(browser, closed, tag):
     for address in DOORS if closed else DOORS[:1]:
-        opened, detail = browser.visit(address)
+        opened, detail = browser.visit(address) if closed else opens(browser, address)
         expect("%s, %s: %s is %s" % (tag, browser.name, address.split("/")[2], "closed" if closed else "open"), opened != closed, detail)
-    opened, detail = browser.visit(OTHER)
+    opened, detail = opens(browser, OTHER)
     expect("%s, %s: another site opens" % (tag, browser.name), opened, detail)
 
 
@@ -260,7 +277,7 @@ def main():
     for name in names:
         try: browser = Browser(name)
         except Exception as error: expect("%s opens" % name, False, error); continue
-        opened, detail = browser.visit(SITE)
+        opened, detail = opens(browser, SITE)
         expect("before, %s: the site opens" % name, opened, detail)
         live.append(browser)
     quic = hidden()
