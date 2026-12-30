@@ -7,7 +7,6 @@ import Foundation
 public struct Inspector: Sendable {
     let scope: Scope
     let allowed: ItemCheck
-    private let devices: Set<Int64>
 
     /// What a folder says about everything inside it.
     struct Around: Sendable {
@@ -18,14 +17,16 @@ public struct Inspector: Sendable {
     /// Many results share a folder, and each folder is looked at once for each search.
     public struct Memory {
         var folders = [String: Around]()
-        public init() {}
+        /// Disks come and go, so each search looks at them again.
+        let disks: Disks
+        public init(_ disks: Disks) { self.disks = disks }
     }
 
     public init(home: String, allowed: @escaping ItemCheck) {
         scope = .everything(home)
         self.allowed = allowed
-        devices = Walker.devices(scope)
     }
+    public func memory() -> Memory { Memory(Disks(home: scope.home)) }
 
     /// One form for the same place. The disk with the files of the person also appears inside the one of macOS.
     public static func plain(_ path: String) -> String {
@@ -41,6 +42,10 @@ public struct Inspector: Sendable {
         let seen = Self.now()
         var meta = BrisaStat()
         guard Scope.valid(path), path != "/" else { return nil }
+        if memory.disks.isRemote(path) {
+            // It is known by its name alone, because a server that is gone would never answer. Not even its icon is asked.
+            return entry(path, id, meta, .file, (.protected, .away), seen: seen, glance: false)
+        }
         switch br_info(AT_FDCWD, path, &meta) {
         case 0: break
         case EPERM, EACCES:
@@ -55,14 +60,16 @@ public struct Inspector: Sendable {
         var kind = !folder && meta.regular == 0 && path.hasSuffix(".app") ? Kind.application : .file
         // Asking what an ending means only helps where the item may go.
         if folder { kind = Walker.kind(AT_FDCWD, path, path, scope, ask: around.stop == nil) }
-        let verdict = verdict(path, meta, kind, around)
+        let verdict = verdict(path, meta, kind, around, memory.disks)
         return entry(path, id, meta, kind, verdict, seen: seen, glance: folder && !verdict.care.blocks)
     }
 
-    private func verdict(_ path: String, _ meta: BrisaStat, _ kind: Kind, _ around: Around) -> (risk: Risk, care: Care) {
+    private func verdict(
+        _ path: String, _ meta: BrisaStat, _ kind: Kind, _ around: Around, _ disks: Disks
+    ) -> (risk: Risk, care: Care) {
         if let stop = around.stop { return (.protected, stop) }
         if meta.regular == 0 && meta.directory == 0 { return (.protected, Self.target(path)) }
-        if let stop = stop(path, meta) { return (.protected, stop) }
+        if let stop = stop(path, meta, disks) { return (.protected, stop) }
         var verdict = CleanupPolicy.judge(
             path, meta, kind: kind, empty: kind == .file && meta.bytes == 0, cache: scope.isCache(path), scope: scope,
             writable: around.writable, project: around.project)
@@ -79,17 +86,17 @@ public struct Inspector: Sendable {
     }
 
     /// What stops an item before any other rule: where it is.
-    private func stop(_ path: String, _ meta: BrisaStat) -> Care? {
+    private func stop(_ path: String, _ meta: BrisaStat, _ disks: Disks) -> Care? {
         if Scope.inside(path, "/Volumes") { return .away }
         if Walker.excluded.contains(where: { Scope.inside(path, $0) }) { return .system }
         if scope.cloud(path) || meta.offline != 0 { return .cloud }
-        return devices.contains(meta.device) ? nil : .away
+        return disks.devices.contains(meta.device) ? nil : .away
     }
 
     /// Reads the item as a scan does: its size, and whether something inside has to stay.
     public func read(_ path: String, id: Int64) -> Entry? {
         let seen = Self.now()
-        var memory = Memory()
+        var memory = memory()
         guard let first = glance(path, id: id, memory: &memory), first.glance else { return nil }
         let around = around((path as NSString).deletingLastPathComponent, &memory)
         let shelf = Single(path)
@@ -107,7 +114,8 @@ public struct Inspector: Sendable {
 
     /// Whether everything above an item still lets it go. Asked again right before it moves.
     func stops(_ path: String) -> Care? {
-        var memory = Memory()
+        var memory = memory()
+        if memory.disks.isRemote(path) { return .away }
         return around((path as NSString).deletingLastPathComponent, &memory).stop
     }
 
@@ -123,7 +131,7 @@ public struct Inspector: Sendable {
                 result.stop = .unread
             } else if meta.directory == 0 {
                 result.stop = .link
-            } else if let stop = stop(folder, meta) {
+            } else if let stop = stop(folder, meta, memory.disks) {
                 result.stop = stop
             } else if Walker.kind(AT_FDCWD, folder, folder, scope) != .directory {
                 result.stop = .part

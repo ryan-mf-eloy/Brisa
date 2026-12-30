@@ -44,7 +44,8 @@ final class Walker {
     /// The last change of any file seen, in nanoseconds.
     private(set) var newest: Int64 = 0
     private var last = ContinuousClock.now
-    private var devices = Set<Int64>()
+    private let disks: Disks
+    private var devices: Set<Int64> { disks.devices }
     static let excluded = ["/Volumes", "/System/Volumes", "/dev", "/Network", "/net", "/home", "/.vol", "/cores"]
 
     init(
@@ -55,6 +56,7 @@ final class Walker {
         self.db = db
         self.allowed = allowed
         self.publish = publish
+        disks = Disks(home: scope.home)
     }
 
     private func error(_ path: String, code: Int32) {
@@ -62,23 +64,9 @@ final class Walker {
         info.issue(path, explain(code), denied: denied)
     }
 
-    /// The disk that starts the Mac and the one with the personal folder. The others stay out.
-    static func devices(_ scope: Scope) -> Set<Int64> {
-        var result = Set<Int64>()
-        for path in ["/", scope.home] {
-            let fd = br_root(path)
-            guard fd >= 0 else { continue }
-            defer { close(fd) }
-            var meta = BrisaStat()
-            if br_info(fd, nil, &meta) == 0 { result.insert(meta.device) }
-        }
-        return result
-    }
-
     /// One item found by its name, read by the same rules. The way down to it was not walked, so the caller says whether
     /// it is inside a project.
     func single(_ path: String, project: Bool) throws {
-        devices = Self.devices(scope)
         let parent = br_root((path as NSString).deletingLastPathComponent)
         guard parent >= 0 else { return error(path, code: errno) }
         defer { close(parent) }
@@ -93,7 +81,6 @@ final class Walker {
 
     func walk() throws {
         info.started = Date()
-        devices = Self.devices(scope)
         for root in scope.roots {
             if Task.isCancelled { break }
             info.path = root
@@ -195,7 +182,8 @@ final class Walker {
                 publish(info)
                 last = .now
             }
-            if Self.excluded.contains(child) || scope.cloud(child) {
+            // The folder of a server that is gone does not even say what it is.
+            if Self.excluded.contains(child) || scope.cloud(child) || disks.remote.contains(child) {
                 info.issue(child, "Special volume or cloud content")
                 continue
             }

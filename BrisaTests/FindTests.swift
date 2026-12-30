@@ -29,9 +29,11 @@ final class FindTests: XCTestCase {
         seeker.wanted.text = "voyage"
         try await wait { seeker.stage == .done }
         let folder = try XCTUnwrap(seeker.answer.items.first)
-        XCTAssertTrue(folder.entry.glance, "A folder is not read before the person sees it")
-        model.pick(folder.entry, true)
-        XCTAssertFalse(model.holds(folder.entry), "What was not read whole cannot be chosen")
+        // It is read as soon as it is on screen, so it may be ready already.
+        if folder.entry.glance {
+            model.pick(folder.entry, true)
+            XCTAssertFalse(model.holds(folder.entry), "What was not read whole cannot be chosen")
+        }
         let whole = await seeker.whole(folder)
         model.pick(try XCTUnwrap(whole), true)
         XCTAssertEqual(model.selected.values.map(\.name), [mark], "The photo goes with its folder and counts once")
@@ -137,14 +139,84 @@ final class FindTests: XCTestCase {
         XCTAssertNil(seeker.remains)
     }
 
+    /// A site that a browser turned into an app is called like the real one, and the folders are of the real one.
+    func testTheFilesOfAnotherAppWithTheSameNameAreNotShown() async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        func app(_ path: String, _ id: String) throws {
+            try f.fm.createDirectory(atPath: f.home + "/" + path + "/Contents", withIntermediateDirectories: true)
+            let info: NSDictionary = ["CFBundleIdentifier": id, "CFBundleName": "Chatter", "CFBundlePackageType": "APPL"]
+            XCTAssertTrue(info.write(toFile: f.home + "/" + path + "/Contents/Info.plist", atomically: true))
+        }
+        try app("Applications/Chatter.app", "org.example.chatter")
+        try app("Applications/Sites.localized/Chatter.app", "org.example.browser.app.abcd")
+        for path in ["Application Support/Chatter", "Caches/org.example.chatter", "Preferences/ByHost"] {
+            try f.fm.createDirectory(atPath: f.home + "/Library/" + path, withIntermediateDirectories: true)
+        }
+        try Data("a".utf8).write(to: URL(fileURLWithPath: f.home + "/Library/Application Support/Chatter/messages"))
+        try Data("a".utf8).write(to: URL(fileURLWithPath: f.home + "/Library/Preferences/org.example.browser.app.abcd.plist"))
+        let seeker = Seeker(home: f.home)
+        seeker.wanted.text = "chatter.app"
+        try await wait { seeker.stage == .done }
+        let site = try XCTUnwrap(seeker.answer.items.first { $0.path.contains("Sites.localized") })
+        await seeker.trace(site)
+        XCTAssertEqual(seeker.remains?.items.map(\.item.entry.name), ["org.example.browser.app.abcd.plist"])
+        let real = try XCTUnwrap(seeker.answer.items.first { !$0.path.contains("Sites.localized") })
+        await seeker.trace(real)
+        XCTAssertEqual(seeker.remains?.items.map(\.item.entry.name), ["org.example.chatter"])
+        XCTAssertEqual(seeker.remains?.closed, [])
+        // A second copy of the same app is not another app with its name.
+        try app("Applications/Sites.localized/Chatter.app", "org.example.chatter")
+        await seeker.trace(real)
+        XCTAssertEqual(seeker.remains?.items.map(\.item.entry.name), ["org.example.chatter", "Chatter"])
+    }
+
+    /// A disk that appears inside the personal folder is another disk, as the files of a virtual machine or of a server.
+    func testTheWalkStaysOutOfADiskInsideTheFolder() async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        try f.dir("Machine")
+        try f.file("harbor here.txt", text: "a")
+        let image = f.home + "/machine.dmg"
+        let make = await Command.run(
+            "/usr/bin/hdiutil", ["create", "-size", "8m", "-fs", "HFS+", "-volname", "Machine", image])
+        XCTAssertEqual(make.status, 0, make.error)
+        let place = f.folder + "/Machine"
+        let mount = await Command.run(
+            "/usr/bin/hdiutil", ["attach", image, "-nobrowse", "-noautofsck", "-mountpoint", place])
+        XCTAssertEqual(mount.status, 0, mount.error)
+        try f.dir("Machine/deep")
+        try f.file("Machine/deep/harbor there.txt", text: "b")
+        let seeker = Seeker(home: f.home)
+        seeker.wanted.text = "harbor"
+        try await wait { seeker.stage == .done }
+        let names = seeker.answer.items.map(\.entry.name)
+        seeker.wanted.text = place + " harbor"
+        try await wait { seeker.stage == .done }
+        let inside = seeker.answer.total
+        seeker.wanted.text = "machine"
+        try await wait { seeker.stage == .done }
+        let disk = seeker.answer.items.first { $0.path == place }?.entry
+        let out = await Command.run("/usr/bin/hdiutil", ["detach", place, "-force"])
+        XCTAssertEqual(out.status, 0, out.error)
+        XCTAssertEqual(names, ["harbor here.txt"])
+        XCTAssertEqual(inside, 0)
+        XCTAssertEqual(disk?.care, .away)
+        XCTAssertEqual(disk?.mayGo, false)
+    }
+
     /// The names that real apps give.
     func testRealAppsTellWhoTheyAre() async throws {
         let editor = AppCard("/System/Applications/TextEdit.app")
         XCTAssertEqual(editor.ids.first, "com.apple.TextEdit")
         XCTAssertTrue(editor.names.contains("TextEdit"))
         let list = await AppCard.installed(NSHomeDirectory(), true)
-        print("Apps outside the system: \(list.count)")
-        XCTAssertFalse(list.contains { $0.hasPrefix("/System/") })
+        print("Apps of this Mac: \(list.count)")
+        // The ones of macOS too, because a folder called Music or Notes is theirs.
+        XCTAssertTrue(list.contains("/System/Applications/Notes.app"), "Also while Spotlight is off")
+        XCTAssertTrue(list.contains("/System/Applications/Utilities/Terminal.app"))
+        XCTAssertTrue(list.contains { $0.hasPrefix("/Applications/") })
+        XCTAssertEqual(list.count, Set(list).count)
     }
 
     /// The index of macOS answers about the whole disk before the person ends the word.

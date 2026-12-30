@@ -17,6 +17,14 @@ public struct Leftover: Sendable, Equatable {
     public let part: Part
 }
 
+/// What was found, and the folders that did not open. Without them, nobody can say that nothing was left.
+public struct Remainder: Sendable, Equatable {
+    public var items = [Leftover]()
+    /// Names of folders of the Library.
+    public var closed = [String]()
+    public init() {}
+}
+
 public enum Leftovers {
     /// Folders of the Library where the name of an item says which app it belongs to.
     private static let places: [(folder: String, part: Leftover.Part, byName: Bool)] = [
@@ -52,10 +60,17 @@ public enum Leftovers {
         return owner.contains(".") ? owner : nil
     }
 
+    /// Parts of macOS that do not say Apple in their identifier: Shortcuts, which Apple bought, the TV app and what comes
+    /// from open projects.
+    private static let system = ["is.workflow", "tvappservices", "org.cups", "edu.mit.kerberos", "com.tcltk"]
+    static func isSystem(_ owner: String) -> Bool {
+        let whole = "." + owner + "."
+        return whole.contains(".apple.") || system.contains { whole.contains("." + $0 + ".") }
+    }
+
     /// An identifier of an app that did not come with macOS.
     static func foreign(_ owner: String) -> Bool {
-        let parts = owner.split(separator: ".")
-        return parts.count >= 2 && !owner.hasPrefix(".") && !parts.contains("apple") && !owner.hasPrefix("org.cups.")
+        owner.split(separator: ".").count >= 2 && !owner.hasPrefix(".") && !isSystem(owner)
     }
 
     /// Passwords, mail, messages and what macOS writes stay closed. The item of one app may go, whole and alone.
@@ -73,12 +88,14 @@ public enum Leftovers {
     ///   - names: how the app is called, without the extension.
     ///   - groups: folders it shares with other apps of the same company, as the app declares them.
     ///   - others: identifiers of the other apps of this Mac. What belongs to one of them is not of this app.
+    ///   - taken: names of the other apps. A name that two apps have says nothing about whose a folder is.
     public static func find(
-        ids: [String], names: [String], groups: [String] = [], others: Set<String> = [], home: String
-    ) -> [Leftover] {
+        ids: [String], names: [String], groups: [String] = [], others: Set<String> = [], taken: Set<String> = [],
+        home: String
+    ) -> Remainder {
         let own = ids.map { $0.lowercased() }.filter { $0.contains(".") }
         let others = Set(others.map { $0.lowercased() }).subtracting(own)
-        let called = Set(names.map(fold)).filter { $0.count > 2 && !$0.hasPrefix(".") }
+        let called = Set(names.map(fold)).subtracting(taken.map(fold)).filter { $0.count > 2 && !$0.hasPrefix(".") }
         let shared = Set(groups.map { $0.lowercased() })
         /// How much of the name an identifier explains.
         func depth(_ ids: some Sequence<String>, _ owner: String) -> Int {
@@ -90,9 +107,16 @@ public enum Leftovers {
             return mine > 0 && mine >= depth(others, owner)
         }
         var result = [Leftover]()
+        var closed = [String]()
+        /// The names in a folder of the Library. One that is not there has nothing, and one that does not open may have.
+        func list(_ folder: String) -> [String] {
+            let names = Self.list(home + "/Library/" + folder)
+            if names == nil && !closed.contains(folder) { closed.append(folder) }
+            return names ?? []
+        }
         for place in places {
             let folder = home + "/Library/" + place.folder
-            for name in list(folder) {
+            for name in list(place.folder) {
                 let owner = owner(name)
                 let mine = place.folder == "Group Containers" && shared.contains(owner)
                 guard mine || belongs(owner) || (place.byName && called.contains(fold(name))) else { continue }
@@ -104,28 +128,39 @@ public enum Leftovers {
             let parts = id.split(separator: ".").map(String.init)
             guard parts.count >= 3, parts[1] != "apple" else { continue }
             for root in ["Application Support", "Caches", "Logs"] {
-                for company in list(home + "/Library/" + root) where fold(company) == parts[1] {
-                    let folder = home + "/Library/" + root + "/" + company
-                    for name in list(folder) where called.contains(fold(name)) || parts.dropFirst(2).joined(separator: ".") == fold(name) {
-                        let part: Leftover.Part = root == "Caches" ? .cache : root == "Logs" ? .logs : .support
-                        result.append(Leftover(path: folder + "/" + name, part: part))
+                let part: Leftover.Part = root == "Caches" ? .cache : root == "Logs" ? .logs : .support
+                let last = parts.dropFirst(2).joined(separator: ".")
+                for company in list(root) where fold(company) == parts[1] {
+                    let folder = root + "/" + company
+                    guard isFolder(home + "/Library/" + folder) else { continue }
+                    for name in list(folder) where called.contains(fold(name)) || last == fold(name) {
+                        result.append(Leftover(path: home + "/Library/" + folder + "/" + name, part: part))
                     }
                 }
             }
         }
         var seen = Set<String>()
-        return result.filter { seen.insert($0.path).inserted }
+        var answer = Remainder()
+        answer.items = result.filter { seen.insert($0.path).inserted }
+        answer.closed = closed
+        return answer
     }
 
-    private static func list(_ folder: String) -> [String] {
+    private static func isFolder(_ path: String) -> Bool {
+        var meta = BrisaStat()
+        return br_info(AT_FDCWD, path, &meta) == 0 && meta.directory != 0
+    }
+
+    /// - Returns: nil for a folder that is there and could not be read to the end.
+    private static func list(_ folder: String) -> [String]? {
         let handle = br_root(folder)
-        guard handle >= 0 else { return [] }
+        guard handle >= 0 else { return errno == ENOENT ? [] : nil }
         defer { close(handle) }
-        guard let stream = br_stream(handle) else { return [] }
+        guard let stream = br_stream(handle) else { return nil }
         defer { closedir(stream) }
         var names = [String]()
         var code: Int32 = 0
         while let pointer = br_next(stream, &code) { if let name = String(validatingCString: pointer) { names.append(name) } }
-        return names.sorted()
+        return code == 0 ? names.sorted() : nil
     }
 }

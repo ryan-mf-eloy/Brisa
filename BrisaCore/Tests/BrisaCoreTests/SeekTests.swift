@@ -41,7 +41,7 @@ final class SeekTests: XCTestCase {
         let terms = terms(text)
         let turn = await hunter.start(wanted, terms)
         var sights = [Sighting]()
-        _ = Stroll(roots: [terms.place.isEmpty ? f.home : terms.place]).look(
+        _ = Stroll(roots: [terms.place.isEmpty ? f.home : terms.place], disks: Disks(home: f.home)).look(
             limit: Hunter.most, takes: { name, folder, isFolder in terms.takes(name, in: folder, isFolder, wanted) },
             found: { sights += $0.map { Sighting($0) } })
         await hunter.add(sights, turn: turn)
@@ -283,7 +283,7 @@ final class SeekTests: XCTestCase {
             try f.fm.createDirectory(atPath: f.home + "/" + name, withIntermediateDirectories: true)
         }
         let inspector = Inspector(home: f.home, allowed: { _, _ in .free })
-        var memory = Inspector.Memory()
+        var memory = inspector.memory()
         let above = (f.home as NSString).deletingLastPathComponent
         let places = ["", "/Library", "/Documents", "/Downloads", "/Pictures", "/Applications", "/.Trash"].map { f.home + $0 }
         for path in places + [above, "/usr", "/etc"] {
@@ -332,7 +332,7 @@ final class SeekTests: XCTestCase {
             for item in try await index.children(folder.id).items {
                 if item.kind == .directory { queue.append(item) }
                 let inspector = Inspector(home: f.home, allowed: { _, _ in .free })
-                var memory = Inspector.Memory()
+                var memory = inspector.memory()
                 let glance = try XCTUnwrap(inspector.glance(item.path, id: -1, memory: &memory), item.path)
                 let entry = glance.glance ? try XCTUnwrap(inspector.read(item.path, id: -1), item.path) : glance
                 XCTAssertEqual(entry.kind, item.kind, item.path)
@@ -466,14 +466,46 @@ final class SeekTests: XCTestCase {
             let pass = stroll.look(limit: limit, takes: { name, _, _ in name.contains("target") }, found: { found += $0 })
             return (found.map { String($0.dropFirst(f.home.count + 1)) }, pass)
         }
-        let (all, pass) = walk(Stroll(roots: [f.home], skip: [f.home + "/Skip"]))
+        let disks = Disks(home: f.home)
+        let (all, pass) = walk(Stroll(roots: [f.home], skip: [f.home + "/Skip"], disks: disks))
         XCTAssertEqual(Set(all), [".config/target", "Documents/.target", "Documents/target", ".hidden/a/b/target"])
         XCTAssertFalse(pass.full)
         XCTAssertEqual(all.last, ".hidden/a/b/target", "Near names come first")
-        let (few, short) = walk(Stroll(roots: [f.home]), limit: 2)
+        let (few, short) = walk(Stroll(roots: [f.home], disks: disks), limit: 2)
         XCTAssertEqual(few.count, 2)
         XCTAssertTrue(short.full)
-        XCTAssertEqual(walk(Stroll(roots: [f.home + "/nothing"])).1.closed, 1)
+        XCTAssertEqual(walk(Stroll(roots: [f.home + "/nothing"], disks: disks)).1.names, 0)
+    }
+
+    /// Files of a virtual machine or of a server may appear inside the personal folder. They are not of this Mac, and a
+    /// server that is gone never answers.
+    func testTheWalkStaysOnTheDisksOfThisMac() async throws {
+        for path in ["Server/target", "Server/deep/target", "Box/target", "Documents/target"] { try make(path) }
+        func walk(_ disks: Disks) -> ([String], Stroll.Pass) {
+            var found = [String]()
+            let pass = Stroll(roots: [f.home], disks: disks).look(
+                limit: 100, takes: { name, _, _ in name == "target" || name == "Server" }, found: { found += $0 })
+            return (found.map { String($0.dropFirst(f.home.count + 1)) }.sorted(), pass)
+        }
+        let real = Disks(home: f.home)
+        XCTAssertFalse(real.devices.isEmpty)
+        XCTAssertFalse(real.away.contains { Scope.inside(f.home, $0) }, "The disk of the person is not another one")
+        let mixed = Disks(devices: real.devices, away: [f.home + "/Box"], remote: [f.home + "/Server"])
+        let (some, pass) = walk(mixed)
+        XCTAssertEqual(some, ["Documents/target", "Server"], "The place is known by its name, and nothing inside is read")
+        XCTAssertEqual(pass.away, 2)
+        // A disk that nobody announced is known by its number.
+        let (none, strange) = walk(Disks(devices: [-7]))
+        XCTAssertEqual(none, [])
+        XCTAssertEqual(strange.away, 1)
+        XCTAssertEqual(strange.names, 0)
+
+        let inspector = Inspector(home: f.home, allowed: { _, _ in .free })
+        var memory = Inspector.Memory(mixed)
+        let far = try XCTUnwrap(inspector.glance(f.home + "/Server/nobody was asked", id: -1, memory: &memory))
+        XCTAssertEqual(far.care, .away)
+        XCTAssertFalse(far.mayGo)
+        XCTAssertEqual(inspector.glance(f.home + "/Documents/target", id: -1, memory: &memory)?.canSelect, true)
     }
 
     // MARK: Leftovers
@@ -494,10 +526,10 @@ final class SeekTests: XCTestCase {
         for name in own + foreign { try make("Library/\(name)/a") }
         let found = Leftovers.find(
             ids: [id, id + ".Share"], names: ["Editor"], groups: ["ABCDE12345.com.example.shared"],
-            others: ["com.example.Editor.beta", "com.example.EditorPro", "com.other"], home: f.home)
+            others: ["com.example.Editor.beta", "com.example.EditorPro", "com.other"], home: f.home).items
         XCTAssertEqual(Set(found.map { String($0.path.dropFirst(library.count + 1)) }), Set(own))
         XCTAssertEqual(found.first { $0.path.hasSuffix("Editor.plist") }?.part, .settings)
-        XCTAssertTrue(Leftovers.find(ids: [], names: [], home: f.home).isEmpty)
+        XCTAssertTrue(Leftovers.find(ids: [], names: [], home: f.home).items.isEmpty)
 
         let judged = await hunter().traces(found)
         XCTAssertEqual(judged.count, own.count)
@@ -511,6 +543,70 @@ final class SeekTests: XCTestCase {
         }
     }
 
+    /// Not every part of macOS says Apple in its name. The names come from the Library of a new Mac.
+    func testPartsOfMacOSWithoutTheNameOfAppleStay() async throws {
+        let parts = [
+            "Group Containers/group.is.workflow.my.app/a", "Group Containers/group.is.workflow.shortcuts/a",
+            "Group Containers/group.tvappservices.container/a", "Application Support/Animoji/a",
+            "Application Support/ControlCenter/a", "Application Support/identityservicesd/a", "Preferences/loginwindow.plist",
+        ]
+        for path in parts + ["Group Containers/group.com.example/a", "Application Support/Editor/a"] { try make("Library/" + path) }
+        let inspector = Inspector(home: f.home, allowed: { _, _ in .free })
+        var memory = inspector.memory()
+        for path in parts {
+            for place in [path, path.replacingOccurrences(of: "/a", with: "")] {
+                XCTAssertEqual(inspector.glance(library + "/" + place, id: -1, memory: &memory)?.mayGo, false, place)
+            }
+        }
+        // The same in a deep scan.
+        let index = try FileIndex()
+        _ = try await index.scan(Scope(home: f.home, roots: [f.home]), allowed: { _, _ in .free })
+        var free = [String]()
+        var queue = try await index.children(0).items
+        while let folder = queue.popLast() {
+            for item in try await index.children(folder.id).items {
+                if item.canSelect { free.append(String(item.path.dropFirst(library.count + 1))) }
+                if item.kind == .directory { queue.append(item) }
+            }
+        }
+        XCTAssertEqual(
+            Set(free), ["Group Containers/group.com.example", "Application Support/Editor", "Application Support/Editor/a"])
+    }
+
+    /// Without having looked everywhere, nobody can say that nothing was left.
+    func testFoldersThatDoNotOpenAreNotTakenForEmptyOnes() throws {
+        try make("Library/Preferences/com.example.other.plist")
+        func find() -> Remainder { Leftovers.find(ids: ["com.example.editor"], names: ["Editor"], home: f.home) }
+        XCTAssertEqual(find(), Remainder(), "A folder that does not exist has nothing")
+        // Something is there and does not open as a folder, whoever asks.
+        try make("Library/Cookies")
+        XCTAssertEqual(find().closed, ["Cookies"])
+        try f.fm.createDirectory(atPath: library + "/Containers", withIntermediateDirectories: true)
+        try f.fm.createDirectory(atPath: library + "/Application Support/Example", withIntermediateDirectories: true)
+        let shut = [library + "/Containers", library + "/Application Support/Example"]
+        for path in shut { try f.fm.setAttributes([.posixPermissions: 0], ofItemAtPath: path) }
+        defer { for path in shut { try? f.fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path) } }
+        // Root opens everything.
+        guard geteuid() != 0 else { return }
+        XCTAssertEqual(find().closed, ["Containers", "Cookies", "Application Support/Example"])
+        XCTAssertTrue(find().items.isEmpty)
+    }
+
+    /// A site that a browser turned into an app may be called as a real one.
+    func testANameThatTwoAppsHaveSaysNothing() throws {
+        try make("Library/Application Support/Slack/messages.db")
+        try make("Library/Caches/Slack/data")
+        try make("Library/Preferences/com.browser.app.abcd.plist")
+        let site = ["com.browser.app.abcd"]
+        func paths(_ taken: Set<String>) -> [String] {
+            let found = Leftovers.find(
+                ids: site, names: ["Slack"], others: ["com.tinyspeck.slackmacgap"], taken: taken, home: f.home)
+            return found.items.map { String($0.path.dropFirst(library.count + 1)) }
+        }
+        XCTAssertEqual(paths(["SLACK", "Other"]), ["Preferences/com.browser.app.abcd.plist"])
+        XCTAssertEqual(paths(["Other"]).count, 3, "The only one with this name")
+    }
+
     /// The door for the settings of one app opens for nothing else.
     func testOnlyTheItemOfOneAppMayLeaveTheClosedFolders() throws {
         let expected: [(String, Care)] = [
@@ -520,7 +616,10 @@ final class SeekTests: XCTestCase {
             ("preferences/org.brisa.brisa.plist", .brisa), ("preferences/byhost", .account), ("containers/com.example.a", .support),
             ("containers/com.example.a/data", .closed), ("containers/com.apple.a/data", .account), ("group containers/group.com.apple.notes", .account),
             ("group containers/243lu875e5.groups.com.apple.podcasts", .account), ("keychains/com.example.a", .account),
-            ("mail/com.example.a", .account), ("launchagents/com.example.a.plist", .support),
+            ("group containers/group.is.workflow.my.app", .account), ("group containers/group.is.workflow.shortcuts", .account),
+            ("group containers/group.tvappservices.container", .account), ("containers/is.workflow.my.app", .account),
+            ("application scripts/group.is.workflow.my.app", .account), ("preferences/edu.mit.kerberos.plist", .account),
+            ("preferences/this.workflow.a.plist", .support), ("mail/com.example.a", .account), ("launchagents/com.example.a.plist", .support),
         ]
         for (path, care) in expected {
             XCTAssertEqual(Leftovers.care(["library"] + path.split(separator: "/").map(String.init)), care, path)

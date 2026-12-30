@@ -283,7 +283,7 @@ public actor Hunter {
     private var turn = 0
     private var wanted = Wanted()
     private var terms = Terms("", home: "")
-    private var memory = Inspector.Memory()
+    private var memory: Inspector.Memory
     private var found = [Int64: Found]()
     /// Folders and apps already read, to not read them again for each letter.
     private var known = [String: Entry]()
@@ -292,13 +292,14 @@ public actor Hunter {
     public init(home: String, allowed: @escaping ItemCheck) {
         self.home = home
         inspector = Inspector(home: home, allowed: allowed)
+        memory = inspector.memory()
     }
 
     public func start(_ wanted: Wanted, _ terms: Terms) -> Int {
         turn += 1
         self.wanted = wanted
         self.terms = terms
-        memory = .init()
+        memory = inspector.memory()
         found = [:]
         now = Date()
         return turn
@@ -341,7 +342,7 @@ public actor Hunter {
         guard wanted.genre == .all || wanted.genre == genre else { return nil }
         guard genre != .folders || !terms.skipsFolders(wanted) else { return nil }
         if entry.glance, let read = known[path], read.same(entry), entry.seen - read.seen < Self.fresh { entry = read }
-        let used = sight.used ?? Self.used(path)
+        let used = sight.used ?? (memory.disks.isRemote(path) ? nil : Self.used(path))
         let date = [used, entry.date].compactMap { $0 }.max()
         guard passes(entry, date) != false else { return nil }
         let named = [folded, label.map(fold)].compactMap { $0 }
@@ -387,7 +388,7 @@ public actor Hunter {
 
     /// Items an app left, each one judged like any other.
     public func traces(_ items: [Leftover]) -> [Trace] {
-        var memory = Inspector.Memory()
+        var memory = inspector.memory()
         return items.compactMap { item in
             guard let entry = inspector.glance(item.path, id: number(item.path), memory: &memory) else { return nil }
             let genre = Genre.of(entry.name, entry.kind)

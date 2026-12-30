@@ -162,6 +162,42 @@ final class FindFlowTests: FlowCase {
         app.terminate()
     }
 
+    /// A folder of the Library that does not open may have something, and the screen may not say that nothing was left.
+    func testWhatDidNotOpenIsNotTakenForNothing() throws {
+        let home = try temporaryHome()
+        try furnish(home)
+        let shut = home.appendingPathComponent("Library/Containers").path
+        try fm.createDirectory(atPath: shut, withIntermediateDirectories: true)
+        let app = launch(home)
+        app.buttons["nav-trash"].click()
+        app.typeKey("f", modifierFlags: .command)
+        app.typeText("photo editor")
+        XCTAssertTrue(found(app, "Photo Editor.app").waitForExistence(timeout: 15))
+        app.buttons["find-leftovers"].click()
+        XCTAssertTrue(app.staticTexts["Nothing left behind"].waitForExistence(timeout: 10), "Everything opened")
+        sleep(1)
+        capture(app, "97-leftovers-none")
+        app.buttons["back-to-results"].click()
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: shut)
+        addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: shut) }
+        app.buttons["find-leftovers"].click()
+        XCTAssertTrue(app.buttons["open-closed"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Nothing left behind"].exists)
+        sleep(1)
+        capture(app, "97-leftovers-closed")
+        app.buttons["back-to-results"].click()
+        app.buttons["Clear search"].click()
+        app.typeText("editor.app")
+        XCTAssertTrue(found(app, "Editor.app").waitForExistence(timeout: 15))
+        found(app, "Editor.app").click()
+        app.buttons["find-leftovers"].click()
+        XCTAssertTrue(found(app, "org.example.editor.plist").waitForExistence(timeout: 15))
+        sleep(2)
+        capture(app, "97-leftovers-some-closed")
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: shut)
+        app.terminate()
+    }
+
     /// After a scan the same field looks in the whole Mac, and both choices go together.
     func testFindAfterAScanAndInTheSmallestWindow() throws {
         let home = try temporaryHome()

@@ -9,6 +9,8 @@ public struct Stroll: Sendable {
         public var names = 0
         /// Folders that did not open.
         public var closed = 0
+        /// Folders of other disks, which it left out.
+        public var away = 0
         /// It stopped at the most results it may bring.
         public var full = false
         public init() {}
@@ -17,10 +19,12 @@ public struct Stroll: Sendable {
     let roots: [String]
     /// Folders to leave out with everything inside.
     let skip: Set<String>
+    let disks: Disks
 
-    public init(roots: [String], skip: Set<String> = []) {
+    public init(roots: [String], skip: Set<String> = [], disks: Disks) {
         self.roots = roots
         self.skip = skip
+        self.disks = disks
     }
 
     /// Folders of the personal Library with a permission of their own. Without full access, opening each one makes macOS
@@ -45,9 +49,11 @@ public struct Stroll: Sendable {
     ///   - limit: the most results.
     ///   - takes: whether this is one of the wanted names. It receives the name, the folder where it is and whether it
     ///     is a folder too.
+    ///   - stop: whether nobody waits for the rest.
     ///   - found: a few results at a time, as they appear.
     public func look(
-        limit: Int, takes: (_ name: String, _ folder: String, _ isFolder: Bool) -> Bool, found: ([String]) -> Void
+        limit: Int, takes: (_ name: String, _ folder: String, _ isFolder: Bool) -> Bool,
+        stop: () -> Bool = { Task.isCancelled }, found: ([String]) -> Void
     ) -> Pass {
         var pass = Pass()
         var brought = 0
@@ -63,12 +69,17 @@ public struct Stroll: Sendable {
             var queue = [root]
             var next = 0
             while next < queue.count {
-                if Task.isCancelled { return pass }
+                if stop() { return pass }
                 let folder = queue[next]
                 next += 1
                 if next > 4096 {
                     queue.removeFirst(next)
                     next = 0
+                }
+                // Other disks are not of this Mac, and one of the network may never answer.
+                guard disks.opens(folder) else {
+                    pass.away += 1
+                    continue
                 }
                 let handle = br_child(AT_FDCWD, folder)
                 guard handle >= 0, let stream = br_stream(handle) else {

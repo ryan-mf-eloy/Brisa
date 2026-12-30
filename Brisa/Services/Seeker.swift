@@ -225,9 +225,12 @@ private final class Inquiry: @unchecked Sendable {
     struct Remains: Equatable {
         let app: Found
         var items: [Trace]
+        /// Folders of the Library that did not open, where something of the app may be.
+        var closed = [String]()
         var looking = true
     }
 
+    private static let walks = DispatchQueue(label: "org.brisa.names", qos: .utility, attributes: .concurrent)
     private static let short = 5
     private static let page = 200
 
@@ -331,7 +334,7 @@ private final class Inquiry: @unchecked Sendable {
             try? await Task.sleep(for: .milliseconds(80))
             guard !Task.isCancelled else { return }
             let began = ContinuousClock.now
-            let terms = await Self.away { Terms(wanted.text, home: home, folder: Self.folder) }
+            let terms = await Self.away { Self.terms(wanted.text, home) }
             guard !Task.isCancelled else { return }
             let turn = await hunter.start(wanted, terms)
             guard !Task.isCancelled else { return }
@@ -386,6 +389,14 @@ private final class Inquiry: @unchecked Sendable {
 
     /// The person is about to type. What is slow to know can be known before the first letter.
     func prepare() { if indexed { Task { _ = await indexIsGood() } } }
+
+    private nonisolated static func terms(_ text: String, _ home: String) -> Terms {
+        let disks = Disks(home: home)
+        return Terms(text, home: home) { path in
+            // A server that is gone would hold the search. Its folder is taken at its word, and only the index looks in it.
+            disks.isRemote(path) ? path : folder(path)
+        }
+    }
 
     /// The real place of a folder. Some of macOS, as /tmp, are only a second name for another.
     private nonisolated static func folder(_ path: String) -> String? {
@@ -446,23 +457,27 @@ private final class Inquiry: @unchecked Sendable {
         }
         // With too many already, more of them help nobody.
         guard !roots.isEmpty, await !hunter.full else { return !Task.isCancelled }
-        let walk = Stroll(roots: roots, skip: skip)
+        let home = home
+        let left = skip
         let (stream, line) = AsyncStream.makeStream(of: [String].self)
-        let work = Task.detached(priority: .utility) {
-            _ = walk.look(
+        let over = OSAllocatedUnfairLock(initialState: false)
+        // A disk may take long to answer, and the threads that the rest of the app shares cannot wait for it.
+        Self.walks.async {
+            _ = Stroll(roots: roots, skip: left, disks: Disks(home: home)).look(
                 limit: Hunter.most * 2, takes: { name, folder, isFolder in terms.takes(name, in: folder, isFolder, wanted) },
-                found: { line.yield($0) })
+                stop: { over.withLock { $0 } }, found: { line.yield($0) })
             line.finish()
         }
+        defer { over.withLock { $0 = true } }
         return await withTaskCancellationHandler {
             for await batch in stream {
                 guard await take(batch.map { Sighting($0) }, turn, began) else { return false }
                 if await hunter.full { break }
             }
-            work.cancel()
             return !Task.isCancelled
         } onCancel: {
-            work.cancel()
+            over.withLock { $0 = true }
+            line.finish()
         }
     }
 
@@ -557,17 +572,24 @@ private final class Inquiry: @unchecked Sendable {
         remains = Remains(app: app, items: [])
         let home = home
         let indexed = indexed
-        let found = await Self.away { [hunter] in
+        let (found, closed) = await Self.away { [hunter] in
             let card = AppCard(app.path)
             var others = Set<String>()
+            var taken = Set<String>()
             for path in await AppCard.installed(home, indexed) where path != app.path {
-                if let id = AppCard.identifier(path) { others.insert(id) }
+                let (id, names) = AppCard.presents(path)
+                // A second copy of the same app is not another app.
+                guard id == nil || id != card.ids.first else { continue }
+                if let id { others.insert(id) }
+                taken.formUnion(names)
             }
-            let list = Leftovers.find(ids: card.ids, names: card.names, groups: card.groups, others: others, home: home)
-            return await hunter.traces(list)
+            let list = Leftovers.find(
+                ids: card.ids, names: card.names, groups: card.groups, others: others, taken: taken, home: home)
+            return (await hunter.traces(list.items), list.closed)
         }
         guard remains?.app.id == app.id else { return }
         remains?.items = found
+        remains?.closed = closed
         remains?.looking = false
         for trace in found.reversed() { measure(trace.item) }
     }
@@ -578,24 +600,25 @@ private final class Inquiry: @unchecked Sendable {
 struct AppCard: Sendable {
     let ids, names, groups: [String]
 
-    static func identifier(_ path: String) -> String? {
-        guard let info = NSDictionary(contentsOfFile: path + "/Contents/Info.plist") else { return nil }
-        return info["CFBundleIdentifier"] as? String
+    /// The identifier and the names, which are several: the file, and what the app calls itself.
+    static func presents(_ path: String) -> (id: String?, names: Set<String>) {
+        let info = NSDictionary(contentsOfFile: path + "/Contents/Info.plist") as? [String: Any] ?? [:]
+        let file = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+        let named = [info["CFBundleName"] as? String, info["CFBundleDisplayName"] as? String].compactMap { $0 }
+        return (info["CFBundleIdentifier"] as? String, Set(named + [file]))
     }
 
     init(_ path: String) {
-        let info = NSDictionary(contentsOfFile: path + "/Contents/Info.plist") as? [String: Any] ?? [:]
-        var ids = [info["CFBundleIdentifier"] as? String].compactMap { $0 }
+        let (id, names) = Self.presents(path)
+        self.names = Array(names)
+        var ids = [id].compactMap { $0 }
         for folder in ["PlugIns", "Extensions", "Library/LoginItems", "XPCServices"] {
             let place = path + "/Contents/" + folder
             for name in (try? FileManager.default.contentsOfDirectory(atPath: place)) ?? [] {
-                if let id = Self.identifier(place + "/" + name) { ids.append(id) }
+                if let id = Self.presents(place + "/" + name).id { ids.append(id) }
             }
         }
         self.ids = ids
-        let file = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
-        let named = [info["CFBundleName"] as? String, info["CFBundleDisplayName"] as? String].compactMap { $0 }
-        names = Array(Set(named + [file]))
         var code: SecStaticCode?
         var facts: CFDictionary?
         let url = URL(fileURLWithPath: path) as CFURL
@@ -606,15 +629,18 @@ struct AppCard: Sendable {
         groups = rights?["com.apple.security.application-groups"] as? [String] ?? []
     }
 
-    /// The other apps, whose files are not of this one.
+    /// Every app of this Mac, because the files of the others are not of this one. The ones of macOS count too: a folder
+    /// called Music or Notes is theirs.
     static func installed(_ home: String, _ indexed: Bool) async -> [String] {
-        let folders = (indexed ? ["/Applications", "/Applications/Utilities"] : []) + [home + "/Applications"]
-        let near = folders.flatMap { folder in
-            ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".app") }
-                .map { folder + "/" + $0 }
+        func names(_ folder: String) -> [String] {
+            ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).map { folder + "/" + $0 }
         }
+        // Browsers keep the sites that became apps one folder below, and macOS its utilities.
+        let shared = indexed ? ["/Applications", "/System/Applications"] : []
+        let first = (shared + [home + "/Applications"]).flatMap(names)
+        let near = (first + first.filter { !$0.hasSuffix(".app") }.flatMap(names)).filter { $0.hasSuffix(".app") }
         guard indexed else { return near }
         let known = await Spotlight.find("kMDItemContentTypeTree == 'com.apple.application'", in: "", limit: 0) ?? []
-        return Array(Set(near + known.map(\.path).filter { !$0.hasPrefix("/System/") }))
+        return Array(Set(near + known.map(\.path)))
     }
 }

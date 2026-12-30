@@ -135,7 +135,17 @@ struct FindView: View {
         VStack(alignment: .leading, spacing: 8) {
             if let remains = seeker.remains { remainsHeader(remains) } else { bar }
             if items.isEmpty { nothing } else { list(wide) }
-            if seeker.remains == nil { limits }
+            if let remains = seeker.remains {
+                if !remains.closed.isEmpty && !items.isEmpty {
+                    HStack(spacing: 10) {
+                        line("\(closed(remains)) did not open. More may be there.", symbol: "lock")
+                            .help(remains.closed.joined(separator: ", "))
+                        Button("Give access") { router.permissions = true }.buttonStyle(LinkStyle()).padding(.trailing, 10)
+                    }
+                }
+            } else {
+                limits
+            }
         }
     }
 
@@ -157,7 +167,16 @@ struct FindView: View {
     }
 
     @ViewBuilder private var nothing: some View {
-        if seeker.remains?.looking == false {
+        if let remains = seeker.remains, !remains.looking, !remains.closed.isEmpty {
+            // Nobody can say that nothing was left without having looked.
+            EmptyPane(
+                symbol: "lock", title: "Not everything could be read",
+                text: "\(closed(remains)) did not open, so something of this app may still be there.", tint: Ink.gold
+            ) {
+                Button("Give access") { router.permissions = true }.buttonStyle(ActionStyle())
+                    .accessibilityIdentifier("open-closed")
+            }
+        } else if seeker.remains?.looking == false {
             EmptyPane(
                 symbol: "checkmark.circle", title: "Nothing left behind",
                 text: "The Library has nothing with the name of this app.", tint: Ink.mint)
@@ -177,6 +196,13 @@ struct FindView: View {
                 }
             }
         }
+    }
+    private func closed(_ remains: Seeker.Remains) -> String {
+        let names = remains.closed.map { ($0 as NSString).lastPathComponent }
+        guard names.count > 1, let last = names.last else { return names.first ?? "" }
+        // Two names already say what kind of place it is.
+        guard names.count < 4 else { return names.prefix(2).joined(separator: ", ") + " and \(names.count - 2) more folders" }
+        return names.dropLast().joined(separator: ", ") + " and " + last
     }
     private var hint: String {
         seeker.wanted.filtered && !router.search.isEmpty

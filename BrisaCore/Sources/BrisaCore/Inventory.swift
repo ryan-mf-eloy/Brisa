@@ -319,7 +319,9 @@ public enum CleanupPolicy {
     /// Names Apple uses in Application Support without its prefix.
     static let appleSupport: Set<String> = [
         "addressbook", "callhistorydb", "callhistorytransactions", "clouddocs", "crashreporter", "dock", "facetime",
-        "icloud", "knowledge", "networkserviceproxy", "syncservices", "accounts", "biome", "fileprovider",
+        "icloud", "knowledge", "networkserviceproxy", "syncservices", "accounts", "biome", "fileprovider", "animoji",
+        "contactsd", "controlcenter", "diskimages", "homeenergyd", "icdd", "identityservicesd", "locationaccessstored",
+        "spotlight",
     ]
 
     static func judge(
@@ -363,11 +365,11 @@ public enum CleanupPolicy {
             switch parts[1] {
             case "caches":
                 if kind == .directory && !empty { return .folder }
-                if owner.hasPrefix("com.apple.") { return .apple }
+                if Leftovers.isSystem(owner) { return .apple }
                 let private_ = ["cookies", "login data", "history", "bookmarks", "preferences"].contains(name)
                 return owner.contains(".") && parts.count >= 4 && !private_ ? .none : .unknown
             case "application support":
-                return owner.hasPrefix("com.apple.") || appleSupport.contains(owner) ? .account : .support
+                return Leftovers.isSystem(owner) || appleSupport.contains(owner) ? .account : .support
             default: return kind == .directory && !empty ? .folder : .none
             }
         }

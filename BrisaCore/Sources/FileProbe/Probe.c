@@ -11,6 +11,10 @@
 #include <stdlib.h>
 #ifdef __APPLE__
 #include <sys/xattr.h>
+#include <sys/param.h>
+#include <sys/mount.h>
+#else
+#include <mntent.h>
 #endif
 
 int br_child(int parent, const char *name) {
@@ -111,6 +115,47 @@ int64_t br_used(const char *path) {
     if (getxattr(path, "com.apple.lastuseddate#PS", stamp, sizeof stamp, 0, XATTR_NOFOLLOW) == sizeof stamp) return stamp[0];
 #endif
     return 0;
+}
+
+// Each place where a disk appears, after an 'r' when it is on the network and an 'l' when it is on this machine. Every
+// name ends in zero and so does the list. It comes from what the kernel already knows, so a server that does not answer
+// is not asked. The caller frees it.
+char *br_mounts(void) {
+    size_t used = 0, room = 4096;
+    char *list = malloc(room);
+    if (!list) return NULL;
+#ifdef __APPLE__
+    int count = getfsstat(NULL, 0, MNT_NOWAIT);
+    struct statfs *all = count > 0 ? calloc(count + 8, sizeof *all) : NULL;
+    if (all) count = getfsstat(all, (count + 8) * (int)sizeof *all, MNT_NOWAIT);
+    for (int i = 0; all && i < count; i++) {
+        const char *path = all[i].f_mntonname;
+        char kind = all[i].f_flags & MNT_LOCAL ? 'l' : 'r';
+#else
+    FILE *all = setmntent("/proc/self/mounts", "r");
+    struct mntent *entry;
+    while (all && (entry = getmntent(all))) {
+        const char *path = entry->mnt_dir, *type = entry->mnt_type;
+        char kind = !strncmp(type, "nfs", 3) || !strncmp(type, "fuse", 4) || !strncmp(type, "smb", 3)
+            || !strcmp(type, "cifs") || !strcmp(type, "9p") ? 'r' : 'l';
+#endif
+        size_t size = strlen(path) + 2;
+        if (used + size + 1 > room) {
+            char *more = realloc(list, room = (used + size + 1) * 2);
+            if (!more) break;
+            list = more;
+        }
+        list[used] = kind;
+        memcpy(list + used + 1, path, size - 1);
+        used += size;
+    }
+#ifdef __APPLE__
+    free(all);
+#else
+    if (all) endmntent(all);
+#endif
+    list[used] = 0;
+    return list;
 }
 
 // Taking something out of a folder only asks for permission on the folder. A read-only file goes like any other.
