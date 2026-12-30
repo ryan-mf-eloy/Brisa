@@ -1,0 +1,14 @@
+name: Probe tcc
+# Temporary, for the work in progress.
+on: { push: { branches: [claude/friendly-hawking-en6a9e], paths: ['Probes/tcc/**'] } }
+permissions: { contents: read }
+jobs:
+  probe:
+    strategy: { fail-fast: false, matrix: { machine: [macos-26, macos-15-intel, macos-15] } }
+    concurrency: { group: 'probe-tcc-${{ matrix.machine }}', cancel-in-progress: true }
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          echo "PROBE BEGINS"; set +e; . Probes/tcc/run.sh; echo "PROBE ENDS"
