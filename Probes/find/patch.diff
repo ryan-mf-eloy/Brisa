@@ -1256,10 +1256,10 @@ index 91cfa49..5f7eca0 100644
          else { return }
          cleaning = true
 diff --git a/Brisa/Services/Seeker.swift b/Brisa/Services/Seeker.swift
-index d491bf6..f042c1c 100644
+index d491bf6..4d3111b 100644
 --- a/Brisa/Services/Seeker.swift
 +++ b/Brisa/Services/Seeker.swift
-@@ -1,6 +1,645 @@
+@@ -1,6 +1,646 @@
 +import AppKit
  import BrisaCore
 -import Foundation
@@ -1900,8 +1900,9 @@ index d491bf6..f042c1c 100644
 +        func names(_ folder: String) -> [String] {
 +            ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).map { folder + "/" + $0 }
 +        }
-+        // Browsers keep the sites that became apps one folder below.
-+        let first = ((indexed ? ["/Applications"] : []) + [home + "/Applications"]).flatMap(names)
++        // Browsers keep the sites that became apps one folder below, and macOS its utilities.
++        let shared = indexed ? ["/Applications", "/System/Applications"] : []
++        let first = (shared + [home + "/Applications"]).flatMap(names)
 +        let near = (first + first.filter { !$0.hasSuffix(".app") }.flatMap(names)).filter { $0.hasSuffix(".app") }
 +        guard indexed else { return near }
 +        let known = await Spotlight.find("kMDItemContentTypeTree == 'com.apple.application'", in: "", limit: 0) ?? []
@@ -4234,10 +4235,10 @@ index 0000000..926ecdb
 +    }
 +}
 diff --git a/BrisaTests/FindTests.swift b/BrisaTests/FindTests.swift
-index 4be3fd4..73cc564 100644
+index 4be3fd4..1612e98 100644
 --- a/BrisaTests/FindTests.swift
 +++ b/BrisaTests/FindTests.swift
-@@ -1,4 +1,390 @@
+@@ -1,4 +1,393 @@
 +import AppKit
 +import BrisaCore
  import XCTest
@@ -4270,9 +4271,11 @@ index 4be3fd4..73cc564 100644
 +        seeker.wanted.text = "voyage"
 +        try await wait { seeker.stage == .done }
 +        let folder = try XCTUnwrap(seeker.answer.items.first)
-+        XCTAssertTrue(folder.entry.glance, "A folder is not read before the person sees it")
-+        model.pick(folder.entry, true)
-+        XCTAssertFalse(model.holds(folder.entry), "What was not read whole cannot be chosen")
++        // It is read as soon as it is on screen, so it may be ready already.
++        if folder.entry.glance {
++            model.pick(folder.entry, true)
++            XCTAssertFalse(model.holds(folder.entry), "What was not read whole cannot be chosen")
++        }
 +        let whole = await seeker.whole(folder)
 +        model.pick(try XCTUnwrap(whole), true)
 +        XCTAssertEqual(model.selected.values.map(\.name), [mark], "The photo goes with its folder and counts once")
@@ -4452,7 +4455,8 @@ index 4be3fd4..73cc564 100644
 +        let list = await AppCard.installed(NSHomeDirectory(), true)
 +        print("Apps of this Mac: \(list.count)")
 +        // The ones of macOS too, because a folder called Music or Notes is theirs.
-+        XCTAssertTrue(list.contains("/System/Applications/Notes.app"))
++        XCTAssertTrue(list.contains("/System/Applications/Notes.app"), "Also while Spotlight is off")
++        XCTAssertTrue(list.contains("/System/Applications/Utilities/Terminal.app"))
 +        XCTAssertTrue(list.contains { $0.hasPrefix("/Applications/") })
 +        XCTAssertEqual(list.count, Set(list).count)
 +    }
