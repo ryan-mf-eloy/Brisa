@@ -21,7 +21,7 @@ index 74eee08..fe33cb7 100644
          let event = NSAppleEventManager.shared().currentAppleEvent
          let session = event?.eventID == AEEventID(kAEOpenApplication)
 diff --git a/Brisa/Features/Network/BlockView.swift b/Brisa/Features/Network/BlockView.swift
-index 7b329d1..ab00daa 100644
+index 7b329d1..6af585f 100644
 --- a/Brisa/Features/Network/BlockView.swift
 +++ b/Brisa/Features/Network/BlockView.swift
 @@ -1,12 +1,15 @@
@@ -73,15 +73,16 @@ index 7b329d1..ab00daa 100644
 -            if blocker.current.isEmpty && blocker.wanted.isEmpty {
 +            if blocker.unfinished && blocker.problem == nil {
 +                HStack(spacing: 12) {
-+                    Note("Nothing is blocked, but macOS still has a part of the last list. Brisa tries again by itself.", symbol: "exclamationmark.triangle", tint: Ink.gold)
++                    Note("A part of the last list did not come out, so a site may still be blocked. Brisa tries again.", symbol: "exclamationmark.triangle", tint: Ink.gold)
 +                        .fixedSize().accessibilityIdentifier("block-unfinished")
 +                    Button("Try now") { Task { await blocker.repair() } }.buttonStyle(LinkStyle()).disabled(blocker.busy)
 +                }
 +            }
 +            if blocker.current.isEmpty {
                  EmptyPane(
-                     symbol: "hand.raised", title: "Nothing is blocked",
+-                    symbol: "hand.raised", title: "Nothing is blocked",
 -                    text: "Add a site or an address. macOS asks for your password when you apply.")
++                    symbol: "hand.raised", title: blocker.unfinished ? "The list is empty" : "Nothing is blocked",
 +                    text: "Write a site or an address. macOS asks for your password, and Brisa checks that it closed.")
              } else {
                  HStack(alignment: .top, spacing: 16) {
@@ -523,7 +524,7 @@ index 886f173..478dce4 100644
 +    }
 +}
 diff --git a/Brisa/Services/Blocking.swift b/Brisa/Services/Blocking.swift
-index 093a075..886baf4 100644
+index 093a075..23a1b4b 100644
 --- a/Brisa/Services/Blocking.swift
 +++ b/Brisa/Services/Blocking.swift
 @@ -1,69 +1,231 @@
@@ -549,7 +550,7 @@ index 093a075..886baf4 100644
 +    private(set) var moving = Set<String>()
      private(set) var busy = false
      private(set) var problem: String?
-+    /// Nothing is blocked, but macOS still has a part of the last list. The item of the system tries again by itself.
++    /// The list is empty, but macOS still has a part of the last one. The item of the system tries again by itself.
 +    private(set) var unfinished = false
 +    /// The screen shows facts invented by a test.
 +    private(set) var invented = false
@@ -2834,10 +2835,10 @@ index b8330a7..0519c1c 100644
  
      private func wait(_ done: () -> Bool) async throws {
 diff --git a/BrisaUITests/BlockFlowTests.swift b/BrisaUITests/BlockFlowTests.swift
-index 44dca86..3bed0b8 100644
+index 44dca86..8ac6b05 100644
 --- a/BrisaUITests/BlockFlowTests.swift
 +++ b/BrisaUITests/BlockFlowTests.swift
-@@ -2,37 +2,124 @@ import XCTest
+@@ -2,37 +2,126 @@ import XCTest
  
  @MainActor
  final class BlockFlowTests: FlowCase {
@@ -2931,11 +2932,13 @@ index 44dca86..3bed0b8 100644
 +        app.buttons["nav-network"].click()
 +        app.buttons["Block"].firstMatch.click()
 +        XCTAssertTrue(app.buttons["Try now"].waitForExistence(timeout: 10))
++        XCTAssertFalse(app.staticTexts["Nothing is blocked"].exists, "A site may still be")
 +        sleep(1)
 +        shrink(app)
 +        capture(app, "70-block-unfinished-small")
 +        app.buttons["Try now"].click()
 +        XCTAssertTrue(app.buttons["Try now"].waitForNonExistence(timeout: 10))
++        XCTAssertTrue(app.staticTexts["Nothing is blocked"].waitForExistence(timeout: 5))
 +        XCTAssertFalse(fm.fileExists(atPath: folder.path))
 +        app.terminate()
 +    }
