@@ -196,7 +196,10 @@ final class TalkTests: XCTestCase {
         XCTAssertNil(links.problem)
         await links.check()
         XCTAssertNotNil(links.proof)
-        XCTAssertNil(links.proof?.problem)
+        if links.proof?.problem != nil {
+            let answer = await Command.run(links.program, ["mcp"], input: Bridge.hello, environment: Command.plain)
+            XCTFail("\(answer.status) “\(answer.out.suffix(300))” “\(answer.error.suffix(900))”")
+        }
         // A copy that is gone, as after the app is moved.
         let gone = Links(home: folder.path, program: "/bin/echo")
         await gone.set(.claudeApp, true)

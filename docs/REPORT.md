@@ -85,7 +85,7 @@ What changed since `main` at `3981b11`, keeping the architecture, the identity a
 - The first time it opens, Brisa explains what each permission is for, with a button for each. It works without them, and reminds in the overview until the person says otherwise.
 - For Full Disk Access and App Management, a card stays beside System Settings with Brisa ready to be dragged into the list. A drawing shows the way, waits longer each time and stops with Reduce Motion.
 - After Brisa is built again, macOS keeps the old entry with its switch on, and it does nothing. Before the guide opens, Brisa takes that entry of its own out with `tccutil`, and nothing of other apps.
-- **A permission that was given is recognized.** Brisa asks macOS itself. Before, App Management could only be read with full access to the disk and went on asking without it, the three folders were forgotten each time Brisa opened, and a permission that waits for Brisa to open again looked like a refusal. The screen says each of these now, with a button to open again.
+- **A permission that was given is recognized.** Brisa asks macOS itself. Before, App Management, which macOS confirms only to apps with full access to the disk, looked refused without it, the three folders were forgotten each time Brisa opened, and a permission that waits for Brisa to open again looked like a refusal. The screen says each of these now, with a button to open again.
 - **One signature for all the builds** of a Mac, with `Tools/keep_permissions.sh`, keeps the permissions from one build to the next. Without it, the screen says when a permission belongs to the build before.
 
 ## Menu bar

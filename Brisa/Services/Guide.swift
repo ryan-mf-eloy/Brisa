@@ -38,6 +38,8 @@ import SwiftUI
 
     /// macOS itself says that the app is in the list and turned on.
     var sure: Bool { permissions.state(of: pane)?.given == true }
+    /// The list that Brisa entered before it closed to open again.
+    static let last = "permissionsLast"
 
     /// Opens the list, and the card as soon as the window is there.
     func start(_ pane: PrivacyPane) {
@@ -62,7 +64,7 @@ import SwiftUI
         switch permissions.state(of: pane) {
         case .on, .later: return
         // It may be right, and macOS did not tell.
-        case nil: clean = false
+        case nil, .added: clean = false
         // Not even an old entry that is turned on counts for this copy.
         case .off, .old, .ask: clean = await Command.run("/usr/bin/tccutil", ["reset", name, app]).status == 0
         }
@@ -98,6 +100,7 @@ import SwiftUI
         given.insert(pane)
         touched = .now
         UserDefaults.standard.set(true, forKey: Self.returning)
+        UserDefaults.standard.set(pane.rawValue, forKey: Self.last)
         Soundboard.shared.play(.mark)
     }
 
@@ -108,6 +111,7 @@ import SwiftUI
         phase = .showing
         given.remove(pane)
         UserDefaults.standard.removeObject(forKey: Self.returning)
+        UserDefaults.standard.removeObject(forKey: Self.last)
     }
 
     func leave() {
@@ -192,7 +196,7 @@ import SwiftUI
         // The switch was turned on by hand.
         case (_, .showing): if state?.given == true { add() }
         // The password was not given.
-        case (_, .added): if quiet, let state, !state.given { retry() }
+        case (_, .added): if quiet, let state, !state.given, state != .added { retry() }
         }
     }
 

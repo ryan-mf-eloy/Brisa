@@ -37,7 +37,7 @@ struct ProviderRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ConnectionLine(name: name, status: status, tint: proof?.tint ?? Ink.muted) { gives } actions: { actions }
-            if typing == item { KeyForm(item: item) { typing = nil }.frame(maxWidth: 620, alignment: .leading).padding(.bottom, 14) }
+            if typing == item { KeyForm(item: item) { typing = nil }.frame(maxWidth: 620, alignment: .leading).padding(.top, 4).padding(.bottom, 14) }
         }.padding(.horizontal, 12).rowSurface().accessibilityElement(children: .contain)
     }
 
@@ -45,6 +45,7 @@ struct ProviderRow: View {
         if let proof { return proof.text }
         if answering { return "Connected, and answers in the chat" }
         if ready { return "Connected" }
+        if typing == item { return "Not connected" }
         switch item {
         case .plan: return talk.planStatus
         case .claude: return "Not connected. Max, Ultra and Team plans include credits for one"

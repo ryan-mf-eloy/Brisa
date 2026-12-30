@@ -79,10 +79,15 @@ enum Destination: String, CaseIterable, Identifiable {
     }
 }
 
-/// An assistant opens the same program with the word "mcp" to read the Mac. In that case there is no interface.
+/// An assistant opens the same program with the word "mcp" to read the Mac, and Brisa opens itself to ask macOS what is
+/// allowed. In both cases there is no interface.
 @main enum Launch {
     @MainActor static func main() {
-        if CommandLine.arguments.dropFirst().first == "mcp" { BridgeHost.run() } else { BrisaApp.main() }
+        switch CommandLine.arguments.dropFirst().first {
+        case "mcp": BridgeHost.run()
+        case Consent.word: Consent.report()
+        default: BrisaApp.main()
+        }
     }
 }
 

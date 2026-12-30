@@ -637,16 +637,14 @@ struct Proof: Sendable, Equatable {
         }
     }
 
-    /// Opens Brisa as an assistant does, with the few settings that one passes on, and asks what it offers.
+    /// Opens Brisa as an assistant does, and asks what it offers.
     func check() async {
         refresh()
         guard list.contains(where: { $0.state == .on }) else {
             proof = nil
             return
         }
-        let passed: Set = ["HOME", "PATH", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "BRISA_TEST_HOME"]
-        let answer = await Command.run(
-            program, ["mcp"], input: Bridge.hello, environment: ProcessInfo.processInfo.environment.filter { passed.contains($0.key) })
+        let answer = await Command.run(program, ["mcp"], input: Bridge.hello, environment: Command.plain)
         guard !Task.isCancelled else { return }
         changed = nil
         proof = Proof(

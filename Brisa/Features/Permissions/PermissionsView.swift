@@ -9,8 +9,10 @@ struct PermissionSheet: ViewModifier {
         @Bindable var router = router
         content.sheet(isPresented: $router.permissions) { PermissionsView() }
             .task {
-                await permissions.refresh()
                 let returning = UserDefaults.standard.bool(forKey: Guide.returning)
+                if returning && UserDefaults.standard.string(forKey: Guide.last) == PrivacyPane.apps.rawValue { Permissions.remember() }
+                UserDefaults.standard.removeObject(forKey: Guide.last)
+                await permissions.refresh()
                 if returning { UserDefaults.standard.removeObject(forKey: Guide.returning) }
                 if permissions.never || returning {
                     UserDefaults.standard.set(true, forKey: Permissions.seen)
@@ -51,7 +53,10 @@ struct PermissionsView: View {
                     permissions.finder, permissions.finder == .off ? "Open Settings" : "Allow", "finder"
                 ) { Task { await permissions.askFinder() } }
                 row(
-                    "app.dashed", "App Management", "macOS asks the first time Brisa moves an app to the Trash.",
+                    "app.dashed", "App Management",
+                    permissions.apps == nil
+                        ? "Moves apps to the Trash. macOS asks the first time, and confirms it here only with Full Disk Access."
+                        : "macOS asks the first time Brisa moves an app to the Trash.",
                     permissions.apps, "Open Settings", "apps"
                 ) { guide.start(.apps) }
                 row(
@@ -79,6 +84,15 @@ struct PermissionsView: View {
             .task { await permissions.refresh() }
     }
 
+    private func words(_ state: Permissions.State?) -> String? {
+        switch state {
+        case .later: "Allowed. It counts from the next time Brisa opens."
+        case .old: "Allowed for the build before this one. This one needs it too."
+        case .added: "You put Brisa in the list. macOS confirms it only with Full Disk Access."
+        default: nil
+        }
+    }
+
     private func row(
         _ symbol: String, _ title: String, _ reason: String, _ state: Permissions.State?, _ action: String, _ id: String,
         run: @escaping () -> Void
@@ -87,13 +101,16 @@ struct PermissionsView: View {
             TileIcon(symbol: symbol, size: 38).foregroundStyle(state?.given == true ? Ink.mint : Ink.muted)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(Face.text(14, .bold))
-                Text(state == .later ? "Allowed. It counts from the next time Brisa opens." : state == .old ? "Allowed for the build before this one. This one needs it too." : reason)
+                Text(words(state) ?? reason)
                     .secondaryText(12).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
             if state == .on {
                 Label("Allowed", systemImage: "checkmark.circle.fill").font(Face.text(12, .medium)).foregroundStyle(Ink.mint)
                     .fixedSize()
+            } else if state == .added {
+                Button("Added", systemImage: "checkmark.circle", action: run).labelStyle(.titleAndIcon).buttonStyle(ActionStyle(quiet: true))
+                    .help("You put Brisa in this list. Click to see it.").accessibilityIdentifier("added-" + id)
             } else if state == .later {
                 Button("Reopen Brisa") {
                     // It comes back to this same place.
@@ -101,7 +118,7 @@ struct PermissionsView: View {
                     guide.reopen()
                 }.buttonStyle(ActionStyle(primary: true)).accessibilityIdentifier("reopen-" + id)
             } else {
-                Button(action, action: run).buttonStyle(ActionStyle(primary: id == "disk")).disabled(permissions.asking || id == "notifications" && permissions.askingNotices)
+                Button(action, action: run).buttonStyle(ActionStyle(primary: id == "disk", quiet: state == nil)).disabled(permissions.asking || id == "notifications" && permissions.askingNotices)
                     .accessibilityIdentifier("allow-" + id)
             }
         }.padding(.horizontal, 12).frame(minHeight: 64).rowSurface().accessibilityElement(children: .contain)

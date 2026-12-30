@@ -45,6 +45,8 @@ public enum Grant: Sendable, Equatable {
     /// Allowed, but for another build of Brisa. macOS keeps the signature together with the answer, and the list goes on
     /// showing it turned on.
     case old
+    /// The person put Brisa in the list. macOS confirms some permissions only to apps with full access to the disk.
+    case added
 
     public enum Answer: Sendable { case given, refused, unknown }
 

@@ -57,7 +57,7 @@ final class GuideTests: XCTestCase {
         // Without the answer of macOS, only what was tried counts.
         XCTAssertEqual(Grant.read(answer: nil, first: nil, works: false), .off)
         XCTAssertNil(Grant.read(answer: nil, first: nil))
-        XCTAssertEqual([Grant.on, .later, .old, .off, .ask].filter(\.given), [.on, .later])
+        XCTAssertEqual([Grant.on, .later, .old, .off, .ask, .added].filter(\.given), [.on, .later])
     }
 
     func testRegisterSaysWhatThePersonDecided() throws {
