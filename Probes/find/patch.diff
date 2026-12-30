@@ -454,7 +454,7 @@ index f223aa3..0003398 100644
              .animation(still ? nil : Motion.touch, value: count == 0)
      }
 diff --git a/Brisa/Features/Cleanup/FindView.swift b/Brisa/Features/Cleanup/FindView.swift
-index e73a2a8..f3a80dc 100644
+index e73a2a8..31796cf 100644
 --- a/Brisa/Features/Cleanup/FindView.swift
 +++ b/Brisa/Features/Cleanup/FindView.swift
 @@ -1,2 +1,485 @@
@@ -620,7 +620,7 @@ index e73a2a8..f3a80dc 100644
 +                text: "The Library has nothing with the name of this app.", tint: Ink.mint)
 +        } else if seeker.remains != nil || seeker.busy {
 +            VStack(spacing: 12) {
-+                WindRest(symbol: "magnifyingglass").frame(width: 200, height: 101)
++                WindRest(symbol: "magnifyingglass", tint: Ink.muted).frame(width: 200, height: 101)
 +                Text(seeker.stage == .deeper ? "Reading the folders one by one…" : "Looking…").secondaryText(14)
 +            }.frame(maxWidth: .infinity, maxHeight: .infinity)
 +        } else {
@@ -2055,10 +2055,10 @@ index d52ab5e..ff2a29e 100644
  }
 diff --git a/BrisaCore/Sources/BrisaCore/Leftovers.swift b/BrisaCore/Sources/BrisaCore/Leftovers.swift
 new file mode 100644
-index 0000000..3391837
+index 0000000..41b8bbb
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/Leftovers.swift
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,131 @@
 +import FileProbe
 +import Foundation
 +
@@ -2119,13 +2119,14 @@ index 0000000..3391837
 +        return parts.count >= 2 && !owner.hasPrefix(".") && !parts.contains("apple") && !owner.hasPrefix("org.cups.")
 +    }
 +
-+    /// Passwords, mail, messages and what macOS writes stay closed. The settings of one app may go, alone.
++    /// Passwords, mail, messages and what macOS writes stay closed. The item of one app may go, whole and alone.
 +    static func care(_ parts: [String]) -> Care {
-+        let host = parts.count == 4 && parts[1] == "preferences" && parts[2] == "byhost"
-+        guard let last = parts.last, settings.contains(parts[1]), parts.count == 3 || host else { return .account }
-+        let owner = owner(last)
++        let place = parts.count >= 4 && parts[1] == "preferences" && parts[2] == "byhost" ? 3 : 2
++        guard settings.contains(parts[1]), parts.count > place else { return .account }
++        let owner = owner(parts[place])
 +        guard foreign(owner) else { return .account }
-+        return owner.contains("org.brisa.") || owner == "org.brisa" ? .brisa : .support
++        if (owner + ".").contains("org.brisa.") { return .brisa }
++        return parts.count == place + 1 ? .support : .closed
 +    }
 +
 +    /// - Parameters:
@@ -3083,10 +3084,10 @@ index a5f8c12..e7e300f 100644
  int br_rename(int from, const char *name, int to, const char *target);
 diff --git a/BrisaCore/Tests/BrisaCoreTests/SeekTests.swift b/BrisaCore/Tests/BrisaCoreTests/SeekTests.swift
 new file mode 100644
-index 0000000..714a1e7
+index 0000000..b056624
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/SeekTests.swift
-@@ -0,0 +1,495 @@
+@@ -0,0 +1,501 @@
 +@testable import BrisaCore
 +import XCTest
 +
@@ -3550,6 +3551,12 @@ index 0000000..714a1e7
 +        XCTAssertEqual(judged.count, own.count)
 +        XCTAssertEqual(judged.filter { !$0.item.entry.mayGo }.map(\.item.path), [])
 +        XCTAssertEqual(Leftovers.owner("group.com.example.x.savedState"), "group.com.example.x")
++        // Whole is the only way for the folder of an app, with everything that is inside it.
++        let inspector = Inspector(home: f.home, allowed: { _, _ in .free })
++        for trace in judged {
++            let read = trace.item.entry.glance ? inspector.read(trace.item.path, id: -1) : trace.item.entry
++            XCTAssertEqual(read?.canSelect, true, "\(trace.item.path) \(String(describing: read?.care))")
++        }
 +    }
 +
 +    /// The door for the settings of one app opens for nothing else.
@@ -3559,7 +3566,7 @@ index 0000000..714a1e7
 +            ("preferences/com.apple.dock.plist", .account), ("preferences/.globalpreferences.plist", .account),
 +            ("preferences/loginwindow.plist", .account), ("preferences/org.cups.printingprefs.plist", .account),
 +            ("preferences/org.brisa.brisa.plist", .brisa), ("preferences/byhost", .account), ("containers/com.example.a", .support),
-+            ("containers/com.example.a/data", .account), ("group containers/group.com.apple.notes", .account),
++            ("containers/com.example.a/data", .closed), ("containers/com.apple.a/data", .account), ("group containers/group.com.apple.notes", .account),
 +            ("group containers/243lu875e5.groups.com.apple.podcasts", .account), ("keychains/com.example.a", .account),
 +            ("mail/com.example.a", .account), ("launchagents/com.example.a.plist", .support),
 +        ]
@@ -3583,10 +3590,10 @@ index 0000000..714a1e7
 +    }
 +}
 diff --git a/BrisaTests/FindTests.swift b/BrisaTests/FindTests.swift
-index 4be3fd4..74fab96 100644
+index 4be3fd4..75327e8 100644
 --- a/BrisaTests/FindTests.swift
 +++ b/BrisaTests/FindTests.swift
-@@ -1,4 +1,254 @@
+@@ -1,4 +1,275 @@
 +import AppKit
 +import BrisaCore
  import XCTest
@@ -3801,6 +3808,27 @@ index 4be3fd4..74fab96 100644
 +        seeker.clear()
 +        XCTAssertEqual(seeker.stage, .rest)
 +        XCTAssertEqual(seeker.answer.total, 0)
++    }
++
++    /// Only for a machine without the index, as one where the person turned it off: `sudo mdutil -i off /`.
++    func testWithoutTheIndexTheFoldersAnswer() async throws {
++        let on = await Task.detached { Spotlight.isOn() }.value
++        guard !on else { throw XCTSkip("Spotlight is on, and only the person turns it off") }
++        let home = FileManager.default.homeDirectoryForCurrentUser.path
++        let folder = home + "/Brisa test " + UUID().uuidString.prefix(8)
++        try FileManager.default.createDirectory(atPath: folder + "/inside", withIntermediateDirectories: true)
++        defer { try? FileManager.default.removeItem(atPath: folder) }
++        try Data("x".utf8).write(to: URL(fileURLWithPath: folder + "/inside/Quiet harbor.txt"))
++        let seeker = Seeker(home: home, indexed: true)
++        seeker.wanted.text = "safari"
++        try await wait(60) { seeker.answer.items.contains { $0.entry.name == "Safari.app" } }
++        print("Without the index, first results: \(seeker.pace!.first)")
++        seeker.wanted.text = "harbor quiet"
++        try await wait(120) { seeker.answer.total > 0 }
++        print("Without the index, a new file: \(seeker.pace!.first)")
++        XCTAssertEqual(seeker.answer.items.first?.entry.name, "Quiet harbor.txt")
++        XCTAssertTrue(seeker.gaps.contains(.index), "The person knows why it takes longer")
++        seeker.clear()
 +    }
 +
 +    /// How long each question takes on this machine, with and without words.
