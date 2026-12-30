@@ -246,6 +246,8 @@ public struct Drive: Identifiable, Equatable, Sendable {
     /// Names of the volumes the person sees in the Finder.
     public var volumes = [String]()
     public var smart = Smart.silent
+    /// macOS asked it and had no answer in time. Only its size and its volumes are known.
+    public var mute = false
     /// The same disk on another day. It is a digest, so that the record does not keep who the disk is.
     public var key = ""
 
@@ -299,6 +301,17 @@ public struct Drive: Identifiable, Equatable, Sendable {
         drive.volumes = volumes(mine, id: id, all: parts)
         let mark = mine.compactMap { $0["DiskUUID"] as? String }.first ?? ""
         drive.key = digest([name, String(size), mark].joined(separator: "|"))
+        return drive
+    }
+
+    /// A disk that is in the list and did not answer the question about itself. It stays in sight.
+    public static func unanswered(_ id: String, list: Data?) -> Drive {
+        var drive = Drive(id: id, model: "Disk")
+        drive.mute = true
+        let parts = list.flatMap(plist)?["AllDisksAndPartitions"] as? [[String: Any]] ?? []
+        let whole = parts.first { $0["DeviceIdentifier"] as? String == id }
+        drive.size = Int64(Loose.whole(whole?["Size"], 0...Int(9e15)) ?? 0)
+        drive.volumes = volumes(whole?["Partitions"] as? [[String: Any]] ?? [], id: id, all: parts)
         return drive
     }
 
@@ -367,8 +380,14 @@ public struct Drive: Identifiable, Equatable, Sendable {
 
     /// The most serious of what was found, or that nothing was.
     public var judgement: Judgement {
+        if mute {
+            return Judgement(.watch, "The disk did not answer.", step: "Back up what matters on it, and look at it again in a while.")
+        }
+        // Between two of the same weight, the one that cannot wait.
         let found = [failure, reserve, wear, damage].compactMap { $0 }
-        if let worst = found.compactMap(\.verdict).max(), let first = found.first(where: { $0.verdict == worst }) { return first }
+        let worst = found.compactMap(\.verdict).max()
+        let serious = found.filter { $0.verdict == worst }
+        if let first = serious.first(where: \.alerts) ?? serious.first { return first }
         if smart == .verified { return Judgement(.good, "The disk reports no problem.") }
         if used != nil { return Judgement(.good, "Nothing wrong in what the disk reports.") }
         return Judgement(
@@ -425,8 +444,9 @@ public struct HealthLog: Codable, Equatable, Sendable {
     }
 
     public private(set) var entries = [Entry]()
-    /// The last verdict of each part, so that the same news is given once.
+    /// The last verdict of each part, and the last one that deserved an alert, so that the same news is given once.
     public private(set) var verdicts = [String: Verdict]()
+    public private(set) var alarms = [String: Verdict]()
 
     public init() {}
 
@@ -436,7 +456,12 @@ public struct HealthLog: Codable, Equatable, Sendable {
     @discardableResult public mutating func add(_ battery: Battery?, _ drives: [Drive], at date: Date) -> Bool {
         let old = entries
         let day = Self.day(date)
-        // A clock that went back would leave the days out of order.
+        // The record began after today, so it is the clock of now that is wrong, as after a battery that ran out.
+        if let first = entries.first, entries.count > 1, day < first.day { return false }
+        // A few days ahead, or days more than a year away, came from a clock that was wrong. Many days are the past of the
+        // disk, and today waits for them.
+        let ahead = entries.filter { $0.day > day }
+        if ahead.count > 7, let last = ahead.last, last.day - day < 400 { return false }
         entries.removeAll { $0.day > day }
         var entry = entries.last?.day == day ? entries.removeLast() : Entry(day: day)
         entry.capacity = entry.capacity ?? battery?.capacity
@@ -461,10 +486,14 @@ public struct HealthLog: Codable, Equatable, Sendable {
         if entries.count > 700 { entries.removeFirst(entries.count - 700) }
     }
 
-    /// True once for each change of verdict. A part that stopped answering keeps the last one.
-    public mutating func isNews(_ part: String, _ verdict: Verdict?) -> Bool {
-        guard let verdict, verdicts[part] != verdict else { return false }
+    /// True once for each change of verdict, and once when the same verdict gets a reason that deserves an alert. A part that
+    /// stopped answering keeps the last one.
+    public mutating func isNews(_ part: String, _ judgement: Judgement) -> Bool {
+        guard let verdict = judgement.verdict else { return false }
+        let alarm = judgement.alerts ? verdict : nil
+        guard verdicts[part] != verdict || (alarm != nil && alarms[part] != alarm) else { return false }
         verdicts[part] = verdict
+        alarms[part] = alarm
         return true
     }
 

@@ -97,6 +97,14 @@ final class TalkTests: XCTestCase {
         try await ask(talk, "Hot?")
         XCTAssertEqual(talk.problem, "GPT-9 is not available for your account now. Choose another model.")
         XCTAssertEqual(talk.draft, "Hot?")
+        // What was typed while it waited stays too.
+        await desk.pause()
+        talk.ask("Hot?") { "" }
+        talk.draft = "And the fans?"
+        await desk.go()
+        try await wait { !talk.busy }
+        XCTAssertEqual(talk.draft, "Hot?\nAnd the fans?")
+        talk.draft = ""
         XCTAssertTrue(talk.messages.isEmpty)
         // Out of the list: another one takes its place, and the screen says which.
         await desk.offer(["gpt-8"])

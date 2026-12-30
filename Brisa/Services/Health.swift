@@ -42,8 +42,13 @@ actor HealthProbe: HealthProviding {
         let all = await ask("/usr/sbin/diskutil", ["list", "-plist"])
         var found = [Drive]()
         for id in Drive.identifiers(physical).prefix(24) {
-            guard let info = await ask("/usr/sbin/diskutil", ["info", "-plist", id]) else { continue }
-            if let drive = Drive.read(info: info, list: all) { found.append(drive) }
+            if let info = await ask("/usr/sbin/diskutil", ["info", "-plist", id]) {
+                if let drive = Drive.read(info: info, list: all) { found.append(drive) }
+            } else if !Task.isCancelled {
+                // Taken out of the Mac in the meantime, or still here and silent.
+                let now = await ask("/usr/sbin/diskutil", ["list", "-plist", "physical"])
+                if now.map({ Drive.identifiers($0).contains(id) }) ?? true { found.append(.unanswered(id, list: all)) }
+            }
         }
         // The one with macOS first, then the others inside the Mac.
         return found.enumerated().sorted { a, b in
@@ -197,14 +202,15 @@ actor HealthProbe: HealthProviding {
         var changed = log.add(reading.battery, reading.drives, at: reading.date)
         if let battery = reading.battery {
             let judgement = battery.judgement
-            if log.isNews("battery", judgement.verdict) {
+            if log.isNews("battery", judgement) {
                 changed = true
                 tell(.battery, "The battery needs service", judgement)
             }
         }
-        for drive in reading.drives {
+        // Without an answer, nobody knows which disk it is on another day.
+        for drive in reading.drives where !drive.mute {
             let judgement = drive.judgement
-            if log.isNews(drive.key, judgement.verdict) {
+            if log.isNews(drive.key, judgement) {
                 changed = true
                 tell(.drive, drive.smart == .failing ? "\(drive.title) is failing" : "\(drive.title) is wearing out", judgement)
             }
@@ -292,6 +298,7 @@ extension Drive {
     /// The name in the Finder, which people know better than the model.
     var title: String { volumes.first ?? model }
     var place: String {
+        if mute { return "No answer" }
         if inside { return "Built in" }
         switch bus {
         case "PCI-Express": return "Thunderbolt"

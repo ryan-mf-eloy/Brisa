@@ -137,7 +137,8 @@ struct Vault: Sendable {
     private static let send: Transport = { request in
         let session = URLSession(configuration: .ephemeral)
         defer { session.finishTasksAndInvalidate() }
-        var ask = URLRequest(url: request.url, timeoutInterval: 180)
+        // A model that thinks for long says nothing until it ends.
+        var ask = URLRequest(url: request.url, timeoutInterval: request.body.isEmpty ? 30 : 600)
         ask.allHTTPHeaderFields = request.headers
         if !request.body.isEmpty {
             ask.httpMethod = "POST"
@@ -150,6 +151,9 @@ struct Vault: Sendable {
             throw CancellationError()
         } catch let error as URLError {
             if error.code == .cancelled { throw CancellationError() }
+            if error.code == .timedOut && !request.body.isEmpty {
+                throw Chat.Failure("The answer took too long. Try again, or choose a quicker model.")
+            }
             throw Chat.Failure("No answer from \(request.url.host ?? "the provider"). Check the internet.")
         }
     }
@@ -300,9 +304,11 @@ struct Vault: Sendable {
         if item == .plan {
             guard let codex else { return }
             let answer = await Command.run(codex, Chat.codexCatalog, environment: Self.surroundings(codex))
+            // Leaving the screen stops Codex half way, and that says nothing about the choice of the person.
+            guard !Task.isCancelled else { return }
+            // An older Codex has no list. Without a choice, it answers with the model that it prefers.
             let list = Chat.codexModels(answer.out)
-            // An older Codex has no list, and answers with the model that it prefers.
-            if let first = list.first { offer(list, first: first, for: item) } else { chosen[item] = nil }
+            if let first = list.first { offer(list, first: first, for: item) }
         } else {
             guard let key = vault.read(item.rawValue), let request = try? Chat.catalog(item, key: key),
                 let (status, data) = try? await transport(request), let list = try? Chat.models(item, status: status, data: data)
@@ -369,7 +375,8 @@ struct Vault: Sendable {
 
     /// A question without an answer goes back to the field, so that nothing has to be typed again.
     private func giveBack() {
-        if let question = current.takeBack(), draft.isEmpty { draft = question }
+        // What was typed in the meantime stays below it.
+        if let question = current.takeBack() { draft = draft.isEmpty ? question : question + "\n" + draft }
     }
 
     private func explain(_ error: Error, _ provider: ChatProvider) -> String? {

@@ -160,6 +160,12 @@ final class ReachTests: XCTestCase {
         XCTAssertEqual(third["store"] as? Bool, false)
         let (gemini, fourth) = try body(.gemini, "m")
         XCTAssertEqual(gemini.url.host, "generativelanguage.googleapis.com")
+        XCTAssertEqual(gemini.headers["authorization"], "Bearer key-1")
+        // The list of models of Google reads a key only in another header.
+        let catalog = try Chat.catalog(.gemini, key: "key-1")
+        XCTAssertEqual(catalog.headers["x-goog-api-key"], "key-1")
+        XCTAssertNil(catalog.headers["authorization"])
+        XCTAssertEqual(try Chat.catalog(.openai, key: "key-1").headers, ["authorization": "Bearer key-1"])
         XCTAssertEqual((fourth["messages"] as? [[String: String]])?.first?["role"], "system")
         XCTAssertThrowsError(try Chat.request(.claude, key: "a b", model: "m", instructions: "", messages: messages))
         XCTAssertThrowsError(try Chat.request(.claude, key: "", model: "m", instructions: "", messages: messages))

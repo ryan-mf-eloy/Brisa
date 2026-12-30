@@ -400,11 +400,70 @@ final class HealthTests: XCTestCase {
 
     func testEachVerdictIsNewsOnce() {
         var log = HealthLog()
-        XCTAssertTrue(log.isNews("battery", .good))
-        XCTAssertFalse(log.isNews("battery", .good))
-        XCTAssertTrue(log.isNews("battery", .act))
-        XCTAssertFalse(log.isNews("battery", nil))
-        XCTAssertFalse(log.isNews("battery", .act), "Silence in between does not repeat the alert")
-        XCTAssertTrue(log.isNews("disk", .act))
+        let good = Judgement(.good, "Fine."), bad = Judgement(.act, "Service.", alerts: true)
+        XCTAssertTrue(log.isNews("battery", good))
+        XCTAssertFalse(log.isNews("battery", good))
+        XCTAssertTrue(log.isNews("battery", bad))
+        XCTAssertFalse(log.isNews("battery", Judgement(nil, "Silent.")))
+        XCTAssertFalse(log.isNews("battery", bad), "Silence in between does not repeat the alert")
+        XCTAssertTrue(log.isNews("disk", bad))
+    }
+
+    /// A disk that already had a small problem still warns when its life is almost over.
+    func testWearWarnsAlsoAfterASmallerProblem() {
+        var log = HealthLog()
+        var drive = Drive(id: "disk0", model: "Fast")
+        drive.errors = 1
+        drive.used = 40
+        XCTAssertEqual(drive.judgement.verdict, .watch)
+        XCTAssertFalse(drive.judgement.alerts)
+        XCTAssertTrue(log.isNews("a", drive.judgement))
+        // Apple puts the limit of the spare space at 99.
+        drive.spare = 97
+        drive.floor = 99
+        drive.used = 80
+        XCTAssertTrue(drive.judgement.alerts, drive.judgement.reason)
+        XCTAssertTrue(log.isNews("a", drive.judgement))
+        drive.used = 81
+        XCTAssertFalse(log.isNews("a", drive.judgement), "Once, and not at each percent")
+        drive.used = 100
+        XCTAssertTrue(log.isNews("a", drive.judgement))
+    }
+
+    /// A battery that ran out may leave the clock in 2001 until there is a network.
+    func testAWrongClockDoesNotEraseTheRecord() {
+        var log = HealthLog()
+        var battery = Battery()
+        battery.capacity = 90
+        func add(_ day: Int) -> Bool { log.add(battery, [], at: Date(timeIntervalSince1970: Double(day) * 86400)) }
+        for day in 21_000..<21_184 { XCTAssertTrue(add(day)) }
+        let before = log.entries
+        XCTAssertFalse(add(11_323))
+        XCTAssertEqual(log.entries, before)
+        XCTAssertFalse(add(21_100), "Many days are the past, and the clock is what is wrong")
+        XCTAssertEqual(log.entries, before)
+        XCTAssertTrue(add(21_184))
+        // A clock that was ahead leaves nothing behind.
+        for day in 25_000..<25_020 { XCTAssertTrue(add(day)) }
+        XCTAssertTrue(add(21_185))
+        XCTAssertEqual(log.entries.last?.day, 21_185)
+        XCTAssertEqual(log.entries.map(\.day), log.entries.map(\.day).sorted())
+        XCTAssertEqual(log.entries.first?.day, 21_000, "Fewer lines, as for an old record, but the past is there")
+        XCTAssertGreaterThan(log.entries.count, 25)
+    }
+
+    func testADiskThatDoesNotAnswerStaysInSight() throws {
+        let list: [String: Any] = [
+            "WholeDisks": ["disk4"],
+            "AllDisksAndPartitions": [
+                ["DeviceIdentifier": "disk4", "Size": 2_000_000_000_000, "Partitions": [["DeviceIdentifier": "disk4s1", "VolumeName": "Films", "MountPoint": "/Volumes/Films"]]]
+            ],
+        ]
+        let drive = Drive.unanswered("disk4", list: try PropertyListSerialization.data(fromPropertyList: list, format: .xml, options: 0))
+        XCTAssertEqual(drive.volumes, ["Films"])
+        XCTAssertEqual(drive.size, 2_000_000_000_000)
+        XCTAssertEqual(drive.judgement.verdict, .watch)
+        XCTAssertFalse(drive.speaks)
+        XCTAssertEqual(Drive.unanswered("disk9", list: nil).judgement.verdict, .watch)
     }
 }

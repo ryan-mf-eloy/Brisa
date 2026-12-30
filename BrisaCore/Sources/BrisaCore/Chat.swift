@@ -216,7 +216,10 @@ public enum Chat {
     /// Asks which models the key can use. It costs nothing and tells at once whether the key works.
     public static func catalog(_ provider: ChatProvider, key: String) throws -> Request {
         guard let address = provider.catalog, let url = URL(string: address) else { throw Failure("This one does not use a key.") }
-        return Request(url: url, headers: try headers(provider, key), body: Data())
+        var headers = try headers(provider, key)
+        // Here Google takes a key only in its own header. In the usual one it looks for an account.
+        if provider == .gemini { headers["x-goog-api-key"] = headers.removeValue(forKey: "authorization").map { String($0.dropFirst(7)) } }
+        return Request(url: url, headers: headers, body: Data())
     }
 
     /// Models that answer in text, with the newest first, and the one to start with.
