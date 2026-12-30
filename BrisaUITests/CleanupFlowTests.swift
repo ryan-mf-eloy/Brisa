@@ -319,11 +319,19 @@ final class CleanupFlowTests: FlowCase {
         // An administrator made for the test, on a machine that is thrown away.
         // The password window is not in the list of elements. Its name field stays in the middle of the settings.
         let name = CGVector(dx: frame.midX, dy: frame.minY + 346)
-        settings.menuBars.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(name).click()
-        settings.typeKey("a", modifierFlags: .command)
-        settings.typeText(String(words[0]) + "\t" + String(words[1]) + "\r")
         let reopen = settings.buttons["Quit & Reopen"].firstMatch
-        XCTAssertTrue(reopen.waitForExistence(timeout: 15), "The app is in the list with its switch on")
+        // A machine that is very busy may lose a letter, and then macOS asks again in the same window.
+        for attempt in 0..<3 where !reopen.exists {
+            settings.menuBars.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(name).click()
+            settings.typeKey("a", modifierFlags: .command)
+            settings.typeText(String(words[0]))
+            settings.typeKey(.tab, modifierFlags: [])
+            settings.typeText(String(words[1]))
+            usleep(500_000)
+            settings.typeKey(.return, modifierFlags: [])
+            if !reopen.waitForExistence(timeout: 12) { screen("86-guide-password-\(attempt)") }
+        }
+        XCTAssertTrue(reopen.exists, "The app is in the list with its switch on")
         screen("88-guide-added")
         let old = running().first
         // The button exists in the Touch Bar too, where a test cannot press it. It is also the one of Return.
@@ -373,12 +381,9 @@ final class CleanupFlowTests: FlowCase {
         let settings = XCUIApplication(bundleIdentifier: "com.apple.systempreferences")
         settings.terminate()
         let app = launch(try temporaryHome())
-        // The sheet opens by itself when the app was added in the time before.
-        if !app.buttons["permissions-done"].waitForExistence(timeout: 3) {
-            app.buttons["settings"].click()
-            XCTAssertTrue(app.buttons["review-permissions"].waitForExistence(timeout: 10))
-            app.buttons["review-permissions"].click()
-        }
+        app.buttons["settings"].click()
+        XCTAssertTrue(app.buttons["review-permissions"].waitForExistence(timeout: 10))
+        app.buttons["review-permissions"].click()
         XCTAssertTrue(app.buttons["allow-apps"].waitForExistence(timeout: 5))
         app.buttons["allow-apps"].click()
         let tile = app.descendants(matching: .any)["guide-app"].firstMatch

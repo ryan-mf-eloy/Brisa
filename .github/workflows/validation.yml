@@ -147,7 +147,10 @@ jobs:
           # Adding an app to a list of macOS needs a password. This administrator exists only on this machine.
           SECRET=$(uuidgen); echo "::add-mask::$SECRET"
           sudo sysadminctl -addUser brisatest -password "$SECRET" -admin
+          dscl . -authonly brisatest "$SECRET"
           export TEST_RUNNER_BRISA_ADMIN="brisatest:$SECRET"
+          # What works now, because a busy machine loses clicks and letters.
+          ps -Ao %cpu=,comm= -r | head -8 || true
           # Two ways to open Brisa again: the button of macOS on one machine, and the one of the card on the other.
           [ "${{ matrix.machine }}" = macos-15 ] && export TEST_RUNNER_BRISA_LATER=1
           xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' \

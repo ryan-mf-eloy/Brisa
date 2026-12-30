@@ -27,7 +27,8 @@ class FlowCase: XCTestCase {
         app.launchEnvironment["BRISA_TEST_MOTION"] = motion ? "1" : nil
         app.launchEnvironment["BRISA_TEST_CHAT"] = chat ? "1" : nil
         app.launchEnvironment["BRISA_TEST_HEALTH"] = health
-        app.launchArguments = ["-ApplePersistenceIgnoreState", "YES"]
+        // A guide that another test left in the middle does not open its sheet here.
+        app.launchArguments = ["-ApplePersistenceIgnoreState", "YES", "-permissionsReturning", "NO"]
         app.launch()
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 15))
         return app
