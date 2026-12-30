@@ -1256,10 +1256,10 @@ index 91cfa49..5f7eca0 100644
          else { return }
          cleaning = true
 diff --git a/Brisa/Services/Seeker.swift b/Brisa/Services/Seeker.swift
-index d491bf6..bca5806 100644
+index d491bf6..f042c1c 100644
 --- a/Brisa/Services/Seeker.swift
 +++ b/Brisa/Services/Seeker.swift
-@@ -1,6 +1,644 @@
+@@ -1,6 +1,645 @@
 +import AppKit
  import BrisaCore
 -import Foundation
@@ -1723,11 +1723,12 @@ index d491bf6..bca5806 100644
 +        // With too many already, more of them help nobody.
 +        guard !roots.isEmpty, await !hunter.full else { return !Task.isCancelled }
 +        let home = home
++        let left = skip
 +        let (stream, line) = AsyncStream.makeStream(of: [String].self)
 +        let over = OSAllocatedUnfairLock(initialState: false)
 +        // A disk may take long to answer, and the threads that the rest of the app shares cannot wait for it.
 +        Self.walks.async {
-+            _ = Stroll(roots: roots, skip: skip, disks: Disks(home: home)).look(
++            _ = Stroll(roots: roots, skip: left, disks: Disks(home: home)).look(
 +                limit: Hunter.most * 2, takes: { name, folder, isFolder in terms.takes(name, in: folder, isFolder, wanted) },
 +                stop: { over.withLock { $0 } }, found: { line.yield($0) })
 +            line.finish()
@@ -4233,10 +4234,10 @@ index 0000000..926ecdb
 +    }
 +}
 diff --git a/BrisaTests/FindTests.swift b/BrisaTests/FindTests.swift
-index 4be3fd4..24ed2f7 100644
+index 4be3fd4..73cc564 100644
 --- a/BrisaTests/FindTests.swift
 +++ b/BrisaTests/FindTests.swift
-@@ -1,4 +1,387 @@
+@@ -1,4 +1,390 @@
 +import AppKit
 +import BrisaCore
  import XCTest
@@ -4449,8 +4450,11 @@ index 4be3fd4..24ed2f7 100644
 +        XCTAssertEqual(editor.ids.first, "com.apple.TextEdit")
 +        XCTAssertTrue(editor.names.contains("TextEdit"))
 +        let list = await AppCard.installed(NSHomeDirectory(), true)
-+        print("Apps outside the system: \(list.count)")
-+        XCTAssertFalse(list.contains { $0.hasPrefix("/System/") })
++        print("Apps of this Mac: \(list.count)")
++        // The ones of macOS too, because a folder called Music or Notes is theirs.
++        XCTAssertTrue(list.contains("/System/Applications/Notes.app"))
++        XCTAssertTrue(list.contains { $0.hasPrefix("/Applications/") })
++        XCTAssertEqual(list.count, Set(list).count)
 +    }
 +
 +    /// The index of macOS answers about the whole disk before the person ends the word.

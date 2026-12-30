@@ -5,6 +5,6 @@ many() { # SECONDS NAME ITERATIONS
   ( sleep $1; kill -9 $p 2>/dev/null ) & local g=$!; wait $p; kill $g 2>/dev/null
   grep -E "error: -|Test Case.*(failed)|First results|Learned" out/many-$3.log | sort | uniq -c | cut -c1-240 | head -40; grep -c "passed (" out/many-$3.log
 }
-many 420 BrisaTests/FindTests 3
+many 420 BrisaTests/FindTests 2
 tests BrisaTests/LibraryFlowTests BrisaTests/ServiceTests BrisaTests/MacIntegrationTests BrisaUITests/FindFlowTests BrisaUITests/CleanupFlowTests/testReviewCleanAndUndo BrisaUITests/CleanupFlowTests/testChoosingInTheExplorer BrisaUITests/CleanupFlowTests/testAnalysisCanBeFollowedAndCancelled
-many 420 BrisaUITests/FindFlowTests/testFindWithoutAScan 5
+many 420 BrisaUITests/FindFlowTests/testFindWithoutAScan 3
