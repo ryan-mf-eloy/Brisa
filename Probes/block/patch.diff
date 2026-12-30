@@ -1,9 +1,9 @@
 diff --git a/BrisaCore/Sources/BrisaCore/BlockPlan.swift b/BrisaCore/Sources/BrisaCore/BlockPlan.swift
 new file mode 100644
-index 0000000..d415430
+index 0000000..578dc6f
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/BlockPlan.swift
-@@ -0,0 +1,394 @@
+@@ -0,0 +1,397 @@
 +import Foundation
 +
 +/// What has to be written so that macOS blocks the list, in layers, because each one alone has a way around it:
@@ -135,8 +135,8 @@ index 0000000..d415430
 +        return addresses.compactMap { text -> String? in
 +            guard let block = Block(text), !block.isLocal, block.bytes.contains(where: { $0 != 0 }) else { return nil }
 +            let six = text.contains(":")
-+            let groups = text.split(separator: six ? ":" : ".", omittingEmptySubsequences: false).prefix(3)
-+            guard groups.count == 3, !groups.contains("") else { return nil }
++            let groups = text.split(separator: six ? ":" : ".", omittingEmptySubsequences: false).prefix(2)
++            guard groups.count == 2, !groups.contains("") else { return nil }
 +            return groups.map { String($0) + (six ? ":" : ".") }.joined()
 +        }.filter { seen.insert($0).inserted }
 +    }
@@ -187,7 +187,7 @@ index 0000000..d415430
 +            <key>ProgramArguments</key><array><string>\(folder)/Brisa</string><string>keep</string></array>
 +            <key>AssociatedBundleIdentifiers</key><string>org.brisa.Brisa</string>
 +            <key>RunAtLoad</key><true/>
-+            <key>WatchPaths</key><array><string>/Library/Preferences/SystemConfiguration/preferences.plist</string></array>\(extra)
++            <key>WatchPaths</key><array><string>/Library/Preferences/SystemConfiguration/preferences.plist</string><string>/private/var/run/resolv.conf</string></array>\(extra)
 +            </dict></plist>
 +            """
 +    }
@@ -238,17 +238,20 @@ index 0000000..d415430
 +                { echo "$B"
 +                  awk '$1 == "site" { print "# site " $2 } $1 == "name" && !seen[$2]++ { print "0.0.0.0 " $2; print ":: " $2 }' "$W/list"
 +                  echo "$E"; } >> "$W/hosts"
-+                [ -e "$C" ] || cp -p "$H" "$C" 2>/dev/null
++            fi
++            # The last line may have no end, and that is not a change.
++            if awk 1 "$H" | cmp -s - "$W/hosts"; then [ -s "$W/names" ] || rm -f "$C"; return; fi
++            if ! ( : >> "$H" ) 2>/dev/null; then fail 6 'The file of hosts is locked.'; return; fi
++            if [ -s "$W/names" ]; then [ -e "$C" ] || cp -p "$H" "$C"
 +            elif [ -e "$C" ]; then
 +                # Nobody else changed it: the first file comes back as it was, with its date and its last line.
-+                if awk 1 "$C" | cmp -s - "$W/hosts" && [ ! -L "$H" ]; then mv -f "$C" "$H"; flush; return; fi
++                if awk 1 "$C" | cmp -s - "$W/hosts" && [ ! -L "$H" ] && mv -f "$C" "$H"; then flush; return; fi
 +                rm -f "$C"
 +            fi
-+            cmp -s "$W/hosts" "$H" && return
-+            if [ -L "$H" ]; then cat "$W/hosts" > "$H" || fail 6 'The file of hosts is locked.'
++            if [ -L "$H" ]; then cat "$W/hosts" > "$H"
 +            else
 +                T=$(mktemp "$H.XXXXXX") && cp -p "$H" "$T" && cat "$W/hosts" > "$T" && mv -f "$T" "$H" ||
-+                    { rm -f "$T"; fail 6 'The file of hosts is locked.'; }
++                    { rm -f "$T"; fail 6 'The file of hosts could not be changed.'; }
 +            fi
 +            flush
 +        }
@@ -262,7 +265,7 @@ index 0000000..d415430
 +        }
 +        firewall() {
 +            if [ ! -s "$W/addresses" ]; then
-+                [ -z "$LIVE" ] || [ ! -e "$R" ] || pfctl -q -a "$A" -F rules 2>/dev/null
++                [ -z "$LIVE" ] || [ ! -e "$R" ] || pfctl -q -a "$A" -F all 2>/dev/null
 +                rm -f "$R" "$F/firewall"; return
 +            fi
 +            awk '{ print "block return quick from any to " $1; print "block drop quick from " $1 " to any" }' "$W/addresses" > "$W/rules"
@@ -387,7 +390,7 @@ index 0000000..d415430
 +        # Nothing is blocked. If a part could not be taken out, what is needed to try again stays.
 +        [ $CODE = 0 ] || exit $CODE
 +        if [ -n "$LIVE" ]; then
-+            pfctl -q -a "$A.open" -F rules 2>/dev/null
++            pfctl -q -a "$A.open" -F all 2>/dev/null
 +            T=$(cat "$F/token" 2>/dev/null); [ -z "$T" ] || pfctl -X "$T" 2>/dev/null
 +        fi
 +        rm -f "$D"
@@ -650,7 +653,7 @@ index edb8ca6..e05f631 100644
 -}
 diff --git a/BrisaCore/Tests/BrisaCoreTests/BlockPlanTests.swift b/BrisaCore/Tests/BrisaCoreTests/BlockPlanTests.swift
 new file mode 100644
-index 0000000..c82cdb7
+index 0000000..5652f75
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/BlockPlanTests.swift
 @@ -0,0 +1,441 @@
@@ -846,7 +849,7 @@ index 0000000..c82cdb7
 +            Google Chrome H.900,,
 +            tcp4 192.168.1.5:50004<->142.251.1.9:443,Established,
 +            """, "open")
-+        let near = ["142.251.1.", "2607:f8b0:4005:", "bad'; id", ""]
++        let near = ["142.251.", "2607:f8b0:", "bad'; id", ""]
 +        XCTAssertEqual(try shell(["-c", plan.script(BlockList(sites: ["youtube.com"]), near: near)]).status, 0)
 +        let cut = try XCTUnwrap((try json("pf.json")["anchors"] as? [String: String])?[BlockPlan.anchor + ".open"])
 +        XCTAssertEqual(
@@ -972,7 +975,7 @@ index 0000000..c82cdb7
 +            XCTAssertTrue(["site", "address", "name", "zone", "near"].contains(line.prefix { $0 != " " }), line)
 +        }
 +        XCTAssertEqual(
-+            BlockPlan.near(["142.251.1.9", "142.251.1.10", "2607:f8b0:4005:80b::200e", "0.0.0.0", "::", "x"]), ["142.251.1.", "2607:f8b0:4005:"])
++            BlockPlan.near(["142.251.1.9", "142.251.1.10", "2607:f8b0:4005:80b::200e", "0.0.0.0", "::", "x"]), ["142.251.", "2607:f8b0:"])
 +        // The program that stays is the same for every list.
 +        XCTAssertFalse(BlockPlan.system.program.contains("youtube"))
 +        XCTAssertFalse(BlockPlan.system.program.contains("\nBRISA\n"))
@@ -1136,10 +1139,10 @@ index a129600..e93472c 100644
      func testConnectorKeepsTheRestOfTheFile() throws {
 diff --git a/Tools/check_block.py b/Tools/check_block.py
 new file mode 100644
-index 0000000..02bf000
+index 0000000..fe2ab26
 --- /dev/null
 +++ b/Tools/check_block.py
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,196 @@
 +#!/usr/bin/env python3
 +"""Proves Block on the real files, network and browsers of a disposable Mac.
 +
@@ -1149,7 +1152,7 @@ index 0000000..02bf000
 +They run with sudo and change the machine, so this program refuses to start outside a test machine. It speaks with the
 +browsers through their own drivers, which the test machines have, and needs nothing else.
 +"""
-+import base64, json, os, plistlib, socket, subprocess, sys, tempfile, time, urllib.request
++import json, os, plistlib, re, socket, subprocess, sys, tempfile, time, urllib.request
 +
 +SITE, OTHER = "https://www.youtube.com/", "https://example.com/"
 +DOORS = ["https://www.youtube.com/", "https://youtube.com/", "https://studio.youtube.com/", "https://music.youtube.com/",
@@ -1167,7 +1170,7 @@ index 0000000..02bf000
 +
 +
 +def expect(what, passed, detail=""):
-+    print("  %s %s%s" % ("ok  " if passed else "FAIL", what, "  " + str(detail)[:160] if detail else ""), flush=True)
++    print("  %s %s%s" % ("ok  " if passed else "FAIL", what, "  " + str(detail)[:700] if detail else ""), flush=True)
 +    if not passed: failures.append(what)
 +
 +
@@ -1246,14 +1249,16 @@ index 0000000..02bf000
 +    return {
 +        "hosts": open("/etc/hosts", "rb").read(), "file": (oct(status.st_mode), status.st_uid, status.st_gid, status.st_mtime),
 +        "networks": services, "proxies": run("scutil --proxy"), "store": run("echo 'list .*brisa.*' | scutil"),
-+        "firewall": run("sudo pfctl -s References 2>/dev/null; sudo pfctl -a com.apple -s Anchors 2>/dev/null; sudo pfctl -s info 2>/dev/null | grep -o 'Status: [A-Za-z]*'"),
++        # macOS keeps the name of an anchor until it restarts, so what counts is what is inside.
++        "firewall": run("sudo pfctl -s References 2>/dev/null; sudo pfctl -s info 2>/dev/null | grep -o 'Status: [A-Za-z]*'; "
++                        "for a in org.brisa.blocker org.brisa.blocker.open; do sudo pfctl -a com.apple/$a -sr 2>/dev/null; done"),
 +        "files": run("ls -d /Library/PrivilegedHelperTools /Library/PrivilegedHelperTools/* /Library/LaunchDaemons/org.brisa* /etc/pf.anchors/org.brisa* /etc/hosts* 2>/dev/null"),
 +        "item": run("launchctl print system/org.brisa.blocker 2>&1 | head -1 | cut -c1-20")}
 +
 +
 +def same(before, tag):
 +    after = snapshot()
-+    for key in before: expect("%s: %s as before" % (tag, key), before[key] == after[key], "" if before[key] == after[key] else "%s -> %s" % (before[key], after[key]))
++    for key in before: expect("%s: %s as before" % (tag, key), before[key] == after[key], "" if before[key] == after[key] else "%s -> %s" % (str(before[key])[-300:], str(after[key])[-300:]))
 +
 +
 +def each(names, closed, tag):
@@ -1311,17 +1316,21 @@ index 0000000..02bf000
 +    print("== A list of the first version", flush=True)
 +    script("first")
 +    expect("the first version blocks", run("dscacheutil -q host -a name www.youtube.com | grep -c 0.0.0.0") == "1")
-+    before["firewall"] = snapshot()["firewall"].replace("\n  com.apple/org.brisa.blocker", "")
 +    script("apply"); script("remove"); time.sleep(2)
 +    same({key: before[key] for key in before if key not in ("firewall", "file")}, "upgraded and removed")
 +
 +    if os.path.exists(folder + "/timed.sh"):
 +        print("== A list that ends by itself", flush=True)
++        # The time of the file counts from when it was written. Here it ends soon after it starts.
++        text = open(folder + "/timed.sh").read()
++        text = re.sub(r"(?m)^(site \S+) \d+$", lambda line: "%s %d" % (line[1], time.time() + 60), text)
++        text = text.replace("<integer>900</integer>", "<integer>20</integer>")
++        open(folder + "/timed.sh", "w").write(text)
 +        print(script("timed"))
 +        expect("the timed list blocks", run("dscacheutil -q host -a name www.youtube.com | grep -c 0.0.0.0") == "1")
 +        for _ in range(50):
 +            if not os.path.exists("/Library/PrivilegedHelperTools/org.brisa.blocker"): break
-+            time.sleep(5)
++            time.sleep(4)
 +        time.sleep(2)
 +        same({key: before[key] for key in before if key not in ("firewall", "file")}, "over")
 +
