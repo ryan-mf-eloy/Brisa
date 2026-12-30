@@ -3170,10 +3170,10 @@ index 783985c..8665e5d 100644
 +    func stop() { listener.cancel() }
 +}
 diff --git a/BrisaUITests/AlertsFlowTests.swift b/BrisaUITests/AlertsFlowTests.swift
-index d9c84e7..25f2cfd 100644
+index d9c84e7..5ba8349 100644
 --- a/BrisaUITests/AlertsFlowTests.swift
 +++ b/BrisaUITests/AlertsFlowTests.swift
-@@ -1,4 +1,155 @@
+@@ -1,4 +1,157 @@
  import XCTest
  
 +/// What the person sees of the alerts. No test machine is hot, full and offline on request, so these walks use hours made
@@ -3316,9 +3316,11 @@ index d9c84e7..25f2cfd 100644
 +        let title = NSPredicate(format: "label CONTAINS 'memory is almost' OR title CONTAINS 'memory is almost' OR value CONTAINS 'memory is almost'")
 +        let news = center.descendants(matching: .any).matching(title).firstMatch
 +        if !news.waitForExistence(timeout: 30) {
-+            // While the screen is shared or recorded, as in a test, macOS keeps the banner and only the list has it.
-+            let width = try XCTUnwrap(NSScreen.main?.frame.width)
-+            center.dialogs.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: width - 60, dy: 12)).click()
++            // While the screen is shared or recorded, as in a test, macOS keeps the banner and only its list has it.
++            let clock = XCUIApplication(bundleIdentifier: "com.apple.controlcenter").statusItems["com.apple.menuextra.clock"]
++            if clock.exists { clock.click() }
++            sleep(2)
++            screen("b5-notification-center")
 +        }
 +        XCTAssertTrue(news.waitForExistence(timeout: 5), center.debugDescription)
 +        sleep(1)
