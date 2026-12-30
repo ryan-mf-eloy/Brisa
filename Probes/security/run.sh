@@ -18,3 +18,10 @@ if build; then
   grep -E "^(Library|Audit|Live|Limits|Checked|Memory)" out/tests.log | grep -v "fine$" | cut -c1-400
   swift test --package-path BrisaCore 2>&1 | grep -E "error:|Limits|Executed" | tail -5
 else grep -E "error" -A3 out/build.log | grep -v "Intermediates\|clang" | head -60; fi
+python3 -m venv /tmp/venv && /tmp/venv/bin/pip -q install yara-python 2>&1 | grep -v notice | tail -1
+/tmp/venv/bin/python Tools/compare_yara.py /tmp/yara
+BRISA_YARA=/tmp/yara swift test --package-path BrisaCore --filter testSameAnswersAsYara 2>&1 | grep -E "error:|Yara:" | cut -c1-300 | head
+export BRISA_CORPUS="/usr/bin:/usr/libexec:/Applications/Firefox.app:/Applications/Google Chrome.app:/Applications/Microsoft Edge.app"
+corpus() { swift test --package-path BrisaCore --filter testScriptsOfThisMachine 2>&1 | grep -E "error:|Corpus:" | cut -c1-600; }
+corpus; echo "with a twentieth of the limit"
+sed -i '' 's/most = 1_500_000_000 + size \* 40/most = 75_000_000 + size * 2/' BrisaCore/Sources/BrisaCore/MalwareRules.swift; grep -c "75_000_000" BrisaCore/Sources/BrisaCore/MalwareRules.swift; corpus

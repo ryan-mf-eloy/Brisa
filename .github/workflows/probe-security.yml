@@ -5,8 +5,8 @@ permissions: { contents: read }
 concurrency: { group: 'probe-security', cancel-in-progress: true }
 jobs:
   probe:
-    runs-on: macos-26
-    timeout-minutes: 28
+    runs-on: macos-15-intel
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - run: |
