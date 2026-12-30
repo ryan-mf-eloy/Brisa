@@ -192,7 +192,7 @@ enum BridgeHost {
         let health = Health()
         // What the app leaves on this Mac is read again for each question, because this one stays open for as long as the
         // assistant. The alerts do not start here: this one may not warn anybody.
-        @MainActor func reader(_ guardian: Guardian? = nil) -> Reader {
+        @MainActor @Sendable func reader(_ guardian: Guardian? = nil) -> Reader {
             Reader(
                 monitor: monitor, heat: heat, network: network, guardian: guardian, speed: SpeedTest(), blocker: Blocker(),
                 health: { health.summary }, alerts: { Alerts().notes })
