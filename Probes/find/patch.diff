@@ -485,7 +485,7 @@ index f223aa3..a673739 100644
              .animation(still ? nil : Motion.touch, value: count == 0)
      }
 diff --git a/Brisa/Features/Cleanup/FindView.swift b/Brisa/Features/Cleanup/FindView.swift
-index e73a2a8..300b3d2 100644
+index e73a2a8..b0ea954 100644
 --- a/Brisa/Features/Cleanup/FindView.swift
 +++ b/Brisa/Features/Cleanup/FindView.swift
 @@ -1,2 +1,494 @@
@@ -685,7 +685,7 @@ index e73a2a8..300b3d2 100644
 +        } else if seeker.gaps.contains(.full) {
 +            line("Too many to show. One more word helps.", symbol: "text.magnifyingglass")
 +        } else if seeker.gaps.contains(.index) {
-+            line("Spotlight is off or still learning this Mac, so Brisa read the folders.", symbol: "clock")
++            line("Spotlight is off, busy or still learning, so Brisa read the folders.", symbol: "clock")
 +        } else if seeker.gaps.contains(.closed) && seeker.stage == .done {
 +            HStack(spacing: 10) {
 +                line("Some folders stay closed without Full Disk Access.", symbol: "lock")
@@ -1230,10 +1230,10 @@ index 91cfa49..5f7eca0 100644
          else { return }
          cleaning = true
 diff --git a/Brisa/Services/Seeker.swift b/Brisa/Services/Seeker.swift
-index d491bf6..5af7492 100644
+index d491bf6..1f35dd7 100644
 --- a/Brisa/Services/Seeker.swift
 +++ b/Brisa/Services/Seeker.swift
-@@ -1,6 +1,518 @@
+@@ -1,6 +1,606 @@
 +import AppKit
  import BrisaCore
 -import Foundation
@@ -1247,13 +1247,19 @@ index d491bf6..5af7492 100644
 +/// and what arrived a second ago.
 +enum Spotlight {
 +    /// The person may turn it off, and then only the folders themselves know what they have.
-+    static func isOn() -> Bool {
-+        let answer = Command.wait("/usr/bin/mdutil", ["-s", "/"])
++    static func isOn() async -> Bool {
++        let question = Task { await Command.run("/usr/bin/mdutil", ["-s", "/"]) }
++        let limit = Task {
++            try? await Task.sleep(for: .seconds(5))
++            question.cancel()
++        }
++        let answer = await question.value
++        limit.cancel()
 +        return answer.status == 0 && !(answer.out + answer.error).contains("disabled")
 +    }
 +
 +    /// While it still learns the disk, apps that are there are not in its answer.
-+    static func knows(_ folder: String) -> Bool {
++    static func knows(_ folder: String) async -> Bool {
 +        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
 +        // A second name for an app is a link, and the index knows only the app.
 +        let there = Set(
@@ -1261,7 +1267,10 @@ index d491bf6..5af7492 100644
 +                (try? FileManager.default.destinationOfSymbolicLink(atPath: $0)) == nil
 +            })
 +        guard there.count > 2 else { return true }
-+        let known = Set(find("kMDItemContentTypeTree == 'com.apple.application'", in: folder, limit: 0).map(\.path))
++        guard let list = await find("kMDItemContentTypeTree == 'com.apple.application'", in: folder, limit: 0) else {
++            return false
++        }
++        let known = Set(list.map(\.path))
 +        return Double(there.subtracting(known).count) <= max(2, Double(there.count) * 0.25)
 +    }
 +
@@ -1329,17 +1338,17 @@ index d491bf6..5af7492 100644
 +            ? "kMDItemFSContentChangeDate >= \(edge) || kMDItemLastUsedDate >= \(edge)" : "kMDItemFSContentChangeDate < \(edge)"
 +    }
 +
-+    /// Never on the main thread.
-+    /// - Parameter limit: zero for everything.
-+    static func find(_ question: String, in place: String, limit: Int, largest: Bool = false) -> [Sighting] {
-+        let order = largest ? [kMDItemFSSize] as CFArray : nil
-+        guard let query = MDQueryCreate(kCFAllocatorDefault, question as CFString, nil, order) else { return [] }
-+        if largest {
-+            MDQuerySetSortOptionFlagsForAttribute(query, kMDItemFSSize, UInt32(kMDQueryReverseSortOrderFlag.rawValue))
-+        }
-+        if !place.isEmpty && place != "/" { MDQuerySetSearchScope(query, [place] as CFArray, 0) }
-+        if limit > 0 { MDQuerySetMaxCount(query, limit) }
-+        guard MDQueryExecute(query, CFOptionFlags(kMDQuerySynchronous.rawValue)) else { return [] }
++    /// - Parameters:
++    ///   - limit: zero for everything.
++    ///   - patience: seconds to wait. Now and then macOS never answers.
++    /// - Returns: nil without an answer, which is not the same as nothing.
++    static func find(
++        _ question: String, in place: String, limit: Int, largest: Bool = false, patience: Double = 25
++    ) async -> [Sighting]? {
++        await Inquiry().answer(question, in: place, limit: limit, largest: largest, patience: patience)
++    }
++
++    fileprivate static func read(_ query: MDQuery) -> [Sighting] {
 +        var others = [Sighting]()
 +        var apps = [(item: MDItem, path: String)]()
 +        for index in 0..<MDQueryGetResultCount(query) {
@@ -1361,6 +1370,75 @@ index d491bf6..5af7492 100644
 +        return zip(apps, answer).map { app, values in
 +            Sighting(app.path, used: values.first as? Date, label: values.last as? String)
 +        }
++    }
++}
++
++/// One question to the index, on a queue of its own. It stops when nobody waits for it any more, as when another letter
++/// is typed, and gives up when macOS takes too long. No thread waits for the answer.
++private final class Inquiry: @unchecked Sendable {
++    private let queue = DispatchQueue(label: "org.brisa.spotlight", qos: .userInitiated)
++    private let lock = NSLock()
++    private var next: CheckedContinuation<[Sighting]?, Never>?
++    private var query: MDQuery?
++    private var observer: NSObjectProtocol?
++    private var over = false
++
++    func answer(
++        _ question: String, in place: String, limit: Int, largest: Bool, patience: Double
++    ) async -> [Sighting]? {
++        await withTaskCancellationHandler {
++            await withCheckedContinuation { next in
++                let late = lock.withLock {
++                    if !over { self.next = next }
++                    return over
++                }
++                if late { return next.resume(returning: nil) }
++                queue.async { self.begin(question, place, limit, largest) }
++                DispatchQueue.global().asyncAfter(deadline: .now() + patience) { self.end(nil) }
++            }
++        } onCancel: {
++            end(nil)
++        }
++    }
++
++    private func begin(_ question: String, _ place: String, _ limit: Int, _ largest: Bool) {
++        let order = largest ? [kMDItemFSSize] as CFArray : nil
++        guard let query = MDQueryCreate(kCFAllocatorDefault, question as CFString, nil, order) else { return end([]) }
++        if largest {
++            MDQuerySetSortOptionFlagsForAttribute(query, kMDItemFSSize, UInt32(kMDQueryReverseSortOrderFlag.rawValue))
++        }
++        if !place.isEmpty && place != "/" { MDQuerySetSearchScope(query, [place] as CFArray, 0) }
++        if limit > 0 { MDQuerySetMaxCount(query, limit) }
++        MDQuerySetDispatchQueue(query, queue)
++        let done = Notification.Name(kMDQueryDidFinishNotification as String)
++        let observer = NotificationCenter.default.addObserver(forName: done, object: query, queue: nil) { [weak self] _ in
++            self?.collect()
++        }
++        let late = lock.withLock {
++            if !over { (self.query, self.observer) = (query, observer) }
++            return over
++        }
++        if late { return NotificationCenter.default.removeObserver(observer) }
++        if !MDQueryExecute(query, 0) { end([]) }
++    }
++
++    private func collect() {
++        guard let query = lock.withLock({ query }) else { return }
++        MDQueryDisableUpdates(query)
++        end(Spotlight.read(query))
++    }
++
++    private func end(_ result: [Sighting]?) {
++        let (next, query, observer) = lock.withLock {
++            defer {
++                over = true
++                (self.next, self.query, self.observer) = (nil, nil, nil)
++            }
++            return (self.next, self.query, self.observer)
++        }
++        if let observer { NotificationCenter.default.removeObserver(observer) }
++        if let query { queue.async { MDQueryStop(query) } }
++        next?.resume(returning: result)
 +    }
 +}
 +
@@ -1491,7 +1569,6 @@ index d491bf6..5af7492 100644
 +            // questions are over by then, and a slow one already shows something.
 +            let everywhere = terms.place.isEmpty || terms.place == "/"
 +            async let near = stroll([everywhere ? home : terms.place], terms, wanted, turn, began, after: 0.4)
-+            var good = false
 +            if indexed {
 +                async let health = indexIsGood()
 +                var list = Spotlight.questions(terms, wanted)[...]
@@ -1499,15 +1576,16 @@ index d491bf6..5af7492 100644
 +                if wanted.genre == .apps || (wanted.genre == .all && !terms.words.isEmpty), let apps = list.popFirst() {
 +                    guard await ask(apps, terms, turn, began) else { return }
 +                }
-+                good = await health
-+                guard !Task.isCancelled else { return }
 +                // Without the index the other questions would make macOS read the whole disk each time.
-+                if !good { gaps.insert(.index) }
-+                for question in good ? list : [] { guard await ask(question, terms, turn, began) else { return } }
++                if await !health { gaps.insert(.index) }
++                guard !Task.isCancelled else { return }
++                while !gaps.contains(.index), let question = list.popFirst() {
++                    guard await ask(question, terms, turn, began) else { return }
++                }
 +            }
 +            stage = .deeper
 +            guard await near else { return }
-+            if indexed && !good && everywhere {
++            if gaps.contains(.index) && everywhere {
 +                let rest = ["/Applications", "/System/Applications", "/Library", "/usr/local", "/opt", "/Users/Shared"]
 +                guard await stroll(rest, terms, wanted, turn, began) else { return }
 +            }
@@ -1523,7 +1601,14 @@ index d491bf6..5af7492 100644
 +        _ question: String, _ terms: Terms, _ turn: Int, _ began: ContinuousClock.Instant
 +    ) async -> Bool {
 +        let largest = terms.words.isEmpty && terms.endings.isEmpty
-+        let sights = await Self.away { Spotlight.find(question, in: terms.place, limit: Hunter.most, largest: largest) }
++        let sights = await Spotlight.find(question, in: terms.place, limit: Hunter.most, largest: largest)
++        guard !Task.isCancelled else { return false }
++        guard let sights else {
++            // No answer at all. The folders have the last word, and the person knows that something may be missing.
++            gaps.insert(.index)
++            health = (false, .now)
++            return true
++        }
 +        return await take(sights, turn, began)
 +    }
 +
@@ -1543,7 +1628,10 @@ index d491bf6..5af7492 100644
 +    private func indexIsGood() async -> Bool {
 +        if let health, health.time.duration(to: .now) < .seconds(60) { return health.good }
 +        if let checking { return await checking.value }
-+        let work = Task { await Self.away { Spotlight.isOn() && Spotlight.knows("/Applications") } }
++        let work = Task {
++            let on = await Spotlight.isOn()
++            return on ? await Spotlight.knows("/Applications") : false
++        }
 +        checking = work
 +        let good = await work.value
 +        health = (good, .now)
@@ -1653,7 +1741,7 @@ index d491bf6..5af7492 100644
 +    }
 +    func leave(_ item: Found) { queue.removeAll { $0.id == item.id } }
 +
-+    private func work() { while works.count < 3, let item = queue.popLast() { _ = start(item) } }
++    private func work() { while works.count < 2, let item = queue.popLast() { _ = start(item) } }
 +
 +    private func start(_ item: Found) -> Task<Entry?, Never> {
 +        if let work = works[item.id] { return work.task }
@@ -1697,7 +1785,7 @@ index d491bf6..5af7492 100644
 +        let found = await Self.away { [hunter] in
 +            let card = AppCard(app.path)
 +            var others = Set<String>()
-+            for path in AppCard.installed(home, indexed) where path != app.path {
++            for path in await AppCard.installed(home, indexed) where path != app.path {
 +                if let id = AppCard.identifier(path) { others.insert(id) }
 +            }
 +            let list = Leftovers.find(ids: card.ids, names: card.names, groups: card.groups, others: others, home: home)
@@ -1744,15 +1832,15 @@ index d491bf6..5af7492 100644
 +    }
 +
 +    /// The other apps, whose files are not of this one.
-+    static func installed(_ home: String, _ indexed: Bool) -> [String] {
++    static func installed(_ home: String, _ indexed: Bool) async -> [String] {
 +        let folders = (indexed ? ["/Applications", "/Applications/Utilities"] : []) + [home + "/Applications"]
 +        let near = folders.flatMap { folder in
 +            ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".app") }
 +                .map { folder + "/" + $0 }
 +        }
 +        guard indexed else { return near }
-+        let known = Spotlight.find("kMDItemContentTypeTree == 'com.apple.application'", in: "", limit: 0).map(\.path)
-+        return Array(Set(near + known.filter { !$0.hasPrefix("/System/") }))
++        let known = await Spotlight.find("kMDItemContentTypeTree == 'com.apple.application'", in: "", limit: 0) ?? []
++        return Array(Set(near + known.map(\.path).filter { !$0.hasPrefix("/System/") }))
 +    }
 +}
 diff --git a/BrisaCore/Sources/BrisaCore/Genre.swift b/BrisaCore/Sources/BrisaCore/Genre.swift
@@ -3787,10 +3875,10 @@ index 0000000..a27478e
 +    }
 +}
 diff --git a/BrisaTests/FindTests.swift b/BrisaTests/FindTests.swift
-index 4be3fd4..002a38f 100644
+index 4be3fd4..e1df1f5 100644
 --- a/BrisaTests/FindTests.swift
 +++ b/BrisaTests/FindTests.swift
-@@ -1,4 +1,289 @@
+@@ -1,4 +1,319 @@
 +import AppKit
 +import BrisaCore
  import XCTest
@@ -3936,14 +4024,14 @@ index 4be3fd4..002a38f 100644
 +        let editor = AppCard("/System/Applications/TextEdit.app")
 +        XCTAssertEqual(editor.ids.first, "com.apple.TextEdit")
 +        XCTAssertTrue(editor.names.contains("TextEdit"))
-+        let list = await Task.detached { AppCard.installed(NSHomeDirectory(), true) }.value
++        let list = await AppCard.installed(NSHomeDirectory(), true)
 +        print("Apps outside the system: \(list.count)")
 +        XCTAssertFalse(list.contains { $0.hasPrefix("/System/") })
 +    }
 +
 +    /// The index of macOS answers about the whole disk before the person ends the word.
 +    func testTheIndexOfMacOSAnswersAboutTheWholeMac() async throws {
-+        let on = await Task.detached { Spotlight.isOn() }.value
++        let on = await Spotlight.isOn()
 +        guard on else { throw XCTSkip("Spotlight is off on this machine") }
 +        let seeker = Seeker(home: FileManager.default.homeDirectoryForCurrentUser.path, indexed: true)
 +        for text in ["safari", "xcode", "safari"] {
@@ -3963,7 +4051,7 @@ index 4be3fd4..002a38f 100644
 +    }
 +
 +    func testTheIndexOfMacOSFindsAFileOfTheTest() async throws {
-+        let on = await Task.detached { Spotlight.isOn() }.value
++        let on = await Spotlight.isOn()
 +        guard on else { throw XCTSkip("Spotlight is off on this machine") }
 +        let home = FileManager.default.homeDirectoryForCurrentUser.path
 +        let mark = "brisaprobe" + UUID().uuidString.prefix(8).lowercased()
@@ -3991,7 +4079,7 @@ index 4be3fd4..002a38f 100644
 +        var seen = [Sighting]()
 +        while seen.isEmpty && began.duration(to: .now) < .seconds(60) {
 +            _ = await Command.run("/usr/bin/mdimport", [folder, file])
-+            seen = await Task.detached { Spotlight.find(question, in: "", limit: 100) }.value
++            seen = await Spotlight.find(question, in: "", limit: 100) ?? []
 +            if seen.isEmpty { try await Task.sleep(for: .seconds(2)) }
 +        }
 +        print("Learned after \(began.duration(to: .now)): \(seen.count)")
@@ -4020,9 +4108,41 @@ index 4be3fd4..002a38f 100644
 +        try XCTSkipIf(seen.isEmpty, "Spotlight did not learn the new file in time. The rest was checked.")
 +    }
 +
++    /// A person types faster than anybody answers. What is not wanted any more stops, and nothing waits for ever.
++    func testQuestionsStopAndGiveUp() async throws {
++        guard await Spotlight.isOn() else { throw XCTSkip("Spotlight is off on this machine") }
++        let all = "kMDItemFSName == '*e*'cd"
++        let began = ContinuousClock.now
++        let none = await Spotlight.find(all, in: "", limit: 0, patience: 0)
++        XCTAssertNil(none, "Without time there is no answer, and that is not an empty one")
++        for _ in 0..<40 {
++            let question = Task { await Spotlight.find(all, in: "", limit: 0) }
++            try await Task.sleep(for: .milliseconds(5))
++            question.cancel()
++            let answer = await question.value
++            XCTAssertNil(answer)
++        }
++        XCTAssertLessThan(began.duration(to: .now), .seconds(10))
++        // And the next one still answers, also about a folder that did not exist a moment ago.
++        let f = try Fixture()
++        defer { f.clean() }
++        for _ in 0..<10 {
++            let apps = await Spotlight.find("kMDItemContentTypeTree == 'com.apple.application'", in: "", limit: 0)
++            XCTAssertGreaterThan(apps?.count ?? 0, 10)
++            _ = await Spotlight.find(all, in: f.folder, limit: 10, patience: 5)
++        }
++        let seeker = Seeker(home: FileManager.default.homeDirectoryForCurrentUser.path, indexed: true)
++        for letters in ["s", "sa", "saf", "safa", "safar", "safari"] {
++            seeker.wanted.text = letters
++            try await Task.sleep(for: .milliseconds(110))
++        }
++        try await wait(30) { seeker.answer.items.first?.entry.name == "Safari.app" }
++        seeker.clear()
++    }
++
 +    /// Only for a machine without the index, as one where the person turned it off: `sudo mdutil -i off /`.
 +    func testWithoutTheIndexTheFoldersAnswer() async throws {
-+        let on = await Task.detached { Spotlight.isOn() }.value
++        let on = await Spotlight.isOn()
 +        guard !on else { throw XCTSkip("Spotlight is on, and only the person turns it off") }
 +        let home = FileManager.default.homeDirectoryForCurrentUser.path
 +        let folder = home + "/Brisa test " + UUID().uuidString.prefix(8)
@@ -4044,7 +4164,7 @@ index 4be3fd4..002a38f 100644
 +
 +    /// How long each question takes on this machine, with and without words.
 +    func testQuestionsAreFast() async throws {
-+        let on = await Task.detached { Spotlight.isOn() }.value
++        let on = await Spotlight.isOn()
 +        guard on else { throw XCTSkip("Spotlight is off on this machine") }
 +        var cases = [(String, Wanted)]()
 +        for text in ["a", "xc", "python", "plist read", ".dmg", "it's \"x\" \\ *"] {
@@ -4067,10 +4187,8 @@ index 4be3fd4..002a38f 100644
 +            let terms = Terms(wanted.text, home: "/")
 +            for question in Spotlight.questions(terms, wanted) {
 +                let began = ContinuousClock.now
-+                let count = await Task.detached {
-+                    Spotlight.find(question, in: "", limit: Hunter.most, largest: terms.words.isEmpty).count
-+                }.value
-+                print("Index \(name): \(count) in \(began.duration(to: .now)) — \(question.prefix(150))")
++                let list = await Spotlight.find(question, in: "", limit: Hunter.most, largest: terms.words.isEmpty)
++                print("Index \(name): \(list.map { "\($0.count)" } ?? "no answer") in \(began.duration(to: .now)) — \(question.prefix(150))")
 +                XCTAssertLessThan(began.duration(to: .now), .seconds(30), question)
 +            }
 +        }
