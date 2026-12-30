@@ -22,7 +22,7 @@ index 74eee08..b6a8f4e 100644
      }
  
 diff --git a/Brisa/Features/Dashboard/Dashboard.swift b/Brisa/Features/Dashboard/Dashboard.swift
-index 8dae050..e5f927b 100644
+index 8dae050..87de760 100644
 --- a/Brisa/Features/Dashboard/Dashboard.swift
 +++ b/Brisa/Features/Dashboard/Dashboard.swift
 @@ -7,6 +7,7 @@ struct Dashboard: View {
@@ -33,10 +33,13 @@ index 8dae050..e5f927b 100644
      @AppStorage(Preference.fahrenheit) private var fahrenheit = false
      @AppStorage(Permissions.quiet) private var quiet = false
      @State private var pulse = 0
-@@ -46,7 +47,33 @@ struct Dashboard: View {
+@@ -46,7 +47,39 @@ struct Dashboard: View {
                      }
                  }.buttonStyle(ActionStyle(quiet: true)).accessibilityIdentifier("missing-permissions")
              }
++            if health.reading?.sample == true {
++                Chip("Test data", symbol: "testtube.2", tint: Ink.gold).accessibilityIdentifier("test-data")
++            }
 +            condition
              temperature
 +        }.task { await health.refresh() }
@@ -46,8 +49,11 @@ index 8dae050..e5f927b 100644
 +    /// the disk of a Mac without one. Nothing when the parts say nothing.
 +    private var vital: String? {
 +        if let worst = health.worst, worst > .good {
-+            if health.battery?.judgement.verdict == worst { return worst == .act ? "Battery needs service" : "Worn battery" }
-+            return worst == .act ? "A disk needs you" : "A disk is wearing out"
++            // A disk may take the files with it, so it speaks before the battery.
++            if health.drives.contains(where: { $0.judgement.verdict == worst }) {
++                return worst == .act ? "A disk needs attention" : "Keep an eye on a disk"
++            }
++            return worst == .act ? "Battery needs service" : "Worn battery"
 +        }
 +        if let capacity = health.battery?.capacity { return "Battery health \(capacity)%" }
 +        return health.drives.lazy.compactMap(\.life).first.map { "Disk life \($0)%" }
@@ -68,10 +74,10 @@ index 8dae050..e5f927b 100644
      }
  
 diff --git a/Brisa/Features/Health/HealthCards.swift b/Brisa/Features/Health/HealthCards.swift
-index e73a2a8..9065d9b 100644
+index e73a2a8..2f699e0 100644
 --- a/Brisa/Features/Health/HealthCards.swift
 +++ b/Brisa/Features/Health/HealthCards.swift
-@@ -1,2 +1,165 @@
+@@ -1,2 +1,167 @@
  import BrisaCore
  import SwiftUI
 +
@@ -113,6 +119,8 @@ index e73a2a8..9065d9b 100644
 +struct DriveCard: View {
 +    let drive: Drive
 +    let log: HealthLog
++    /// Alone in its line.
++    let wide: Bool
 +    @AppStorage(Preference.fahrenheit) private var fahrenheit = false
 +
 +    var body: some View {
@@ -122,7 +130,6 @@ index e73a2a8..9065d9b 100644
 +            if let life = drive.life { scale(life) }
 +            advice(judgement)
 +            if drive.speaks { terms }
-+            Spacer(minLength: 0)
 +        }
 +        .padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).card()
 +        .accessibilityElement(children: .contain).accessibilityIdentifier("drive-" + drive.id)
@@ -180,14 +187,15 @@ index e73a2a8..9065d9b 100644
 +
 +    private var terms: some View {
 +        LazyVGrid(
-+            columns: [GridItem(.adaptive(minimum: 104), spacing: 12, alignment: .topLeading)], alignment: .leading, spacing: 14
++            columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .topLeading), count: wide ? 6 : 3),
++            alignment: .leading, spacing: 14
 +        ) {
 +            Term(
 +                name: "Written", value: drive.written.map(Fmt.bytes), note: log.pace(drive.key).map { Fmt.bytes($0) + " a day" },
 +                about: "Everything written to the disk since it was new. Writing is what wears an SSD out. Reading does not. By day, it is the average of the last month in the record of Brisa.")
 +            Term(
 +                name: "Temperature", value: drive.celsius.map { Fmt.temperature($0, fahrenheit: fahrenheit) },
-+                about: "Measured by the disk itself. Most are made to work up to 70 °C, and slow down by themselves before that.")
++                about: "Measured by the disk itself. Most are made to work up to \(Fmt.temperature(70, fahrenheit: fahrenheit)), and slow down by themselves before that.")
 +            Term(
 +                name: "Hours on", value: drive.hours.map(Fmt.count),
 +                about: "Time the disk was working. The disks of Apple rest between one use and the next, so they count much less than the hours of the Mac.")
@@ -238,10 +246,10 @@ index e73a2a8..9065d9b 100644
 +    }
 +}
 diff --git a/Brisa/Features/Health/HealthView.swift b/Brisa/Features/Health/HealthView.swift
-index 3ddd4d3..b9e5d9e 100644
+index 3ddd4d3..c78b481 100644
 --- a/Brisa/Features/Health/HealthView.swift
 +++ b/Brisa/Features/Health/HealthView.swift
-@@ -1,13 +1,255 @@
+@@ -1,13 +1,263 @@
 +import AppKit
  import BrisaCore
  import SwiftUI
@@ -285,8 +293,9 @@ index 3ddd4d3..b9e5d9e 100644
 +    private func content(_ reading: HealthReading, _ size: CGSize) -> some View {
 +        VStack(alignment: .leading, spacing: 24) {
 +            if let battery = reading.battery {
-+                let least: CGFloat = battery.judgement.step == nil ? 264 : 296
-+                let gauge = min(400, max(least, size.height * 0.52))
++                // An ordinary laptop, with one disk and its past, fits in the first window without scrolling.
++                let least: CGFloat = battery.judgement.step == nil ? 250 : 296
++                let gauge = min(400, max(least, size.height * 0.48))
 +                BatteryHero(battery: battery, size: CGSize(width: size.width, height: gauge))
 +                    .frame(height: gauge).padding(.top, 14)
 +            } else {
@@ -294,6 +303,16 @@ index 3ddd4d3..b9e5d9e 100644
 +            }
 +            cards(reading)
 +        }
++    }
++
++    /// What cannot wait comes first. Disks that say a lot stay together, and so do the ones that say little, because each
++    /// line is as tall as its tallest card.
++    private func ordered(_ drives: [Drive]) -> [Drive] {
++        func urgent(_ group: [Drive]) -> [Drive] {
++            group.filter { $0.judgement.verdict == .act } + group.filter { $0.judgement.verdict != .act }
++        }
++        let (long, short) = (urgent(drives.filter(\.speaks)), urgent(drives.filter { !$0.speaks }))
++        return short.first?.judgement.verdict == .act && long.first?.judgement.verdict != .act ? short + long : long + short
 +    }
 +
 +    private var noBattery: some View {
@@ -309,9 +328,7 @@ index 3ddd4d3..b9e5d9e 100644
 +    /// Two by two, in rows of the same height. One alone takes the whole line.
 +    private func cards(_ reading: HealthReading) -> some View {
 +        let points = reading.battery == nil ? nil : health.log.capacity
-+        // What cannot wait comes first. The others stay in the order of the Mac.
-+        let urgent = reading.drives.filter { $0.judgement.verdict == .act }
-+        let drives = urgent + reading.drives.filter { $0.judgement.verdict != .act }
++        let drives = ordered(reading.drives)
 +        let count = drives.count + (points == nil ? 0 : 1)
 +        return VStack(spacing: 16) {
 +            ForEach(Array(stride(from: 0, to: count, by: 2)), id: \.self) { row in
@@ -319,7 +336,7 @@ index 3ddd4d3..b9e5d9e 100644
 +                    ForEach(row..<min(row + 2, count), id: \.self) { index in
 +                        Group {
 +                            if index < drives.count {
-+                                DriveCard(drive: drives[index], log: health.log)
++                                DriveCard(drive: drives[index], log: health.log, wide: row + 1 == count)
 +                            } else if let points {
 +                                CapacityCard(points: points)
 +                            }
@@ -349,16 +366,14 @@ index 3ddd4d3..b9e5d9e 100644
 +private struct BatteryHero: View {
 +    let battery: Battery
 +    let size: CGSize
++    /// The gold of the battery, quieter. A see-through one would show where the pieces of the line overlap.
++    private static let quiet = Color(hex: 0x9A8459)
 +    @AppStorage(Preference.fahrenheit) private var fahrenheit = false
 +
-     var body: some View {
--        VStack(alignment: .leading, spacing: 18) {
--            PageHeader(title: "Health") { EmptyView() }
--            Spacer()
--        }.padding(.horizontal, 32).padding(.bottom, 28)
++    var body: some View {
 +        let large = size.height > 330
 +        ZStack(alignment: .topLeading) {
-+            WindGauge(tracks: tracks, lead: 206) { charge }
++            WindGauge(tracks: tracks, lead: 226) { charge }
 +            VStack(alignment: .leading, spacing: 0) {
 +                RollingFigure(battery.capacity.map { Fmt.percent(Double($0)) } ?? "—", size: large ? 66 : 54)
 +                    .accessibilityIdentifier("battery-capacity")
@@ -405,7 +420,7 @@ index 3ddd4d3..b9e5d9e 100644
 +            WindTrack(id: "Cycles", value: share, text: cycles ?? "—", color: Ink.muted),
 +            WindTrack(
 +                id: "Charge", value: battery.charge.map { Double($0) / 100 },
-+                text: battery.charge.map { Fmt.percent(Double($0)) } ?? "—", color: Ink.gold.opacity(0.55)),
++                text: battery.charge.map { Fmt.percent(Double($0)) } ?? "—", color: Self.quiet),
 +            WindTrack(
 +                id: "Capacity", value: battery.capacity.map { Double($0) / 100 },
 +                text: battery.capacity.map { Fmt.percent(Double($0)) } ?? "—", color: Ink.gold),
@@ -469,17 +484,22 @@ index 3ddd4d3..b9e5d9e 100644
 +private struct CapacityCard: View {
 +    let points: [HealthLog.Point]
 +
-+    var body: some View {
+     var body: some View {
+-        VStack(alignment: .leading, spacing: 18) {
+-            PageHeader(title: "Health") { EmptyView() }
+-            Spacer()
+-        }.padding(.horizontal, 32).padding(.bottom, 28)
 +        let first = points.first?.value ?? 0
 +        let last = points.last?.value ?? 0
 +        // Round limits around the values, so that one percent does not look like a fall.
 +        let low = max(0, ((points.map(\.value).min() ?? 0) - 3) / 10 * 10)
 +        let high = min(100, ((points.map(\.value).max() ?? 100) + 9) / 10 * 10)
 +        VStack(alignment: .leading, spacing: 0) {
-+            Text("Battery since " + When.month(points.first?.date ?? Date())).font(Face.text(14, .medium))
++            Text("Capacity since " + When.month(points.first?.date ?? Date())).font(Face.text(14, .medium))
 +                .foregroundStyle(Ink.muted).frame(height: 20)
-+            RollingFigure(Fmt.percent(Double(last)), size: 32).padding(.top, 4)
-+            Text(change(first, last)).secondaryText(12).padding(.top, 1)
++            Figure(first == last ? "No change" : (last < first ? "−" : "+") + Fmt.percent(Double(abs(last - first))), size: 32)
++                .padding(.top, 4)
++            Text("From \(first)% to \(last)%").secondaryText(12).monospacedDigit().padding(.top, 1)
 +            Spacer(minLength: 14)
 +            HStack(spacing: 10) {
 +                HistoryCurve(
@@ -495,18 +515,14 @@ index 3ddd4d3..b9e5d9e 100644
 +        }
 +        .lineLimit(1).padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).card()
 +        .accessibilityElement(children: .ignore).accessibilityLabel("Capacity of the battery over time")
-+        .accessibilityValue("\(last)%, " + change(first, last)).accessibilityIdentifier("capacity-history")
-+    }
-+
-+    private func change(_ first: Int, _ last: Int) -> String {
-+        first == last ? "The same as at the start" : "It was \(first)% at the start"
++        .accessibilityValue("From \(first)% to \(last)%").accessibilityIdentifier("capacity-history")
      }
  }
 diff --git a/Brisa/Services/Health.swift b/Brisa/Services/Health.swift
-index 67e4ca8..6befb84 100644
+index 67e4ca8..2059c00 100644
 --- a/Brisa/Services/Health.swift
 +++ b/Brisa/Services/Health.swift
-@@ -1,12 +1,396 @@
+@@ -1,12 +1,400 @@
  import BrisaCore
  import Foundation
 +import IOKit
@@ -697,8 +713,12 @@ index 67e4ca8..6befb84 100644
 +        reading = next
 +        guard whole else { return }
 +        checked = next.date
-+        if let past = next.log { log = past }
-+        remember(next)
++        if next.sample {
++            // Invented values never reach the record of the person or the alerts.
++            log = next.log ?? log
++        } else {
++            remember(next)
++        }
 +    }
 +
 +    /// One line a day in the record, and an alert when a verdict changes to one that cannot wait.
@@ -1961,10 +1981,10 @@ index d0c70ce..c74fa6f 100644
          app.launch()
          XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 15))
 diff --git a/BrisaUITests/HealthFlowTests.swift b/BrisaUITests/HealthFlowTests.swift
-index eea801f..f04a0b7 100644
+index eea801f..ddd029a 100644
 --- a/BrisaUITests/HealthFlowTests.swift
 +++ b/BrisaUITests/HealthFlowTests.swift
-@@ -1,4 +1,82 @@
+@@ -1,4 +1,94 @@
  import XCTest
  
  @MainActor
@@ -2015,6 +2035,18 @@ index eea801f..f04a0b7 100644
 +        app.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -2000)
 +        sleep(1)
 +        capture(app, "96-health-worn-small-disks")
++        app.terminate()
++    }
++
++    /// A Mac mini or an iMac whose disk answers.
++    func testADesktopWithOneDisk() throws {
++        let app = launch(try temporaryHome(), health: "desktop")
++        XCTAssertTrue(any(app, "overview-health").waitForExistence(timeout: 10))
++        open(app)
++        XCTAssertTrue(any(app, "no-battery").waitForExistence(timeout: 10))
++        XCTAssertFalse(any(app, "capacity-history").exists)
++        sleep(1)
++        capture(app, "89-health-desktop")
 +        app.terminate()
 +    }
 +
