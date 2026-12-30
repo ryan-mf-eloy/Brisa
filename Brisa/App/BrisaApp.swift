@@ -6,6 +6,7 @@ enum Destination: String, CaseIterable, Identifiable {
     case overview = "Overview"
     case processes = "Processes"
     case temperature = "Temperature"
+    case health = "Health"
     case storage = "Storage"
     case cleanup = "Cleanup"
     case security = "Security"
@@ -17,6 +18,7 @@ enum Destination: String, CaseIterable, Identifiable {
         case .overview: "square.grid.2x2"
         case .processes: "cpu"
         case .temperature: "thermometer.medium"
+        case .health: "heart"
         case .storage: "internaldrive"
         case .cleanup: "trash"
         case .security: "shield"
@@ -142,6 +144,8 @@ private struct Surroundings: ViewModifier {
             .environment(Engine.shared.library).environment(Engine.shared.heat).environment(Engine.shared.network)
             .environment(Engine.shared.permissions).environment(Engine.shared.guide).environment(Engine.shared.speed).environment(Engine.shared.blocker)
             .environment(Engine.shared.guardian).environment(Engine.shared.talk).environment(Engine.shared.links)
+            .environment(Engine.shared.alerts).environment(Engine.shared.health).environment(Engine.shared.sentinel)
+            .environment(Engine.shared.seeker)
             .environment(\.locale, Fmt.locale).font(Face.text()).modifier(MotionSetting())
             .preferredColorScheme(.dark)
     }
@@ -167,6 +171,7 @@ private struct Shell: View {
                 case .overview: Dashboard()
                 case .processes: ProcessView()
                 case .temperature: TemperatureView()
+                case .health: HealthView()
                 case .storage: StorageView()
                 case .cleanup: CleanupView()
                 case .security: SecurityView()
@@ -215,6 +220,7 @@ private struct Shell: View {
             }
             Spacer()
             activity.padding(.bottom, 4)
+            AlertBell()
             Button {
                 settings.toggle()
             } label: {
@@ -309,7 +315,7 @@ private struct NavItem: View {
     let screen: Destination
     let active: Bool
     let choose: () -> Void
-    static let step: CGFloat = 56
+    static let step: CGFloat = 52
     @State private var hovering = false
     @Environment(\.still) private var still
     var body: some View {

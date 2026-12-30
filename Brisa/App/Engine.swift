@@ -43,6 +43,10 @@ enum MenuValue: String, CaseIterable, Identifiable {
     let guardian = Guardian()
     let talk = Talk()
     let links = Links()
+    let alerts = Alerts()
+    let health = Health()
+    let sentinel = Sentinel()
+    let seeker = Seeker()
 
     private enum Pace { case rest, slow, full }
     private var pace = Pace.rest
@@ -96,6 +100,9 @@ enum MenuValue: String, CaseIterable, Identifiable {
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Engine.shared.follow()
+        Engine.shared.alerts.start()
+        Engine.shared.health.start()
+        Engine.shared.sentinel.start()
         // Opened by macOS together with the session: only the menu bar, without a window in the way.
         let event = NSAppleEventManager.shared().currentAppleEvent
         let session = event?.eventID == AEEventID(kAEOpenApplication)
@@ -189,6 +196,7 @@ struct Preferences: View {
             Capsule().fill(Ink.track).frame(height: 1)
             Toggle("Interface sounds", isOn: $sounds)
             Toggle("Temperature in °F", isOn: $fahrenheit)
+            AlertSettings()
             Capsule().fill(Ink.track).frame(height: 1)
             HStack {
                 Text(permissions.missing ? "Some permissions are missing" : "Permissions").secondaryText()

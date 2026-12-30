@@ -1,11 +1,8 @@
 import XCTest
 
-/// Walks through the screens and keeps a picture of each state. The app runs on a disposable home folder created
-/// here, passed through `BRISA_TEST_HOME`, which only Debug builds accept. Personal folders are never analyzed.
+/// Walks through the screens and keeps a picture of each state.
 @MainActor
-final class CleanupFlowTests: XCTestCase {
-    private let fm = FileManager.default
-
+final class CleanupFlowTests: FlowCase {
     func testScreensWithRealMetrics() throws {
         let home = try temporaryHome()
         let app = launch(home)
@@ -56,23 +53,7 @@ final class CleanupFlowTests: XCTestCase {
             sleep(1)
             capture(app, "05-processes-detail")
         }
-        app.buttons["nav-sparkles"].click()
-        XCTAssertTrue(app.buttons["chat-key-claude"].waitForExistence(timeout: 5), "Without a key the chat asks who answers")
-        sleep(1)
-        capture(app, "44-chat-setup")
-        app.buttons["Other apps"].click()
-        XCTAssertTrue(app.buttons["send-claude"].waitForExistence(timeout: 5))
-        sleep(4)
-        capture(app, "40-assistant")
-        app.buttons["topic-network"].click()
-        sleep(3)
-        capture(app, "41-assistant-network")
-        app.buttons["settings"].click()
-        sleep(1)
-        capture(app, "42-settings")
-        app.typeKey(.escape, modifierFlags: [])
         shrink(app)
-        capture(app, "43-assistant-small")
         app.buttons["nav-network"].click()
         sleep(5)
         capture(app, "06-network-small")
@@ -301,132 +282,6 @@ final class CleanupFlowTests: XCTestCase {
         app.terminate()
     }
 
-    /// The harmless file that every scanner recognizes, inside an app made for the test.
-    func testMalwareScanFindsTheTestFile() throws {
-        let home = try temporaryHome()
-        try seed(home)
-        let app = home.appendingPathComponent("Downloads/Strange.app/Contents/MacOS")
-        try fm.createDirectory(at: app, withIntermediateDirectories: true)
-        // In two parts, so that this source is not taken for the file.
-        let sample = ["X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-", "STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"].joined()
-        try Data(sample.utf8).write(to: app.appendingPathComponent("Strange"))
-        let agents = home.appendingPathComponent("Library/LaunchAgents")
-        try fm.createDirectory(at: agents, withIntermediateDirectories: true)
-        let agent = ["Label": "org.example.updater", "ProgramArguments": ["/usr/bin/true"]] as [String: Any]
-        try PropertyListSerialization.data(fromPropertyList: agent, format: .xml, options: 0)
-            .write(to: agents.appendingPathComponent("org.example.updater.plist"))
-        let brisa = launch(home)
-        brisa.buttons["nav-shield"].click()
-        XCTAssertTrue(brisa.buttons["scan-malware-quick"].waitForExistence(timeout: 5))
-        sleep(2)
-        capture(brisa, "60-security")
-        brisa.buttons["scan-malware-quick"].click()
-        XCTAssertTrue(brisa.buttons["security-done"].waitForExistence(timeout: 60))
-        sleep(2)
-        capture(brisa, "61-security-found")
-        let title = brisa.staticTexts["security-title"]
-        XCTAssertEqual((title.value as? String) ?? title.label, "1 threat found")
-        brisa.buttons["Move EICAR test file to Trash"].click()
-        XCTAssertTrue(brisa.buttons["Cancel"].firstMatch.waitForExistence(timeout: 5))
-        capture(brisa, "62-security-trash")
-        brisa.typeKey(.escape, modifierFlags: [])
-        sleep(1)
-        XCTAssertTrue(fm.fileExists(atPath: app.path + "/Strange"))
-        brisa.buttons["security-done"].click()
-        sleep(1)
-        brisa.terminate()
-    }
-
-    /// Blocking on copies of the files of the system, one click for an assistant, and a chat with a written answer.
-    func testBlockConnectAndChat() throws {
-        let home = try temporaryHome()
-        try "127.0.0.1 localhost\n".write(to: home.appendingPathComponent("hosts"), atomically: true, encoding: .utf8)
-        let settings = home.appendingPathComponent("Library/Application Support/Claude/claude_desktop_config.json")
-        try fm.createDirectory(at: settings.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try fm.createDirectory(at: home.appendingPathComponent(".codex"), withIntermediateDirectories: true)
-        let app = launch(home, chat: true)
-        app.buttons["nav-network"].click()
-        app.buttons["Block"].click()
-        XCTAssertTrue(app.buttons["block-add"].waitForExistence(timeout: 5))
-        for entry in ["https://www.example.com/page", "203.0.113.0/24", "127.0.0.1"] {
-            app.textFields["block-field"].click()
-            app.typeKey("a", modifierFlags: .command)
-            app.typeText(entry + "\r")
-        }
-        let window = app.windows.firstMatch
-        XCTAssertTrue(window.descendants(matching: .any)["block-problem"].firstMatch.waitForExistence(timeout: 5))
-        sleep(1)
-        capture(app, "70-block")
-        app.buttons["block-apply"].click()
-        XCTAssertTrue(app.buttons["block-apply"].waitForNonExistence(timeout: 10))
-        let hosts = try String(contentsOf: home.appendingPathComponent("hosts"), encoding: .utf8)
-        XCTAssertTrue(hosts.contains("0.0.0.0 www.example.com"))
-        XCTAssertTrue(hosts.hasPrefix("127.0.0.1 localhost\n"))
-        app.buttons["Speed test"].click()
-        XCTAssertTrue(app.buttons["start-speed"].waitForExistence(timeout: 5))
-        sleep(1)
-        capture(app, "71-speed-start")
-
-        app.buttons["nav-sparkles"].click()
-        // The parts of a screen move while they arrive, and a click made by a machine is faster than that.
-        XCTAssertTrue(app.buttons["chat-slow"].waitForExistence(timeout: 5))
-        sleep(1)
-        app.buttons["Connect"].firstMatch.click()
-        XCTAssertTrue(app.buttons["connect-claudeApp"].waitForExistence(timeout: 5))
-        app.buttons["connect-claudeApp"].click()
-        XCTAssertTrue(app.buttons["Disconnect Claude app"].waitForExistence(timeout: 5))
-        sleep(1)
-        capture(app, "72-connect")
-        XCTAssertTrue(try String(contentsOf: settings, encoding: .utf8).contains("\"brisa\""))
-        app.buttons["connect-claudeApp"].click()
-        XCTAssertTrue(app.buttons["Connect Claude app"].waitForExistence(timeout: 5))
-        XCTAssertFalse(try String(contentsOf: settings, encoding: .utf8).contains("\"brisa\""))
-
-        app.buttons["Chat"].click()
-        XCTAssertTrue(app.buttons["chat-slow"].waitForExistence(timeout: 5))
-        sleep(1)
-        capture(app, "73-chat")
-        app.buttons["chat-slow"].click()
-        XCTAssertTrue(app.buttons["Find what can go"].waitForExistence(timeout: 20))
-        sleep(1)
-        capture(app, "74-chat-answer")
-        app.buttons["chat-readings"].click()
-        sleep(1)
-        capture(app, "75-chat-readings")
-        app.typeKey(.escape, modifierFlags: [])
-        // Written by hand and sent with Return.
-        let answers = app.buttons.matching(NSPredicate(format: "label == 'Copy the answer'"))
-        XCTAssertEqual(answers.count, 1)
-        window.descendants(matching: .any)["chat-field"].firstMatch.click()
-        app.typeText("And the disk?\r")
-        sleep(4)
-        XCTAssertEqual(answers.count, 2)
-        app.buttons["settings"].click()
-        XCTAssertTrue(app.buttons["review-permissions"].waitForExistence(timeout: 5))
-        app.buttons["review-permissions"].click()
-        XCTAssertTrue(app.buttons["permissions-done"].waitForExistence(timeout: 5))
-        sleep(1)
-        capture(app, "76-permissions")
-        app.buttons["permissions-done"].click()
-        // The newer screens in the smallest window.
-        shrink(app)
-        capture(app, "80-chat-small")
-        app.buttons["Connect"].firstMatch.click()
-        sleep(1)
-        capture(app, "81-connect-small")
-        app.buttons["nav-network"].click()
-        sleep(1)
-        capture(app, "82-speed-small")
-        app.buttons["Block"].click()
-        sleep(1)
-        capture(app, "83-block-small")
-        app.buttons["nav-shield"].click()
-        XCTAssertTrue(app.buttons["scan-malware-quick"].waitForExistence(timeout: 10))
-        sleep(3)
-        capture(app, "84-security-small")
-        app.terminate()
-    }
-
     /// The real System Settings of the test machine: the card stays beside its window and goes away with it.
     func testGuideStaysBesideSystemSettings() throws {
         let (app, settings, tile) = try guide()
@@ -587,111 +442,5 @@ final class CleanupFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["scan-again"].waitForExistence(timeout: 5))
         capture(app, "21-cleanup-error")
         app.terminate()
-    }
-
-    // MARK: Helpers
-
-    /// An empty folder of our own, removed when the test ends.
-    private func temporaryHome() throws -> URL {
-        continueAfterFailure = false
-        guard let real = realpath(fm.temporaryDirectory.path, nil) else { throw CocoaError(.fileNoSuchFile) }
-        defer { free(real) }
-        let home = URL(fileURLWithPath: String(cString: real)).appendingPathComponent("Brisa-" + UUID().uuidString)
-        try fm.createDirectory(at: home, withIntermediateDirectories: false)
-        addTeardownBlock { try? FileManager.default.removeItem(at: home) }
-        return home
-    }
-
-    /// With motion, as most people use it. One test keeps the setting of the machine.
-    private func launch(
-        _ home: URL, sensors: String? = nil, motion: Bool = true, chat: Bool = false
-    ) -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchEnvironment["BRISA_TEST_HOME"] = home.path
-        app.launchEnvironment["BRISA_TEST_SENSORS"] = sensors
-        app.launchEnvironment["BRISA_TEST_MOTION"] = motion ? "1" : nil
-        app.launchEnvironment["BRISA_TEST_CHAT"] = chat ? "1" : nil
-        app.launchArguments = ["-ApplePersistenceIgnoreState", "YES"]
-        app.launch()
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 15))
-        return app
-    }
-
-    /// The label that marks invented values, whatever the kind of element macOS gives it.
-    private func testData(_ app: XCUIApplication) -> XCUIElement {
-        app.windows.firstMatch.descendants(matching: .any)["test-data"].firstMatch
-    }
-
-    private func shrink(_ app: XCUIApplication) {
-        let corner = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
-            .withOffset(CGVector(dx: -1, dy: -1))
-        corner.press(forDuration: 0.3, thenDragTo: corner.withOffset(CGVector(dx: -600, dy: -500)))
-        sleep(1)
-    }
-
-    private func capture(_ app: XCUIApplication, _ name: String) {
-        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
-        shot.name = name
-        shot.lifetime = .keepAlways
-        add(shot)
-    }
-
-    /// The whole screen, for what is outside the window.
-    private func screen(_ name: String) {
-        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        shot.name = name
-        shot.lifetime = .keepAlways
-        add(shot)
-    }
-
-    /// Only the panel, found by its first and last lines.
-    private func panel(_ first: XCUIElement, _ last: XCUIElement, _ name: String) {
-        let top = first.frame.midY - 30
-        cut(CGRect(x: first.frame.minX - 48, y: top, width: 330, height: last.frame.maxY + 16 - top), name)
-    }
-
-    /// One part of the screen.
-    private func cut(_ part: CGRect, _ name: String) {
-        let whole = XCUIScreen.main.screenshot().image
-        guard let picture = whole.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
-        let scale = CGFloat(picture.width) / whole.size.width
-        let area = part.intersection(CGRect(origin: .zero, size: whole.size))
-        guard let cut = picture.cropping(to: area.applying(CGAffineTransform(scaleX: scale, y: scale))) else { return }
-        let shot = XCTAttachment(image: NSImage(cgImage: cut, size: area.size))
-        shot.name = name
-        shot.lifetime = .keepAlways
-        add(shot)
-    }
-
-    /// A few pictures in a row, to see the movement.
-    private func burst(_ app: XCUIApplication, _ name: String, count: Int = 5) {
-        for index in 0..<count { capture(app, "\(name)-\(index)") }
-    }
-
-    private func seed(_ home: URL) throws {
-        func write(_ path: String, _ megabytes: Int, days: Double = 5) throws {
-            let url = home.appendingPathComponent(path)
-            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data(repeating: 0x42, count: megabytes * 1_000_000).write(to: url)
-            try fm.setAttributes(
-                [.modificationDate: Date(timeIntervalSinceNow: -days * 86400)], ofItemAtPath: url.path)
-        }
-        // The second one belongs to an app that the test machines have, to see its name and icon.
-        let caches = [
-            "org.example.browser": [48, 21, 9, 4], "org.mozilla.firefox": [30, 12], "com.example.editor.app": [6, 3],
-            "com.apple.example": [15], "org.brisa.example": [2],
-        ]
-        for (origin, sizes) in caches {
-            for (i, size) in sizes.enumerated() { try write("Library/Caches/\(origin)/data-\(i)", size) }
-        }
-        try write("Downloads/Editor 1.dmg", 64, days: 40)
-        try write("Downloads/Editor 2.pkg", 25, days: 320)
-        try write("Downloads/Meeting recording.mov", 90, days: 400)
-        try write("Downloads/Annual report.pdf", 3, days: 700)
-        try write("Downloads/Certificate.p12", 1, days: 900)
-        try write("Downloads/Project/Sources/data.csv", 8, days: 500)
-        for folder in ["Downloads/Project/.git", "Downloads/Empty folder"] {
-            try fm.createDirectory(at: home.appendingPathComponent(folder), withIntermediateDirectories: true)
-        }
     }
 }
