@@ -12,7 +12,9 @@ if build; then
   BRISA_KEPT=leaving core testScriptsForTheRealFolders 3; sudo rm -rf "/Library/Application Support/Brisa"
   unset BRISA_SCRIPTS
   echo "as the administrator"; sudo swift test --package-path BrisaCore --scratch-path /tmp/rootbuild --filter "ProtectionTests" 2>&1 | grep -E "error:|Limits|Executed" | sort -u | tail -12; sudo rm -rf /tmp/rootbuild
-  tests BrisaTests/SecurityTests BrisaTests/ServiceTests BrisaUITests/SecurityFlowTests
+  mkdir -p ~/.sync; osacompile -s -o ~/.sync/Sync.app -e 'on run' -e 'end run'; open -g ~/.sync/Sync.app; sleep 2
+  export TEST_RUNNER_BRISA_OPEN_APP=$HOME/.sync/Sync.app
+  tests BrisaTests/SecurityTests BrisaTests/ServiceTests BrisaUITests/SecurityFlowTests; pgrep -fl Sync.app || echo "Sync quit"
   grep -E "^(Library|Audit|Live|Limits|Checked|Memory)" out/tests.log | grep -v "fine$" | cut -c1-400
   swift test --package-path BrisaCore 2>&1 | grep -E "error:|Limits|Executed" | tail -5
 else grep -E "error" -A3 out/build.log | grep -v "Intermediates\|clang" | head -60; fi

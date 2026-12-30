@@ -8920,10 +8920,10 @@ index b8330a7..b7a9303 100644
      }
  
 diff --git a/BrisaUITests/SecurityFlowTests.swift b/BrisaUITests/SecurityFlowTests.swift
-index 2df8a6c..72522d5 100644
+index 2df8a6c..8d96331 100644
 --- a/BrisaUITests/SecurityFlowTests.swift
 +++ b/BrisaUITests/SecurityFlowTests.swift
-@@ -2,41 +2,209 @@ import XCTest
+@@ -2,41 +2,195 @@ import XCTest
  
  @MainActor
  final class SecurityFlowTests: FlowCase {
@@ -9083,28 +9083,15 @@ index 2df8a6c..72522d5 100644
 +        brisa.terminate()
 +    }
 +
-+    /// An app that is open: the screen says what will happen to it before the click.
++    /// An app that is open: the screen says what will happen to it before the click. macOS does not let the interface tests open
++    /// a program they made, so whoever runs them gives one: `BRISA_OPEN_APP=/folder/.x/Sync.app`, already open.
 +    func testAnOpenAppIsAnnounced() throws {
++        guard let app = ProcessInfo.processInfo.environment["BRISA_OPEN_APP"] else { throw XCTSkip("Only with an app to ask") }
 +        let home = try temporaryHome()
 +        try furnish(home, threats: false)
-+        let folder = home.appendingPathComponent("Library/.sync")
-+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-+        let app = folder.appendingPathComponent("Sync.app")
-+        let maker = Process()
-+        maker.executableURL = URL(fileURLWithPath: "/usr/bin/osacompile")
-+        maker.arguments = ["-s", "-o", app.path, "-e", "on run", "-e", "end run"]
-+        try maker.run()
-+        maker.waitUntilExit()
-+        guard maker.terminationStatus == 0 else { throw XCTSkip("This machine did not let the test make an app") }
-+        let programs = try fm.contentsOfDirectory(atPath: app.path + "/Contents/MacOS")
-+        let program = app.path + "/Contents/MacOS/" + (programs.first ?? "applet")
++        let program = app + "/Contents/MacOS/" + (try fm.contentsOfDirectory(atPath: app + "/Contents/MacOS").first ?? "applet")
 +        try PropertyListSerialization.data(fromPropertyList: ["Label": "org.example.sync", "Program": program] as [String: Any], format: .xml, options: 0)
 +            .write(to: home.appendingPathComponent("Library/LaunchAgents/org.example.sync.plist"))
-+        let running = Process()
-+        running.executableURL = URL(fileURLWithPath: program)
-+        try running.run()
-+        defer { if running.isRunning { running.terminate() } }
-+        sleep(3)
 +        let brisa = launch(home)
 +        brisa.buttons["nav-shield"].click()
 +        let row = brisa.buttons["case-org.example.sync"].firstMatch
@@ -9117,8 +9104,7 @@ index 2df8a6c..72522d5 100644
 +        XCTAssertTrue(warning.exists)
 +        brisa.buttons["Put org.example.sync in quarantine"].firstMatch.click()
 +        XCTAssertTrue(brisa.buttons["security-undo"].waitForExistence(timeout: 30))
-+        XCTAssertFalse(fm.fileExists(atPath: app.path), "The app goes with what opens it")
-+        XCTAssertFalse(running.isRunning)
++        XCTAssertFalse(fm.fileExists(atPath: app), "The app goes with what opens it")
 +        capture(brisa, "70-security-open-app-moved")
 +        brisa.terminate()
 +    }
