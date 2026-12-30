@@ -95,10 +95,25 @@ index edf9e63..3aa504e 100644
          .onAppear { take() }
          .onChange(of: router.finding) { _, _ in take() }
 diff --git a/Brisa/Features/Assistant/AssistantView.swift b/Brisa/Features/Assistant/AssistantView.swift
-index 9ad4a38..45e4425 100644
+index 9ad4a38..313e683 100644
 --- a/Brisa/Features/Assistant/AssistantView.swift
 +++ b/Brisa/Features/Assistant/AssistantView.swift
-@@ -47,205 +47,195 @@ struct AskButton: View {
+@@ -2,14 +2,6 @@ import BrisaCore
+ import SwiftUI
+ 
+ extension Topic {
+-    var title: String {
+-        switch self {
+-        case .slow: "Slow Mac"
+-        case .heat: "Heat"
+-        case .cleanup: "Cleanup"
+-        case .network: "Connection"
+-        }
+-    }
+     var symbol: String {
+         switch self {
+         case .slow: "cpu"
+@@ -47,205 +39,195 @@ struct AskButton: View {
      }
  }
  
@@ -352,19 +367,19 @@ index 9ad4a38..45e4425 100644
 +                    open = false
 +                    router.assistantPane = .connections
 +                }.buttonStyle(LinkStyle()).accessibilityIdentifier("chat-connections")
++            }
++            FlowRow(spacing: 8) {
++                ForEach(ChatProvider.allCases.filter(talk.ready.contains)) { item in who(item) }
              }
 -            if let sent {
 -                Label("Copied. Paste it in \(sent.rawValue) with ⌘V", systemImage: "checkmark.circle.fill")
 -                    .font(Face.text(12, .medium)).foregroundStyle(Ink.mint).padding(.horizontal, 10).padding(.top, 6)
 -                    .transition(.opacity)
-+            FlowRow(spacing: 8) {
-+                ForEach(ChatProvider.allCases.filter(talk.ready.contains)) { item in who(item) }
-             }
--        }.padding(10).padding(.top, 6).frame(maxWidth: .infinity, alignment: .leading).card()
 +            if let provider = talk.provider {
 +                models(provider)
 +                if let model = talk.model(provider), !model.levels.isEmpty { thinking(provider, model) }
-+            }
+             }
+-        }.padding(10).padding(.top, 6).frame(maxWidth: .infinity, alignment: .leading).card()
 +        }.padding(18).frame(width: 330).foregroundStyle(Ink.text).background(Ink.panel)
      }
  
@@ -1521,7 +1536,7 @@ index e73a2a8..6f3b78a 100644
 +    }
 +}
 diff --git a/Brisa/Services/Assistant.swift b/Brisa/Services/Assistant.swift
-index 14cdd12..8192c85 100644
+index 14cdd12..a73a761 100644
 --- a/Brisa/Services/Assistant.swift
 +++ b/Brisa/Services/Assistant.swift
 @@ -27,6 +27,20 @@ enum Machine {
@@ -1575,7 +1590,7 @@ index 14cdd12..8192c85 100644
          // CPU and traffic are differences between two readings.
          @Sendable func fresh(processes: Bool = false) async {
              for pass in 0..<2 {
-@@ -186,8 +206,11 @@ enum BridgeHost {
+@@ -186,8 +206,13 @@ enum BridgeHost {
          }
          @Sendable func text(_ subjects: [ReadingKind]) async -> String {
              await MainActor.run {
@@ -1583,13 +1598,15 @@ index 14cdd12..8192c85 100644
 -                    .joined(separator: "\n\n")
 +                subjects.map { subject in
 +                    let lines = reader.lines(subject)
-+                    let said = lines.isEmpty ? ["Nothing to report now"] : lines
++                    // Silence is not good news: it only means that there is nothing to read.
++                    let none = subject == .alerts ? "No alert is kept from the last 7 days" : "No reading available now"
++                    let said = lines.isEmpty ? [none] : lines
 +                    return "\(subject.rawValue)\n" + said.map { "- " + $0 }.joined(separator: "\n")
 +                }.joined(separator: "\n\n")
              }
          }
          let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1"
-@@ -219,6 +242,17 @@ enum BridgeHost {
+@@ -219,6 +244,17 @@ enum BridgeHost {
                      await heat.update()
                      return await text([.temperature])
                  },
@@ -1607,7 +1624,7 @@ index 14cdd12..8192c85 100644
                  .init(
                      "network", title: "Network",
                      about: "How this Mac is connected, the Wi-Fi signal and whether a VPN is on. Without addresses."
-@@ -235,6 +269,10 @@ enum BridgeHost {
+@@ -235,6 +271,10 @@ enum BridgeHost {
                      await guardian.readShields()
                      return await text([.security])
                  },
@@ -1759,7 +1776,7 @@ index 886f173..c2978cb 100644
 +    }
 +}
 diff --git a/Brisa/Services/Talk.swift b/Brisa/Services/Talk.swift
-index 68afc07..277aaed 100644
+index 68afc07..12aa7b5 100644
 --- a/Brisa/Services/Talk.swift
 +++ b/Brisa/Services/Talk.swift
 @@ -48,20 +48,26 @@ struct Vault: Sendable {
@@ -1965,8 +1982,8 @@ index 68afc07..277aaed 100644
      }
  
 +    /// Takes the key out of the Keychain, or leaves the plan alone. When it was answering, another one that is ready takes
-+    /// its place.
-+    func forget(_ item: ChatProvider) {
++    /// its place, but only after a click of the person: a question never goes to a company that was not expected.
++    func forget(_ item: ChatProvider, next: Bool = true) {
 +        if item.usesKey {
 +            _ = vault.write(item.rawValue, nil)
 +            store?.removeObject(forKey: "chatKey-" + item.rawValue)
@@ -1978,7 +1995,7 @@ index 68afc07..277aaed 100644
 +        guard provider == item else { return }
 +        provider = nil
 +        store?.removeObject(forKey: Setup.provider)
-+        if let other = ChatProvider.allCases.first(where: ready.contains) { use(other) }
++        if next, let other = ChatProvider.allCases.first(where: ready.contains) { use(other) }
 +    }
 +
 +    // MARK: Models
@@ -2114,17 +2131,17 @@ index 68afc07..277aaed 100644
 +        problem = words
 +        giveBack()
 +        if current.messages.isEmpty { history.delete(id) } else { history.save(current) }
++    }
++
++    /// A question without an answer goes back to the field, so that nothing has to be typed again.
++    private func giveBack() {
++        if let question = current.takeBack(), draft.isEmpty { draft = question }
      }
  
 -    private func answer(_ provider: ChatProvider, _ instructions: String, _ messages: [ChatMessage]) async throws -> String {
 -        if scripted {
 -            try? await Task.sleep(for: .seconds(1))
 -            return "This answer was written for a test. A real one comes from your own account, with the readings of this moment.\n[[processes]]\n[[cleanup]]\n[[speed]]"
-+    /// A question without an answer goes back to the field, so that nothing has to be typed again.
-+    private func giveBack() {
-+        if let question = current.takeBack(), draft.isEmpty { draft = question }
-+    }
-+
 +    private func explain(_ error: Error, _ provider: ChatProvider) -> String? {
 +        if error is CancellationError { return nil }
 +        guard let failure = error as? Chat.Failure else { return "The question did not go. Try again." }
@@ -2152,8 +2169,9 @@ index 68afc07..277aaed 100644
 +        let author = ChatAuthor(provider, model: model?.id ?? "", name: model?.short(provider) ?? "")
          guard provider == .plan else {
              guard let key = vault.read(provider.rawValue) else {
-                 forget(provider)
+-                forget(provider)
 -                throw Chat.Failure("The key is no longer in the Keychain. Add it again.")
++                forget(provider, next: false)
 +                throw Chat.Failure("The key is no longer in the Keychain. Add it again in Connections.")
              }
 -            if chosen[provider] == nil { await loadModels() }
@@ -2188,8 +2206,12 @@ index 68afc07..277aaed 100644
 +            }
 +            return (try Chat.codexAnswer(result.out, errors: result.error), author)
 +        }
-+    }
-+
+     }
+ 
+-    func stop() { work?.cancel() }
+-    func clear() {
+-        work?.cancel()
+-        messages = []
 +    func stop() { works[current.id]?.cancel() }
 +
 +    // MARK: Other conversations
@@ -2208,12 +2230,8 @@ index 68afc07..277aaed 100644
 +        guard let found else { return }
 +        show(found)
 +        if waiting[id] == nil { giveBack() }
-     }
- 
--    func stop() { work?.cancel() }
--    func clear() {
--        work?.cancel()
--        messages = []
++    }
++
 +    private func show(_ item: Conversation) {
 +        drafts[current.id] = draft
 +        current = item
@@ -3306,10 +3324,10 @@ index b8330a7..020dfe8 100644
  
      /// The choice of what goes belongs to the conversation, not to the screen.
 diff --git a/BrisaTests/TalkTests.swift b/BrisaTests/TalkTests.swift
-index d325a7e..faa66c0 100644
+index d325a7e..70bd738 100644
 --- a/BrisaTests/TalkTests.swift
 +++ b/BrisaTests/TalkTests.swift
-@@ -1,4 +1,397 @@
+@@ -1,4 +1,411 @@
 +import BrisaCore
  import XCTest
  
@@ -3435,6 +3453,20 @@ index d325a7e..faa66c0 100644
 +        talk.use(.openai)
 +        _ = await talk.connect(.claude, key: "other")
 +        XCTAssertEqual(talk.provider, .openai)
++    }
++
++    /// As when the key is taken out with Keychain Access. The other company does not receive the question by surprise.
++    func testAMissingKeyDoesNotSendTheQuestionToSomebodyElse() async throws {
++        let desk = Desk()
++        let talk = await connected(nil, desk)
++        _ = vault.write("Claude", nil)
++        try await ask(talk, "Hot?")
++        XCTAssertNil(talk.provider)
++        XCTAssertTrue(talk.silent)
++        XCTAssertEqual(talk.draft, "Hot?")
++        XCTAssertTrue(talk.problem?.contains("no longer in the Keychain") == true, talk.problem ?? "")
++        let last = await desk.last
++        XCTAssertNil(last, "Nothing was asked")
 +    }
 +
 +    // MARK: History
