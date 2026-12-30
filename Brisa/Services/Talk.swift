@@ -124,7 +124,9 @@ struct Vault: Sendable {
         }
         let without = Set(store?.stringArray(forKey: "chatWithout") ?? [])
         subjects = Set(ReadingKind.allCases.filter { !without.contains($0.rawValue) })
-        if script { rehearse() }
+        #if DEBUG
+            if script { rehearse() }
+        #endif
     }
 
     var messages: [ChatMessage] { current.messages }

@@ -363,7 +363,7 @@ final class TalkTests: XCTestCase {
             monitor: Monitor(), heat: HeatMonitor(), network: NetworkMonitor(), health: { ["Battery: 91% of its first capacity"] },
             alerts: { [note] })
         let text = reader.text([.alerts])
-        XCTAssertTrue(text.contains("threat, urgent: … is dangerous"), text)
+        XCTAssertTrue(text.contains("threat, urgent: A threat was found"), text)
         XCTAssertFalse(text.contains("invoice"))
         XCTAssertTrue(reader.text([.health]).contains("- Battery: 91%"))
         XCTAssertFalse(text.contains("/Users/"))
@@ -371,7 +371,7 @@ final class TalkTests: XCTestCase {
         // The same readings for another app, with the question before them.
         let whole = reader.text([.machine, .alerts], question: "Hot?")
         XCTAssertTrue(whole.hasPrefix("Hot?\n"))
-        XCTAssertTrue(whole.contains("## This Mac") && whole.contains("… is dangerous"))
+        XCTAssertTrue(whole.contains("## This Mac") && whole.contains("A threat was found"))
     }
 
     func testTheBridgeOffersOnlyToolsThatRead() async throws {
