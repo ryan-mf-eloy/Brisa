@@ -187,19 +187,22 @@ final class TalkTests: XCTestCase {
         XCTAssertNil(talk.proofs[.openai])
     }
 
-    /// Brisa opens itself as an assistant does, and reads what it offers.
+    /// Brisa is opened as an assistant does, and says what it offers. These tests run beside the app, not inside it.
     func testTheWayOfTheAssistantsAnswers() async throws {
-        let links = Links(home: folder.path)
+        let app = Bundle(for: TalkTests.self).bundleURL.deletingLastPathComponent().appendingPathComponent("Brisa.app/Contents/MacOS/Brisa").path
+        guard FileManager.default.isExecutableFile(atPath: app) else { throw XCTSkip("The app is not beside the tests") }
+        let links = Links(home: folder.path, program: app)
         await links.check()
         XCTAssertNil(links.proof, "Nothing is connected")
         await links.set(.claudeApp, true)
         XCTAssertNil(links.problem)
         await links.check()
         XCTAssertNotNil(links.proof)
-        if links.proof?.problem != nil {
-            let answer = await Command.run(links.program, ["mcp"], input: Bridge.hello, environment: Command.plain)
-            XCTFail("\(answer.status) “\(answer.out.suffix(300))” “\(answer.error.suffix(900))”")
-        }
+        XCTAssertNil(links.proof?.problem)
+        // The same program also asks macOS about the permissions, one line for each, and ends.
+        let answer = await Command.run(app, [Consent.word], environment: Command.plain)
+        XCTAssertEqual(answer.status, 0)
+        XCTAssertEqual(answer.out.split(separator: "\n").count, 5, answer.out)
         // A copy that is gone, as after the app is moved.
         let gone = Links(home: folder.path, program: "/bin/echo")
         await gone.set(.claudeApp, true)
