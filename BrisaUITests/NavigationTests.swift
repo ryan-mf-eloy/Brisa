@@ -63,7 +63,14 @@ final class NavigationTests: FlowCase {
         shrink(app)
         check(46)
         capture(app, "c1-tabs-small")
+        // Brisa opens again with the pointer already over a tab, as after a click on it. The sizes settle at that moment.
+        app.buttons["nav-trash"].click()
         app.terminate()
+        let again = launch(try temporaryHome())
+        XCTAssertTrue(again.staticTexts["metrics-heading"].waitForExistence(timeout: 10))
+        again.buttons["nav-shield"].hover()
+        sleep(1)
+        again.terminate()
     }
 
     /// A permission that waits for Brisa to open again, and one that was given to another build, are not a refusal.

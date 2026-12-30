@@ -10,6 +10,10 @@ struct Sidebar: View {
     @Environment(\.still) private var still
     @State private var settings = false
     @State private var pointed: Destination?
+    /// The last tab under the pointer. The light goes out where it was.
+    @State private var spot = Destination.overview
+    /// It slides only from another tab, and lights up in place when it comes from outside.
+    @State private var slides = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -26,10 +30,9 @@ struct Sidebar: View {
 
     private func tabs(_ size: TabSize) -> some View {
         ZStack(alignment: .top) {
-            if let pointed, pointed != router.current {
-                shape(size, Ink.text.opacity(0.045)).offset(y: CGFloat(pointed.place) * size.step)
-                    .animation(still ? nil : Motion.touch, value: pointed).transition(.opacity)
-            }
+            shape(size, Ink.text.opacity(0.045)).opacity(pointed == nil || pointed == router.current ? 0 : 1)
+                .animation(still ? nil : Motion.touch, value: pointed == nil)
+                .offset(y: CGFloat(spot.place) * size.step).animation(still || !slides ? nil : Motion.touch, value: spot)
             // The same shape, each time a little later: together they stretch on the way and are one when they arrive.
             ForEach(0..<4, id: \.self) { late in
                 shape(size, Ink.track).offset(y: CGFloat(router.current.place) * size.step)
@@ -39,11 +42,17 @@ struct Sidebar: View {
                 ForEach(Destination.allCases) { screen in
                     NavTab(screen: screen, size: size, active: router.current == screen, pointed: pointed == screen) { router.go(screen) }
                         .onHover { inside in
-                            if inside { pointed = screen } else if pointed == screen { pointed = nil }
+                            if inside {
+                                slides = pointed != nil
+                                spot = screen
+                                pointed = screen
+                            } else if pointed == screen {
+                                pointed = nil
+                            }
                         }
                 }
             }
-        }.frame(maxWidth: .infinity, alignment: .top).animation(still ? nil : Motion.touch, value: pointed == nil)
+        }.frame(maxWidth: .infinity, alignment: .top)
     }
 
     private func shape(_ size: TabSize, _ color: Color) -> some View {
@@ -101,13 +110,13 @@ struct TabSize: Equatable {
     var gap: CGFloat { between(2, 8) }
 }
 
-/// A symbol with its name. The whole tab answers to the pointer.
+/// A symbol with its name. The whole tab answers to the pointer. Only what is behind it moves: the size of both follows the
+/// window, and a size that changes inside an animation needs Metal, also when the pointer is already here as Brisa opens.
 private struct NavTab: View {
     let screen: Destination
     let size: TabSize
     let active, pointed: Bool
     let choose: () -> Void
-    @Environment(\.still) private var still
 
     var body: some View {
         Button(action: choose) {
@@ -116,11 +125,10 @@ private struct NavTab: View {
                     .foregroundStyle(active ? Ink.pink : pointed ? Ink.text : Ink.muted)
                     .frame(height: size.icon + 4)
                 Text(screen.rawValue).font(Face.text(size.text, active ? .bold : .medium)).lineLimit(1).fixedSize()
-                    .foregroundStyle(active || pointed ? Ink.text : Ink.muted).steady()
-            }.frame(width: 96, height: size.step - size.gap).contentShape(Rectangle())
+                    .foregroundStyle(active || pointed ? Ink.text : Ink.muted)
+            }.frame(width: 96, height: size.step - size.gap).contentShape(Rectangle()).steady()
         }
         .buttonStyle(TabPress()).frame(height: size.step, alignment: .top)
-        .animation(still ? nil : Motion.touch, value: pointed)
         .help("\(screen.rawValue) (⌘\(screen.place + 1))").accessibilityLabel(screen.rawValue)
         .accessibilityIdentifier("nav-" + screen.symbol)
         .accessibilityAddTraits(active ? .isSelected : [])
