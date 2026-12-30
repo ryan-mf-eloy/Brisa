@@ -1726,10 +1726,10 @@ index edb8ca6..8446e7b 100644
 -}
 diff --git a/BrisaCore/Tests/BrisaCoreTests/BlockPlanTests.swift b/BrisaCore/Tests/BrisaCoreTests/BlockPlanTests.swift
 new file mode 100644
-index 0000000..87389d0
+index 0000000..e4c436e
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/BlockPlanTests.swift
-@@ -0,0 +1,787 @@
+@@ -0,0 +1,785 @@
 +import XCTest
 +
 +@testable import BrisaCore
@@ -1765,12 +1765,9 @@ index 0000000..87389d0
 +        try f.fm.createDirectory(atPath: home + "/bin", withIntermediateDirectories: true)
 +        try write(Self.tools.replacingOccurrences(of: "HOME", with: home), "bin/tool")
 +        try f.fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: home + "/bin/tool")
-+        for name in ["scutil", "networksetup", "pfctl", "launchctl", "dscacheutil", "killall", "nettop", "sysctl", "install", "date"] {
++        for name in ["scutil", "networksetup", "pfctl", "launchctl", "dscacheutil", "killall", "nettop", "sysctl", "install", "date", "sleep"] {
 +            try f.fm.createSymbolicLink(atPath: home + "/bin/" + name, withDestinationPath: "tool")
 +        }
-+        // Nobody waits in a test.
-+        let rest = ["/usr/bin/true", "/bin/true"].first(where: f.fm.isExecutableFile) ?? "/usr/bin/true"
-+        try f.fm.createSymbolicLink(atPath: home + "/bin/sleep", withDestinationPath: rest)
 +        try write(services ?? Self.networks, "prefs.json")
 +        try write("##\n127.0.0.1\tlocalhost\n10.0.0.5 printer # mine", "hosts")
 +        return BlockPlan(
@@ -2450,6 +2447,7 @@ index 0000000..87389d0
 +        elif me == "date":
 +            print(open(home + "/now").read().strip() if os.path.exists(home + "/now") else int(time.time()))
 +        elif me == "sysctl": print("SESSION")
++        elif me == "sleep": time.sleep(0.01 if args[0] == "1" else float(args[0]))
 +        elif me == "nettop":
 +            if os.path.exists(home + "/open"): print(open(home + "/open").read())
 +        elif me == "networksetup":
