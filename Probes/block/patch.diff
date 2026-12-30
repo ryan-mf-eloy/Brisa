@@ -21,7 +21,7 @@ index 74eee08..fe33cb7 100644
          let event = NSAppleEventManager.shared().currentAppleEvent
          let session = event?.eventID == AEEventID(kAEOpenApplication)
 diff --git a/Brisa/Features/Network/BlockView.swift b/Brisa/Features/Network/BlockView.swift
-index 7b329d1..4ce3939 100644
+index 7b329d1..e7d1002 100644
 --- a/Brisa/Features/Network/BlockView.swift
 +++ b/Brisa/Features/Network/BlockView.swift
 @@ -1,12 +1,15 @@
@@ -158,10 +158,10 @@ index 7b329d1..4ce3939 100644
 -                LazyVStack(spacing: 2) {
 -                    ForEach(all, id: \.self) { row($0, site: title == "Sites", now: current.contains($0), next: wanted.contains($0)) }
 +                if entries.count > 1 {
-+                    Button("Unblock all") { unblock(entries) }.buttonStyle(LinkStyle()).disabled(blocker.busy)
++                    Button("Unblock all") { unblock(entries) }.buttonStyle(ActionStyle(quiet: true)).disabled(blocker.busy)
                  }
 -            }
-+            }.padding(.horizontal, 10).frame(height: 22)
++            }.padding(.leading, 10).frame(height: 26)
 +            ScrollView {
 +                LazyVStack(spacing: 2) { ForEach(entries, id: \.self) { BlockRow(entry: $0, unblock: { unblock([$0]) }) } }
 +            }.scrollBounceBehavior(.basedOnSize)
@@ -225,25 +225,26 @@ index 7b329d1..4ce3939 100644
 -                Image(systemName: next ? "xmark" : "arrow.uturn.backward").font(.system(size: 11, weight: .bold))
 -                    .foregroundStyle(Ink.muted).frame(width: 26, height: 26).contentShape(Rectangle())
 -            }.buttonStyle(.plain).accessibilityLabel(next ? "Unblock \(entry)" : "Keep \(entry) blocked")
+-        }.padding(.horizontal, 10).frame(height: 42).rowSurface().accessibilityElement(children: .contain)
 +            Text(state.word).secondaryText(12).lineLimit(1).fixedSize().accessibilityIdentifier("block-state-" + entry)
-+            Button("Unblock") { unblock(entry) }.buttonStyle(LinkStyle()).disabled(blocker.busy)
++            Button("Unblock") { unblock(entry) }.buttonStyle(ActionStyle(quiet: true)).disabled(blocker.busy)
 +                .accessibilityLabel("Unblock " + entry)
-         }.padding(.horizontal, 10).frame(height: 42).rowSurface().accessibilityElement(children: .contain)
-     }
- 
--    private var footer: some View {
++        }.padding(.leading, 10).frame(height: 42).rowSurface().accessibilityElement(children: .contain)
++    }
++
 +    static func until(_ end: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
 +        let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? end
 +        if end == midnight { return "Until tomorrow" }
 +        let time = String(Fmt.time(end).prefix(5))
 +        return end < midnight ? "Until " + time : "Until " + time + ", " + Fmt.date(end)
-+    }
+     }
 +}
 +
 +/// One line with the result of the test and the one thing to do, if there is one.
 +private struct BlockTruth: View {
 +    @Environment(Blocker.self) private var blocker
-+
+ 
+-    private var footer: some View {
 +    var body: some View {
 +        let advice = blocker.report?.advice
          HStack(spacing: 14) {
@@ -2223,10 +2224,11 @@ index a129600..e93472c 100644
  
      func testConnectorKeepsTheRestOfTheFile() throws {
 diff --git a/BrisaTests/BlockTests.swift b/BrisaTests/BlockTests.swift
-index 20fbd28..8cb42dd 100644
+index 20fbd28..47cce89 100644
 --- a/BrisaTests/BlockTests.swift
 +++ b/BrisaTests/BlockTests.swift
-@@ -1,4 +1,160 @@
+@@ -1,4 +1,213 @@
++import AppKit
 +import BrisaCore
  import XCTest
  
@@ -2371,6 +2373,58 @@ index 20fbd28..8cb42dd 100644
 +        XCTAssertEqual(BlockReport(BlockList(sites: ["example.com"]), facts).states["example.com"], .open)
 +    }
 +
++    /// The whole way of the app on a disposable machine, where the administrator says yes without a window: Safari open with
++    /// the site, the block, what is said about Safari, Safari again and everything out.
++    func testTheWholeWayWithSafariOpen() async throws {
++        guard ProcessInfo.processInfo.environment["BRISA_REAL"] != nil else { throw XCTSkip("Only in the validation") }
++        let hosts = try String(contentsOfFile: "/etc/hosts", encoding: .utf8)
++        func open(_ address: String) async throws {
++            _ = await Command.run("/usr/bin/open", ["-a", "Safari", address])
++            try await Task.sleep(for: .seconds(14))
++        }
++        func picture(_ name: String) async {
++            let file = home + "/" + name + ".png"
++            _ = await Command.run("/usr/sbin/screencapture", ["-x", file])
++            guard let image = NSImage(contentsOfFile: file) else { return }
++            let shot = XCTAttachment(image: image)
++            shot.name = name
++            shot.lifetime = .keepAlways
++            add(shot)
++        }
++        try await open("https://www.youtube.com/")
++        await picture("block-safari-before")
++        let blocker = Blocker(store: store)
++        let began = Date()
++        let done = await blocker.block("youtube.com")
++        print("BLOCK took \(Date().timeIntervalSince(began)) s:", blocker.problem ?? "no problem", blocker.report?.advice?.title ?? "no advice")
++        XCTAssertTrue(done)
++        XCTAssertNil(blocker.problem)
++        XCTAssertEqual(blocker.report?.states["youtube.com"], .blocked)
++        // Whether Safari still has something depends on how it was connected. If it does, the way out has to work.
++        if let advice = blocker.report?.advice {
++            XCTAssertEqual(advice.button, "Reopen Safari")
++            guard case .reopen(let browsers) = advice.action else { return XCTFail("\(advice)") }
++            let first = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Safari").first?.processIdentifier
++            await blocker.reopen(browsers)
++            XCTAssertNil(blocker.problem)
++            XCTAssertNil(blocker.report?.advice)
++            let second = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Safari").first?.processIdentifier
++            XCTAssertNotNil(second)
++            XCTAssertNotEqual(first, second)
++        }
++        try await open("https://www.youtube.com/feed/trending")
++        await picture("block-safari-after")
++        let again = Date()
++        await blocker.check()
++        print("CHECK took \(Date().timeIntervalSince(again)) s")
++        XCTAssertEqual(blocker.report?.holds, true)
++        await blocker.unblock(["youtube.com"])
++        XCTAssertNil(blocker.problem)
++        XCTAssertEqual(try String(contentsOfFile: "/etc/hosts", encoding: .utf8), hosts)
++        XCTAssertFalse(FileManager.default.fileExists(atPath: BlockPlan.system.folder))
++        _ = await Command.run("/usr/bin/osascript", ["-e", "quit app \"Safari\""])
++    }
++
 +    /// The validation blocks a site and an address on a disposable machine and then asks the app what it sees.
 +    func testTheRealTestSeesTheRealBlock() async throws {
 +        guard ProcessInfo.processInfo.environment["BRISA_BLOCKED"] != nil else { throw XCTSkip("Only in the validation") }
@@ -2439,10 +2493,10 @@ index b8330a7..0519c1c 100644
  
      private func wait(_ done: () -> Bool) async throws {
 diff --git a/BrisaUITests/BlockFlowTests.swift b/BrisaUITests/BlockFlowTests.swift
-index 44dca86..112a9c4 100644
+index 44dca86..1592135 100644
 --- a/BrisaUITests/BlockFlowTests.swift
 +++ b/BrisaUITests/BlockFlowTests.swift
-@@ -2,37 +2,100 @@ import XCTest
+@@ -2,37 +2,102 @@ import XCTest
  
  @MainActor
  final class BlockFlowTests: FlowCase {
@@ -2530,6 +2584,8 @@ index 44dca86..112a9c4 100644
 +        let app = launch(home)
 +        app.buttons["nav-network"].click()
 +        app.buttons["Block"].firstMatch.click()
++        XCTAssertTrue(app.buttons["block-add"].waitForExistence(timeout: 5))
++        sleep(1)
 +        type("youtube.com, example.com", in: app)
 +        XCTAssertTrue(truth(app, "Nothing gets through"))
 +        func invent(_ text: String) throws {
