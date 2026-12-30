@@ -149,7 +149,7 @@ final class ServiceTests: XCTestCase {
         try f.fm.createSymbolicLink(atPath: f.home + "/shortcut", withDestinationPath: f.folder + "/Tools")
         let guardian = Guardian(home: f.home)
         await guardian.prepare()
-        XCTAssertEqual(guardian.openers.count, 0)
+        XCTAssertEqual(guardian.startup.residents.count, 0)
         guardian.check([f.home + "/shortcut"])
         try await wait { !guardian.busy }
         XCTAssertEqual(guardian.findings.map(\.name), ["Plain"])
@@ -162,11 +162,11 @@ final class ServiceTests: XCTestCase {
             .write(toFile: agents + "/org.test.agent.plist", atomically: true)
         guardian.quick()
         try await wait { !guardian.busy }
-        XCTAssertEqual(guardian.openers.map(\.opener.label), ["org.test.agent"])
+        XCTAssertEqual(guardian.startup.residents.map(\.name), ["org.test.agent"])
         let agent = try XCTUnwrap(guardian.findings.first { $0.name == "org.test.agent" })
         XCTAssertEqual(guardian.last?.found, 1)
         guardian.remove(agent)
-        try await wait { guardian.findings.isEmpty && guardian.openers.isEmpty }
+        try await wait { guardian.findings.isEmpty && guardian.startup.residents.isEmpty }
         XCTAssertEqual(guardian.last?.found, 0, "What was solved is no longer said")
     }
 
