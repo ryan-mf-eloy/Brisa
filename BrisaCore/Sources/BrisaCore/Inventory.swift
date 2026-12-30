@@ -361,7 +361,8 @@ public enum CleanupPolicy {
             guard parts.count >= 3 else { return .account }
             guard open.contains(parts[1]) else { return Leftovers.care(parts) }
             let owner = parts[2]
-            if owner.hasPrefix("org.brisa.") { return .brisa }
+            // The quarantine, what the person trusts and the record of health are in the second one.
+            if owner.hasPrefix("org.brisa.") || (owner == "brisa" && parts[1] == "application support") { return .brisa }
             switch parts[1] {
             case "caches":
                 if kind == .directory && !empty { return .folder }

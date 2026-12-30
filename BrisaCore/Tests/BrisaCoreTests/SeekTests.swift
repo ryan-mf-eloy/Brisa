@@ -249,7 +249,7 @@ final class SeekTests: XCTestCase {
         for path in [
             "Library/Keychains/target.db", "Library/Mail/target.mbox", "Library/Preferences/com.apple.target.plist",
             "Library/Application Support/com.apple.target/a", "Library/Mobile Documents/target.txt",
-            "Library/CloudStorage/Drive/target.txt", "Library/Caches/org.brisa.target/target", "../outside target.txt",
+            "Library/CloudStorage/Drive/target.txt", "Library/Caches/org.brisa.target/target", "Library/Application Support/Brisa/target.json", "../outside target.txt",
         ] { try make(path) }
         defer { try? f.fm.removeItem(atPath: (f.home as NSString).deletingLastPathComponent + "/outside target.txt") }
         try make("Documents/target.txt")
@@ -261,7 +261,8 @@ final class SeekTests: XCTestCase {
             (library + "/Preferences/com.apple.target.plist", .account),
             (library + "/Application Support/com.apple.target", .account),
             (library + "/Mobile Documents/target.txt", .cloud), (library + "/CloudStorage/Drive/target.txt", .cloud),
-            (library + "/Caches/org.brisa.target", .brisa), (f.home + "/target link", .link),
+            (library + "/Caches/org.brisa.target", .brisa), (library + "/Application Support/Brisa/target.json", .brisa),
+            (f.home + "/target link", .link),
             ((f.home as NSString).deletingLastPathComponent + "/outside target.txt", .system),
         ]
         await hunter.add(expected.map { Sighting($0.0) } + [Sighting(f.home + "/Documents/target.txt")], turn: turn)

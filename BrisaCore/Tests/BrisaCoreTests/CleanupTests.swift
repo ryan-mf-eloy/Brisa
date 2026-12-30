@@ -106,7 +106,7 @@ final class CleanupTests: XCTestCase {
     /// Whatever the person asks, these stay: the account, other users, macOS and Brisa.
     func testWhatWouldDamageTheMacOrTheAccountStays() async throws {
         let library = f.home + "/Library"
-        for path in ["Keychains", "Mail/V10", "Preferences", "Containers/a", "Application Support/com.apple.TCC", "Caches/org.brisa.app"] {
+        for path in ["Keychains", "Mail/V10", "Preferences", "Containers/a", "Application Support/com.apple.TCC", "Caches/org.brisa.app", "Application Support/Brisa/Security"] {
             try f.fm.createDirectory(atPath: library + "/" + path, withIntermediateDirectories: true)
             f.fm.createFile(atPath: library + "/" + path + "/item", contents: nil)
         }
@@ -116,7 +116,7 @@ final class CleanupTests: XCTestCase {
         }
         let (index, _, _) = try await scan([f.home])
         let items = try await index.candidates(Query(), limit: 100).items
-        XCTAssertEqual(items.filter { $0.name == "item" }.count, 6)
+        XCTAssertEqual(items.filter { $0.name == "item" }.count, 7)
         XCTAssertTrue(items.filter { $0.name == "item" }.allSatisfy { !$0.canSelect && $0.care.blocks })
         XCTAssertEqual(items.filter { $0.name == "free" && $0.canSelect }.count, 3)
         XCTAssertEqual(items.first { $0.path.contains("Application Support/Editor") }?.care, .support)
