@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Proves Block on the real files, network and browsers of a disposable Mac.
 
-    Tools/check_block.py FOLDER
+    Tools/check_block.py FOLDER [locations]
 
-FOLDER has the scripts written by `BlockPlanTests.testScriptsForTheSystem`: apply.sh, remove.sh, first.sh and timed.sh.
+FOLDER has the scripts written by `BlockPlanTests.testScriptsForTheSystem`: apply.sh, remove.sh, first.sh, timed.sh and
+long.sh. With "locations", only the part about two locations of the network runs.
 They run with sudo and change the machine, so this program refuses to start outside a test machine. It speaks with the
 browsers through their own drivers, which the test machines have, and needs nothing else.
 """
@@ -126,6 +127,95 @@ def same(before, tag):
     for key in before: expect("%s: %s as before" % (tag, key), before[key] == after[key], "" if before[key] == after[key] else "%s -> %s" % (str(before[key])[-300:], str(after[key])[-300:]))
 
 
+def networks():
+    with open(PREFERENCES, "rb") as file: return plistlib.load(file)["NetworkServices"]
+
+
+def locations(script, timed):
+    """Two locations with the same names, one with an automatic proxy of its own, wherever the Mac is and goes."""
+    print("== Two locations", flush=True)
+    folder, own = "/Library/PrivilegedHelperTools/org.brisa.blocker", "http://127.0.0.1:9/corp.pac"
+    home, work, first = run("networksetup -getcurrentlocation"), "Brisa test", networks()
+
+    def go(place):
+        if run("networksetup -getcurrentlocation") != place: run("sudo networksetup -switchtolocation '%s'" % place, True)
+        time.sleep(4)
+
+    def ours(which):
+        """How many networks at home, or in the other location, have the file of Brisa."""
+        found = [v for k, v in networks().items() if (k in first) == (which == home)]
+        return sum(v.get("Proxies", {}).get("ProxyAutoConfigURLString", "").startswith("data:") for v in found), len(found)
+
+    def back(tag):
+        time.sleep(1)
+        now = networks()
+        expect("%s: every network as before" % tag, now == before, "" if now == before else {k: v.get("Proxies") for k, v in now.items()})
+        expect("%s: nothing left" % tag, not os.path.exists(folder))
+
+    try:
+        run("sudo networksetup -createlocation '%s' populate" % work, True)
+        go(work)
+        name = run("networksetup -listallnetworkservices").split("\n")[1]
+        # One more at work, without any setting of proxies, so that there is something to write there too.
+        run("sudo networksetup -createnetworkservice 'Second' '%s'" % name)
+        second = next(k for k, v in networks().items() if v.get("UserDefinedName") == "Second")
+        run("printf 'remove /NetworkServices/%s/Proxies\ncommit\napply\n' | sudo scutil --prefs" % second)
+        run("sudo networksetup -setautoproxyurl '%s' %s" % (name, own), True)
+        before = networks()
+        expect("a network without any setting of proxies", "Proxies" not in before[second], before[second].get("Proxies"))
+        expect("the same name in both", sum(v.get("UserDefinedName") == name for v in before.values()) == 2, name)
+        mine = next(k for k, v in before.items() if v.get("Proxies", {}).get("ProxyAutoConfigURLString") == own)
+        kept = lambda: networks()[mine].get("Proxies") == before[mine].get("Proxies")
+        for kind in ("apply", "long"):
+            for here, there in ((work, work), (home, work), (work, home)):
+                tag = "%s, %s to %s" % (kind, here, there)
+                go(here); text = script(kind)
+                expect("%s: the proxy of the other location is not touched" % tag, kept() and "refused" not in text, text)
+                count, total = ours(home)
+                expect("%s: home has the file%s" % (tag, "" if kind == "apply" or here == home else " only when the Mac is there"),
+                       count == (total if kind == "apply" or here == home else 0), count)
+                if there != here:
+                    go(there)
+                    for _ in range(20):
+                        if ours(there)[0]: break
+                        time.sleep(1)
+                    expect("%s: the location it went to has the file" % tag, ours(there)[0] > 0 and kept(), ours(there))
+                    # The item follows the file it writes. It has to stop by itself.
+                    runs = lambda: run("launchctl print system/org.brisa.blocker | sed -n 's/^.runs = //p'")
+                    time.sleep(15); count = runs(); time.sleep(25)
+                    expect("%s: the item does not call itself" % tag, count == runs(), "%s, %s" % (count, runs()))
+                script("remove"); back(tag)
+
+        go(home); timed()
+        go(work)
+        for _ in range(40):
+            if not os.path.exists(folder): break
+            time.sleep(4)
+        back("over in the other location")
+
+        # macOS says yes and does nothing.
+        script("apply"); during = networks()
+        run("sudo chflags uchg " + PREFERENCES)
+        text = script("remove")
+        expect("refused: it is said", "settings back" in text, text)
+        expect("refused: nothing is forgotten", networks() == during and os.path.exists(folder + "/networks"))
+        run("sudo chflags nouchg " + PREFERENCES)
+        run("sudo launchctl kickstart system/org.brisa.blocker")
+        for _ in range(20):
+            if not os.path.exists(folder): break
+            time.sleep(2)
+        back("refused and tried again")
+    finally:
+        run("sudo chflags nouchg %s; sudo sh '%s/remove.sh'" % (PREFERENCES, sys.argv[1]))
+        go(home); run("sudo networksetup -deletelocation '%s'" % work)
+        extra = [k for k in networks() if k not in first]
+        run("printf '%s\ncommit\napply\n' | sudo scutil --prefs" % "\n".join("remove /NetworkServices/" + k for k in extra))
+        for _ in range(20):
+            if run("curl -m 4 -so /dev/null -w '%{http_code}' https://www.apple.com") == "200": break
+            time.sleep(2)
+        expect("the machine as it was", networks() == first and run("networksetup -getcurrentlocation") == home)
+
+
 def each(names, closed, tag):
     for name in names:
         try: browser = Browser(name)
@@ -146,6 +236,22 @@ def main():
     if not os.environ.get("CI"): raise SystemExit("Only for a disposable test machine.")
     folder, names = sys.argv[1], os.environ.get("BRISA_BROWSERS", "chrome edge firefox safari").split()
     script = lambda name: run("sudo sh '%s/%s.sh' 2>&1" % (folder, name))
+
+    def timed():
+        # The time of the file counts from when it was written. Here it ends soon after it starts.
+        text = open(folder + "/timed.sh").read()
+        text = re.sub(r"(?m)^(site \S+) \d+$", lambda line: "%s %d" % (line[1], time.time() + 60), text)
+        text = text.replace("<integer>900</integer>", "<integer>20</integer>")
+        open(folder + "/timed.sh", "w").write(text)
+        print(script("timed"))
+
+    def end():
+        print("Everything holds" if not failures else "error: %d checks failed: %s" % (len(failures), "; ".join(failures)))
+        sys.exit(1 if failures else 0)
+
+    if sys.argv[2:] == ["locations"]:
+        locations(script, timed)
+        end()
     run("sudo safaridriver --enable")
     before = snapshot()
 
@@ -197,12 +303,7 @@ def main():
 
     if os.path.exists(folder + "/timed.sh"):
         print("== A list that ends by itself", flush=True)
-        # The time of the file counts from when it was written. Here it ends soon after it starts.
-        text = open(folder + "/timed.sh").read()
-        text = re.sub(r"(?m)^(site \S+) \d+$", lambda line: "%s %d" % (line[1], time.time() + 60), text)
-        text = text.replace("<integer>900</integer>", "<integer>20</integer>")
-        open(folder + "/timed.sh", "w").write(text)
-        print(script("timed"))
+        timed()
         expect("the timed list blocks", run("dscacheutil -q host -a name www.youtube.com | grep -c 0.0.0.0") == "1")
         for _ in range(50):
             if not os.path.exists("/Library/PrivilegedHelperTools/org.brisa.blocker"): break
@@ -210,8 +311,8 @@ def main():
         time.sleep(2)
         same({key: before[key] for key in before if key not in ("firewall", "file")}, "over")
 
-    print("Everything holds" if not failures else "error: %d checks failed: %s" % (len(failures), "; ".join(failures)))
-    sys.exit(1 if failures else 0)
+    locations(script, timed)
+    end()
 
 
 if __name__ == "__main__": main()

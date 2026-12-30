@@ -16,6 +16,8 @@ import Observation
     private(set) var moving = Set<String>()
     private(set) var busy = false
     private(set) var problem: String?
+    /// The list is empty, but macOS still has a part of the last one. The item of the system tries again by itself.
+    private(set) var unfinished = false
     /// The screen shows facts invented by a test.
     private(set) var invented = false
     /// Filled by another screen, for the person to confirm.
@@ -44,6 +46,8 @@ import Observation
         let now = plan.current()
         if now != current { current = now }
         if current.isEmpty && report != nil { report = nil }
+        let left = plan.isUnfinished()
+        if left != unfinished { unfinished = left }
     }
 
     // MARK: Changes
@@ -75,11 +79,11 @@ import Observation
         await change(to: list, moving: Set(entries), closing: false)
     }
 
-    /// Writes the same list again, with everything this version knows.
+    /// Writes the same list again, with everything this version knows. With an empty one, it takes out what stayed.
     func repair() async {
         guard !busy else { return }
         let list = plan.current()
-        await change(to: list, moving: Set(list.entries), closing: true)
+        await change(to: list, moving: Set(list.entries), closing: !list.isEmpty)
     }
 
     @discardableResult

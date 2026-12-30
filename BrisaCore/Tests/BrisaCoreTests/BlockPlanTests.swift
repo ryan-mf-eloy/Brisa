@@ -27,13 +27,13 @@ final class BlockPlanTests: XCTestCase {
         return (shell.terminationStatus, String(decoding: error, as: UTF8.self))
     }
 
-    /// A Mac with two networks and one that has a proxy. The state of the false programs is one file.
+    /// A Mac with networks in two locations, some with a proxy. The state of the false programs is one file.
     private func mac(_ services: String? = nil) throws -> BlockPlan {
         guard f.fm.isExecutableFile(atPath: "/usr/bin/python3") else { throw XCTSkip("Needs python3") }
         try f.fm.createDirectory(atPath: home + "/bin", withIntermediateDirectories: true)
         try write(Self.tools.replacingOccurrences(of: "HOME", with: home), "bin/tool")
         try f.fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: home + "/bin/tool")
-        for name in ["scutil", "networksetup", "pfctl", "launchctl", "dscacheutil", "killall", "nettop", "sysctl", "install", "date"] {
+        for name in ["scutil", "networksetup", "pfctl", "launchctl", "dscacheutil", "killall", "nettop", "sysctl", "install", "date", "sleep"] {
             try f.fm.createSymbolicLink(atPath: home + "/bin/" + name, withDestinationPath: "tool")
         }
         try write(services ?? Self.networks, "prefs.json")
@@ -50,12 +50,40 @@ final class BlockPlanTests: XCTestCase {
     }
 
     static let networks = #"""
-        {"NetworkServices": {
+        {"CurrentSet": "/Sets/HOME-0",
+         "Sets": {"HOME-0": {"UserDefinedName": "Automatic", "Network": {"Service": {"AAAA-1": {}, "BBBB-2": {}, "CCCC-3": {}, "DDDD-4": {}, "EEEE-5": {}}}}},
+         "NetworkServices": {
          "AAAA-1": {"UserDefinedName": "Wi-Fi", "Proxies": {"ExceptionsList": ["*.local", "169.254/16"], "FTPPassive": 1}},
          "BBBB-2": {"UserDefinedName": "USB \"10/100\" $(id)", "Proxies": {"FTPPassive": 1, "ProxyAutoConfigEnable": 0, "ProxyAutoConfigURLString": "http://old.example/a.pac?x=*&y=1"}},
          "CCCC-3": {"UserDefinedName": "Work", "Proxies": {"HTTPSEnable": 1, "HTTPSProxy": "proxy.example", "HTTPSPort": 8080}},
          "DDDD-4": {"UserDefinedName": "Bare"}}}
         """#
+
+    /// The same names in two places, as macOS makes them. The first one of each pair is at home.
+    static let places = #"""
+        {"CurrentSet": "/Sets/HOME-0",
+         "Sets": {"HOME-0": {"UserDefinedName": "Automatic", "Network": {"Service": {"AAAA-1": {}, "BBBB-2": {}}}},
+                  "WORK-0": {"UserDefinedName": "Work", "Network": {"Service": {"AAAA-9": {}, "BBBB-9": {}}}}},
+         "NetworkServices": {
+         "AAAA-1": {"UserDefinedName": "Wi-Fi", "Proxies": {"ExceptionsList": ["*.local", "169.254/16"], "FTPPassive": 1}},
+         "BBBB-2": {"UserDefinedName": "Ethernet"},
+         "AAAA-9": {"UserDefinedName": "Wi-Fi", "Proxies": {"FTPPassive": 1, "ProxyAutoConfigEnable": 1, "ProxyAutoConfigURLString": "http://pac.corp.example/wpad.dat"}},
+         "BBBB-9": {"UserDefinedName": "Ethernet", "Proxies": {"FTPPassive": 1}}}}
+        """#
+    /// As the person does in System Settings while something is blocked.
+    private func change(_ work: (inout [String: Any]) throws -> Void) throws {
+        var all = try XCTUnwrap(try json("prefs.json") as? [String: Any])
+        try work(&all)
+        try JSONSerialization.data(withJSONObject: all).write(to: URL(fileURLWithPath: home + "/prefs.json"))
+    }
+    private func go(to set: String) throws { try change { $0["CurrentSet"] = "/Sets/" + set } }
+    private func services() throws -> NSDictionary { try XCTUnwrap(try json("prefs.json")["NetworkServices"] as? NSDictionary) }
+    private func isOurs(_ id: String) throws -> Bool {
+        (try proxies(id)?["ProxyAutoConfigURLString"] as? String).flatMap(BlockPlan.zones(ofAutomaticFile:)) != nil
+    }
+    /// How many times something was written in the settings of the networks.
+    private var writes: Int { read("log").components(separatedBy: "\n").count { $0.hasPrefix("networksetup") || $0 == "commit" } }
+    private static let long = (0..<400).map { "site-number-\($0).example.org" }.sorted()
 
     // MARK: Every layer
 
@@ -113,12 +141,14 @@ final class BlockPlanTests: XCTestCase {
         // macOS forgets the domains and the firewall. A new adapter appears, and the person turned one file off.
         try write("{}", "store.json")
         try write(#"{"tokens": [], "anchors": {}}"#, "pf.json")
-        var all = try XCTUnwrap(try json("prefs.json") as? [String: [String: [String: Any]]])
-        all["NetworkServices"]?["EEEE-5"] = ["UserDefinedName": "New"]
-        var wifi = try XCTUnwrap(all["NetworkServices"]?["AAAA-1"]?["Proxies"] as? [String: Any])
-        wifi["ProxyAutoConfigEnable"] = 0
-        all["NetworkServices"]?["AAAA-1"]?["Proxies"] = wifi
-        try JSONSerialization.data(withJSONObject: all).write(to: URL(fileURLWithPath: home + "/prefs.json"))
+        try change { all in
+            var services = try XCTUnwrap(all["NetworkServices"] as? [String: [String: Any]])
+            services["EEEE-5"] = ["UserDefinedName": "New"]
+            var wifi = try XCTUnwrap(services["AAAA-1"]?["Proxies"] as? [String: Any])
+            wifi["ProxyAutoConfigEnable"] = 0
+            services["AAAA-1"]?["Proxies"] = wifi
+            all["NetworkServices"] = services
+        }
 
         XCTAssertEqual(try shell([home + "/tools/brisa/Brisa", "keep"]).status, 0)
         XCTAssertEqual(try json("store.json").count, 1)
@@ -131,6 +161,156 @@ final class BlockPlanTests: XCTestCase {
         XCTAssertEqual(try shell(["-c", plan.script(BlockList())]).status, 0)
         XCTAssertNil(try proxies("EEEE-5"))
         XCTAssertNil(try proxies("AAAA-1")?["ProxyAutoConfigURLString"])
+    }
+
+    // MARK: Two locations
+
+    /// The settings of a company in another location are never touched, wherever the Mac is, and everything comes back.
+    func testNetworksWithTheSameNameInTwoLocations() throws {
+        let ways = [("WORK-0", "WORK-0"), ("HOME-0", "WORK-0"), ("WORK-0", "HOME-0")]
+        for sites in [["example.com"], Self.long] {
+            for (first, last) in sites.count == 1 ? ways : Array(ways.suffix(1)) {
+                let tag = "\(sites.count) sites, from \(first) to \(last)"
+                for name in ["bin", "tools", "log", "store.json", "pf.json"] { try? f.fm.removeItem(atPath: home + "/" + name) }
+                let plan = try mac(Self.places)
+                let before = try services()
+                try go(to: first)
+                XCTAssertEqual(try shell(["-c", plan.script(BlockList(sites: sites))]).status, 0, tag)
+                func untouched() throws {
+                    XCTAssertEqual(try proxies("AAAA-9")?["ProxyAutoConfigURLString"] as? String, "http://pac.corp.example/wpad.dat", tag)
+                }
+                try untouched()
+                // Here, now. A short list also reaches the other location at once.
+                XCTAssertTrue(try isOurs(first == "HOME-0" ? "AAAA-1" : "BBBB-9"), tag)
+                XCTAssertTrue(try isOurs(first == "HOME-0" ? "BBBB-2" : "BBBB-9"), tag)
+                if sites.count == 1 { for id in ["AAAA-1", "BBBB-2", "BBBB-9"] { XCTAssertTrue(try isOurs(id), tag + id) } }
+                // The item runs when the location changes, and once more, because it follows the file it writes.
+                try go(to: last)
+                XCTAssertEqual(try shell([home + "/tools/brisa/Brisa", "keep"]).status, 0, tag)
+                XCTAssertTrue(try isOurs(last == "HOME-0" ? "AAAA-1" : "BBBB-9"), tag)
+                try untouched()
+                let count = writes
+                XCTAssertEqual(try shell([home + "/tools/brisa/Brisa", "keep"]).status, 0, tag)
+                XCTAssertEqual(writes, count, "Without a change nothing is written, so the item does not call itself. " + tag)
+                XCTAssertEqual(try shell(["-c", plan.script(BlockList())]).status, 0, tag)
+                XCTAssertEqual(try services(), before, tag)
+                XCTAssertFalse(exists("tools"), tag)
+            }
+        }
+    }
+
+    /// Blocked at home for a time, and over at work, without a click.
+    func testWhatIsOverInAnotherLocationGivesEverythingBack() throws {
+        let plan = try mac(Self.places)
+        let before = try services()
+        try write("1800000000", "now")
+        var list = BlockList()
+        try list.add("example.com", until: Date(timeIntervalSince1970: 1_800_000_100))
+        try list.add("youtube.com", until: Date(timeIntervalSince1970: 1_800_000_200))
+        XCTAssertEqual(try shell(["-c", plan.script(list)]).status, 0)
+        try go(to: "WORK-0")
+        for (now, left) in [("1800000101", ["youtube.com"]), ("1800000201", [])] {
+            try write(now, "now")
+            XCTAssertEqual(try shell([home + "/tools/brisa/Brisa", "keep"]).status, 0)
+            XCTAssertEqual(try proxies("AAAA-9")?["ProxyAutoConfigURLString"] as? String, "http://pac.corp.example/wpad.dat")
+            for id in ["AAAA-1", "BBBB-2", "BBBB-9"] { XCTAssertEqual(try isOurs(id), !left.isEmpty, id) }
+        }
+        XCTAssertEqual(try services(), before)
+        XCTAssertFalse(exists("tools"))
+    }
+
+    /// The Mac goes to another location in the very moment of writing by name.
+    func testTheLocationChangesInTheMiddle() throws {
+        let plan = try mac(Self.places)
+        let before = try services()
+        try write("/Sets/WORK-0", "jump")
+        XCTAssertEqual(try shell(["-c", plan.script(BlockList(sites: Self.long))]).status, 0)
+        XCTAssertEqual(try json("prefs.json")["CurrentSet"] as? String, "/Sets/WORK-0")
+        XCTAssertEqual(try proxies("AAAA-9") as NSDictionary?, (before["AAAA-9"] as? NSDictionary)?["Proxies"] as? NSDictionary)
+        XCTAssertEqual(try shell([home + "/tools/brisa/Brisa", "keep"]).status, 0)
+        XCTAssertTrue(try isOurs("BBBB-9"))
+        XCTAssertEqual(try shell(["-c", plan.script(BlockList())]).status, 0)
+        XCTAssertEqual(try services(), before)
+    }
+
+    // MARK: When macOS refuses, and what the person did meanwhile
+
+    /// A refused change of the settings says nothing, so it is looked at again and never taken for done.
+    func testARefusedChangeOfTheNetworksIsToldAndTriedAgain() throws {
+        let plan = try mac()
+        let before = try services()
+        // Another program is writing: the first time does not work and the second does.
+        try write("1", "refuse")
+        XCTAssertEqual(try shell(["-c", plan.script(BlockList(sites: ["example.com"]))]).status, 0)
+        XCTAssertTrue(try isOurs("AAAA-1"))
+        try write("2", "refuse")
+        XCTAssertEqual(try shell(["-c", plan.script(BlockList())]).status, 0)
+        XCTAssertEqual(try services(), before)
+        XCTAssertFalse(exists("tools"))
+
+        XCTAssertEqual(try shell(["-c", plan.script(BlockList(sites: ["example.com"]))]).status, 0)
+        let during = try services()
+        try write("1000", "refuse")
+        let answer = try shell(["-c", plan.script(BlockList())])
+        XCTAssertEqual(answer.status, 7)
+        XCTAssertTrue(answer.error.contains("settings back"), answer.error)
+        XCTAssertEqual(try services(), during)
+        XCTAssertTrue(read("tools/brisa/networks").contains("BBBB-2 1 0 http://old.example/a.pac?x=*&y=1\n"), "What it had is not forgotten")
+        XCTAssertTrue(plan.current().isEmpty)
+        XCTAssertFalse(plan.isUnfinished(), "It has just been asked")
+        XCTAssertTrue(plan.isUnfinished(at: Date().addingTimeInterval(60)))
+        let item = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(read("item.plist").utf8), format: nil) as? [String: Any])
+        XCTAssertEqual(item["StartInterval"] as? Int, 300)
+        XCTAssertTrue(read("log").hasSuffix("launchctl bootstrap system " + home + "/item.plist\n"))
+        // It does not open yet either, and then it does.
+        XCTAssertEqual(try shell([home + "/tools/brisa/Brisa", "keep"]).status, 7)
+        try f.fm.removeItem(atPath: home + "/refuse")
+        XCTAssertEqual(try shell([home + "/tools/brisa/Brisa", "keep"]).status, 0)
+        XCTAssertEqual(try services(), before)
+        for name in ["tools", "item.plist"] { XCTAssertFalse(exists(name), name) }
+        XCTAssertFalse(plan.isUnfinished(at: Date().addingTimeInterval(60)))
+    }
+
+    func testARefusedChangeWhileBlockingIsTold() throws {
+        let plan = try mac()
+        let before = try services()
+        try write("1000", "refuse")
+        for sites in [["example.com"], Self.long] {
+            let answer = try shell(["-c", plan.script(BlockList(sites: sites))])
+            XCTAssertEqual(answer.status, 7)
+            XCTAssertTrue(answer.error.contains("refused a change"), answer.error)
+            XCTAssertEqual(try services(), before)
+            XCTAssertEqual(read("tools/brisa/networks"), "", "Nothing was written, so there is nothing to give back")
+        }
+        XCTAssertTrue(plan.named().contains(Self.long[0]), "The other layers are there")
+        try f.fm.removeItem(atPath: home + "/refuse")
+        XCTAssertEqual(try shell(["-c", plan.script(BlockList())]).status, 0)
+        XCTAssertEqual(try services(), before)
+    }
+
+    /// Only our two keys leave. What the person added in the meantime stays.
+    func testAProxyAddedDuringTheBlockStays() throws {
+        for sites in [["example.com"], Self.long] {
+            for name in ["bin", "tools"] { try? f.fm.removeItem(atPath: home + "/" + name) }
+            let plan = try mac()
+            XCTAssertEqual(try shell(["-c", plan.script(BlockList(sites: sites))]).status, 0)
+            for id in ["AAAA-1", "DDDD-4"] {
+                XCTAssertTrue(try isOurs(id), id)
+                try change { all in
+                    var services = try XCTUnwrap(all["NetworkServices"] as? [String: [String: Any]])
+                    var mine = try XCTUnwrap(services[id]?["Proxies"] as? [String: Any])
+                    mine["HTTPSEnable"] = 1
+                    mine["HTTPSProxy"] = "mine.example"
+                    services[id]?["Proxies"] = mine
+                    all["NetworkServices"] = services
+                }
+            }
+            XCTAssertEqual(try shell(["-c", plan.script(BlockList())]).status, 0)
+            XCTAssertEqual(try proxies("DDDD-4") as NSDictionary?, ["HTTPSEnable": 1, "HTTPSProxy": "mine.example"])
+            XCTAssertEqual(
+                try proxies("AAAA-1") as NSDictionary?,
+                ["ExceptionsList": ["*.local", "169.254/16"], "FTPPassive": 1, "HTTPSEnable": 1, "HTTPSProxy": "mine.example"])
+        }
     }
 
     func testWhatIsOverLeavesByItself() throws {
@@ -269,6 +449,8 @@ final class BlockPlanTests: XCTestCase {
         let plan = BlockPlan.system
         try save(plan.script(BlockList(sites: ["youtube.com"], addresses: ["1.1.1.1", "2001:db8::/32"]), near: near("www.youtube.com")), "apply")
         try save(plan.script(BlockList()), "remove")
+        // Too long for one line of the program that writes the settings.
+        try save(plan.script(BlockList(sites: Self.long)), "long")
         var timed = BlockList()
         try timed.add("youtube.com", until: Date().addingTimeInterval(TimeInterval(ProcessInfo.processInfo.environment["BRISA_TIMED"] ?? "") ?? 900))
         try save(plan.script(timed), "timed")
@@ -564,7 +746,14 @@ final class BlockPlanTests: XCTestCase {
             p = home + "/" + n
             return json.load(open(p)) if os.path.exists(p) else d
         def save(n, v): json.dump(v, open(home + "/" + n, "w"))
-        with open(home + "/log", "a") as f: f.write(" ".join([me] + args)[:200] + "\n")
+        def log(text):
+            with open(home + "/log", "a") as f: f.write(text[:200] + "\n")
+        def refused():
+            p = home + "/refuse"
+            n = int(open(p).read()) if os.path.exists(p) else 0
+            if n: open(p, "w").write(str(n - 1))
+            return n > 0
+        log(" ".join([me] + args))
         if me == "install":
             keep = []; i = 0
             while i < len(args):
@@ -574,13 +763,19 @@ final class BlockPlanTests: XCTestCase {
         elif me == "date":
             print(open(home + "/now").read().strip() if os.path.exists(home + "/now") else int(time.time()))
         elif me == "sysctl": print("SESSION")
+        elif me == "sleep": time.sleep(0.01 if args[0] == "1" else float(args[0]))
         elif me == "nettop":
             if os.path.exists(home + "/open"): print(open(home + "/open").read())
         elif me == "networksetup":
+            # By name, and only in the location of now, as the real one.
             prefs = load("prefs.json", {})
-            for s in prefs["NetworkServices"].values():
+            if os.path.exists(home + "/jump"): prefs["CurrentSet"] = open(home + "/jump").read(); os.remove(home + "/jump")
+            for id in prefs["Sets"][prefs["CurrentSet"].split("/")[2]]["Network"]["Service"]:
+                s = prefs["NetworkServices"].get(id, {})
                 if s.get("UserDefinedName") == args[1]:
-                    s.setdefault("Proxies", {}).update(ProxyAutoConfigEnable=1, ProxyAutoConfigURLString=args[2]); save("prefs.json", prefs); sys.exit(0)
+                    if refused(): sys.stdout.write("** Error: Unable to commit changes to network database.\n"); sys.exit(7)
+                    s.setdefault("Proxies", {"ExceptionsList": ["*.local", "169.254/16"], "FTPPassive": 1}).update(ProxyAutoConfigEnable=1, ProxyAutoConfigURLString=args[2])
+                    save("prefs.json", prefs); sys.exit(0)
             sys.exit(4)
         elif me == "pfctl":
             pf = load("pf.json", {"tokens": [], "anchors": {}})
@@ -605,15 +800,17 @@ final class BlockPlanTests: XCTestCase {
                 w = shlex.split(line)
                 if not w: continue
                 if w[0] == "list" and real:
-                    for i, k in enumerate(prefs[w[1].strip("/")]): print("  path [%d] = %s/%s" % (i, w[1], k))
+                    at, k = find(w[1])
+                    for i, k in enumerate(at.get(k, {})): print("  path [%d] = %s/%s" % (i, w[1], k))
                 elif w[0] == "list":
                     for i, k in enumerate(k for k in store if re.fullmatch(line.split(" ", 1)[1], k)): print("  subKey [%d] = %s" % (i, k))
+                elif w[0] == "get" and w[1] == "/": d = {k: v for k, v in prefs.items() if not isinstance(v, dict)}
                 elif w[0] == "get":
                     at, k = find(w[1])
                     if k in at: d = dict(at[k])
-                    else: d = None; print("  No such key")
+                    else: print("  No such key")
                 elif w[0] == "d.init": d = {}
-                elif w[0] == "d.show" and d is not None:
+                elif w[0] == "d.show":
                     print("<dictionary> {")
                     for k, v in d.items():
                         if isinstance(v, list): print("  %s : <array> {" % k); [print("    %d : %s" % (i, x)) for i, x in enumerate(v)]; print("  }")
@@ -622,11 +819,15 @@ final class BlockPlanTests: XCTestCase {
                     print("}")
                 elif w[0] == "d.remove": d.pop(w[1], None)
                 elif w[0] == "d.add": d[w[1]] = int(w[3]) if w[2] == "#" else w[3:] if w[2] == "*" else w[2]
-                elif w[0] == "set" and real: at, k = find(w[1]); at[k] = d
-                elif w[0] == "set": store[w[1]] = d
+                elif w[0] == "set" and real: at, k = find(w[1]); at[k] = dict(d)
+                elif w[0] == "set": store[w[1]] = dict(d)
                 elif w[0] == "remove" and real: at, k = find(w[1]); at.pop(k)
                 elif w[0] == "remove": store.pop(w[1])
-                elif w[0] == "commit": save("prefs.json", prefs)
+                elif w[0] == "commit":
+                    # The real one also says yes when macOS refuses.
+                    log("commit")
+                    if refused(): print("Operation not permitted\npreference changes abandoned"); prefs = load("prefs.json", {})
+                    else: save("prefs.json", prefs)
             save("store.json", store)
         """#
 }

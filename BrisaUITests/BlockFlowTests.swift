@@ -65,6 +65,30 @@ final class BlockFlowTests: FlowCase {
         app.terminate()
     }
 
+    /// The settings of macOS did not let everything go the last time.
+    func testWhatStayedIsToldAndTakenOut() throws {
+        let home = try temporaryHome()
+        try "127.0.0.1 localhost\n".write(to: home.appendingPathComponent("hosts"), atomically: true, encoding: .utf8)
+        let folder = home.appendingPathComponent("org.brisa.blocker")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        let list = folder.appendingPathComponent("list")
+        try "# What Brisa blocks.\n".write(to: list, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -60)], ofItemAtPath: list.path)
+        let app = launch(home)
+        app.buttons["nav-network"].click()
+        app.buttons["Block"].firstMatch.click()
+        XCTAssertTrue(app.buttons["Try now"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Nothing is blocked"].exists, "A site may still be")
+        sleep(1)
+        shrink(app)
+        capture(app, "70-block-unfinished-small")
+        app.buttons["Try now"].click()
+        XCTAssertTrue(app.buttons["Try now"].waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Nothing is blocked"].waitForExistence(timeout: 5))
+        XCTAssertFalse(fm.fileExists(atPath: folder.path))
+        app.terminate()
+    }
+
     /// The states a test machine does not reach by itself, with invented facts that say so.
     func testWhatIsStillOpenIsToldWithWhatToDo() throws {
         let home = try temporaryHome()

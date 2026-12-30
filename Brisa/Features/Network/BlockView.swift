@@ -30,9 +30,16 @@ struct BlockView: View {
             if let problem = blocker.problem {
                 Note(problem, symbol: "exclamationmark.triangle", tint: Ink.gold).accessibilityIdentifier("block-problem")
             }
+            if blocker.unfinished && blocker.problem == nil {
+                HStack(spacing: 12) {
+                    Note("A part of the last list did not come out, so a site may still be blocked. Brisa tries again.", symbol: "exclamationmark.triangle", tint: Ink.gold)
+                        .fixedSize().accessibilityIdentifier("block-unfinished")
+                    Button("Try now") { Task { await blocker.repair() } }.buttonStyle(LinkStyle()).disabled(blocker.busy)
+                }
+            }
             if blocker.current.isEmpty {
                 EmptyPane(
-                    symbol: "hand.raised", title: "Nothing is blocked",
+                    symbol: "hand.raised", title: blocker.unfinished ? "The list is empty" : "Nothing is blocked",
                     text: "Write a site or an address. macOS asks for your password, and Brisa checks that it closed.")
             } else {
                 HStack(alignment: .top, spacing: 16) {
