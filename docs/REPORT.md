@@ -94,7 +94,7 @@ The rules are in the [visual language](DESIGN_SYSTEM.md).
 | Release app open for 20 seconds | macOS 15.8 | Stays open |
 | App, real Trash, asking an open app to quit, metrics and network against the system, stopping programs, sensors, assistant tools, malware rules of the machine, archives, installers and disk images, signatures, a real browser without false alarms, Keychain, connection, chat, blocking, fonts, sounds and gauge geometry | macOS 15.8 | 75 tests, 0 failures |
 | Interface with motion on: screens, temperature, cleanup, undo, keyboard, assistant, choosing a folder, malware scan, blocking, connection, chat, speed test, permissions, guide in System Settings, menu bar without the window, cancellation and error | macOS 15.8 | 13 tests, 0 failures |
-| Brisa dragged into App Management, the password, Quit & Reopen and the permission shown as allowed, also after another build | macOS 15.8 | Approved |
+| Brisa dragged into App Management, the password, both ways to reopen and the permission shown as allowed, also after another build | macOS 15.8 on Intel and 26.7 on Apple Silicon | Approved |
 | Blocking a site and an address on the real files, loading the list again and undoing it | macOS 15.8 | Both stop answering, the rest works, and the files end as they were |
 | Rules of XProtect 5287 | macOS 15.8 | 222 rules used and 5 left out. A program of 1.3 MB in 9 to 16 ms, and no false alarm in the programs of macOS or in Firefox: 446 MB in 19 s on Apple Silicon and 53 s on Intel |
 | The Finder moves a file with the script of the app and gives it back | macOS 15.8 | Approved |

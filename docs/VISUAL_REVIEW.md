@@ -34,7 +34,7 @@ The pictures come from the app itself, running on macOS 15.8 and driven by the i
 | Network | Connected, without a VPN, in the default and smallest windows. Speed test before, during and after. Block with two entries waiting and one refused. Speed test and Block in the smallest window |
 | Ask AI | Choice of who answers, chat empty and with an answer written for the test, what goes along, connection of one assistant, a question ready for other apps, and all of them in the smallest window |
 | Permissions | With full access, as the test machines have |
-| Guide in System Settings | The card and the way to the list, the app dropped and the password window left free, on the real App Management |
+| Guide in System Settings | On the real App Management of macOS 15 and 26: the card below and inside the window, the way to the list, the password window left free, the app added and Brisa open again |
 | Menu bar | Panel with the window closed, before and after a search, and the settings |
 
 ## Corrected during this review
