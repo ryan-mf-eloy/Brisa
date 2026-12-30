@@ -208,7 +208,9 @@ enum BridgeHost {
             await MainActor.run {
                 subjects.map { subject in
                     let lines = reader.lines(subject)
-                    let said = lines.isEmpty ? ["Nothing to report now"] : lines
+                    // Silence is not good news: it only means that there is nothing to read.
+                    let none = subject == .alerts ? "No alert is kept from the last 7 days" : "No reading available now"
+                    let said = lines.isEmpty ? [none] : lines
                     return "\(subject.rawValue)\n" + said.map { "- " + $0 }.joined(separator: "\n")
                 }.joined(separator: "\n\n")
             }
