@@ -268,14 +268,17 @@ final class ConversationTests: XCTestCase {
         let lines = Briefing.alerts(
             [
                 note("Your Mac is hot", 30), note("“invoice.pdf” is not safe", 7200, .threat), note("youtube.com is still open", 90_000, .block),
-                note("Old", 9 * 86_400), note("Backup.dmg at /Users/ana/Downloads/Backup.dmg", 60, .threat),
+                note("Old", 9 * 86_400), note("Threat in Maria Souza - divorce", 60, .threat),
+                note("Films of Ana is failing", 86_400 * 4, .drive),
                 note("10.0.0.7 did not answer", 86_400 * 3, .connection),
             ], now: now)
         XCTAssertEqual(
             lines,
             [
-                "Now, heat, warning: Your Mac is hot", "1 minute ago, threat, warning: … at …", "2 hours ago, threat, warning: … is not safe",
-                "25 hours ago, block, warning: … is still open", "3 days ago, connection, warning: … did not answer",
+                "Now, heat, warning: Your Mac is hot", "1 minute ago, threat, warning: Something in Security deserves a look",
+                "2 hours ago, threat, warning: Something in Security deserves a look",
+                "25 hours ago, block, warning: Something that was blocked opens again", "3 days ago, connection, warning: … did not answer",
+                "4 days ago, drive, warning: A disk is wearing out",
             ])
         XCTAssertEqual(Briefing.alerts((0..<30).map { note("x", Double($0)) }, now: now).count, 10)
         XCTAssertEqual(Briefing.unnamed("Battery at 9.5% and 1.2 GB free. Save now."), "Battery at 9.5% and 1.2 GB free. Save now.")

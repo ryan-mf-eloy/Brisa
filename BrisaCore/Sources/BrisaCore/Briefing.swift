@@ -55,7 +55,17 @@ public enum Briefing {
     public static func alerts(_ notes: [AlertNote], now: Date = Date()) -> [String] {
         let recent = notes.filter { now.timeIntervalSince($0.date) < 7 * 86_400 }.sorted { $0.date > $1.date }
         return recent.prefix(10).map { note in
-            "\(span(now.timeIntervalSince(note.date))), \(note.kind.rawValue), \(note.level): \(unnamed(note.title))"
+            "\(span(now.timeIntervalSince(note.date))), \(note.kind.rawValue), \(note.level): \(said(note))"
+        }
+    }
+
+    /// The titles about files, disks and sites carry names of the person, so an assistant hears only what happened.
+    private static func said(_ note: AlertNote) -> String {
+        switch note.kind {
+        case .threat: note.level == .urgent ? "A threat was found" : "Something in Security deserves a look"
+        case .drive: note.level == .urgent ? "A disk is failing" : "A disk is wearing out"
+        case .block: "Something that was blocked opens again"
+        default: unnamed(note.title)
         }
     }
 

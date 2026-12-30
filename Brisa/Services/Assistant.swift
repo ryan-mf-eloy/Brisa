@@ -189,13 +189,14 @@ enum BridgeHost {
         let monitor = Monitor()
         let heat = HeatMonitor()
         let network = NetworkMonitor()
-        let guardian = Guardian()
         let health = Health()
-        // Only what Brisa left on this Mac. The alerts do not start here, because this one may not warn anybody.
-        let alerts = Alerts()
-        let reader = Reader(
-            monitor: monitor, heat: heat, network: network, guardian: guardian, speed: SpeedTest(), blocker: Blocker(),
-            health: { health.summary }, alerts: { alerts.notes })
+        // What the app leaves on this Mac is read again for each question, because this one stays open for as long as the
+        // assistant. The alerts do not start here: this one may not warn anybody.
+        @MainActor func reader(_ guardian: Guardian? = nil) -> Reader {
+            Reader(
+                monitor: monitor, heat: heat, network: network, guardian: guardian, speed: SpeedTest(), blocker: Blocker(),
+                health: { health.summary }, alerts: { Alerts().notes })
+        }
         // CPU and traffic are differences between two readings.
         @Sendable func fresh(processes: Bool = false) async {
             for pass in 0..<2 {
@@ -204,9 +205,10 @@ enum BridgeHost {
                 if processes { await monitor.refreshProcesses() }
             }
         }
-        @Sendable func text(_ subjects: [ReadingKind]) async -> String {
+        @Sendable func text(_ subjects: [ReadingKind], _ guardian: Guardian? = nil) async -> String {
             await MainActor.run {
-                subjects.map { subject in
+                let reader = reader(guardian)
+                return subjects.map { subject in
                     let lines = reader.lines(subject)
                     // Silence is not good news: it only means that there is nothing to read.
                     let none = subject == .alerts ? "No alert is kept from the last 7 days" : "No reading available now"
@@ -234,7 +236,7 @@ enum BridgeHost {
                 ) { sort in
                     await fresh(processes: true)
                     return await MainActor.run {
-                        reader.processes(byCPU: sort != "memory", limit: 15).joined(separator: "\n")
+                        reader().processes(byCPU: sort != "memory", limit: 15).joined(separator: "\n")
                     }
                 },
                 .init(
@@ -265,8 +267,9 @@ enum BridgeHost {
                     "security", title: "Security",
                     about: "Which protections of macOS are on, and what the last malware scan of Brisa found."
                 ) { _ in
+                    let guardian = await Guardian()
                     await guardian.readShields()
-                    return await text([.security])
+                    return await text([.security], guardian)
                 },
                 .init(
                     "recent_alerts", title: "Recent alerts",
