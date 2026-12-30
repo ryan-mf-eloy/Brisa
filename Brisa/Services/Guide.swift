@@ -7,7 +7,7 @@ import SwiftUI
 /// it goes. macOS keeps the last word. Brisa only follows the frame of that window, which needs no permission, and reads
 /// nothing in it.
 @MainActor @Observable final class Guide {
-    enum Phase { case showing, dragging, dropped, done }
+    enum Phase { case showing, dragging, added, done }
 
     private(set) var pane = PrivacyPane.disk
     private(set) var phase = Phase.showing
@@ -20,18 +20,25 @@ import SwiftUI
     @ObservationIgnored private var layer: NSPanel?
     @ObservationIgnored private var following: Task<Void, Never>?
     @ObservationIgnored private var settings = CGRect.zero
+    /// When something of the person or of macOS last changed the list.
+    @ObservationIgnored private var touched = ContinuousClock.now
 
     private static let app = "com.apple.systempreferences"
-    /// Set when the person gives access to the disk, so that Brisa opens again where they were.
+    /// Set when the app enters a list, so that Brisa opens again where the person was.
     static let returning = "permissionsReturning"
 
     init(permissions: Permissions) { self.permissions = permissions }
+
+    /// macOS itself says that the app is in the list and turned on.
+    var sure: Bool { permissions.state(of: pane) == .on }
 
     /// Opens the list, and the card as soon as the window is there.
     func start(_ pane: PrivacyPane) {
         end()
         self.pane = pane
         phase = .showing
+        // "Quit & Reopen" of macOS has to work while the sheet with the permissions is open.
+        for window in NSApp.windows where window.isSheet { window.preventsApplicationTerminationWhenModal = false }
         pane.open()
         following = Task { [weak self] in await self?.follow() }
     }
@@ -57,15 +64,23 @@ import SwiftUI
             phase = .showing
             return
         }
-        phase = .dropped
-        if pane == .disk { UserDefaults.standard.set(true, forKey: Self.returning) }
+        add()
+    }
+
+    private func add() {
+        phase = .added
+        touched = .now
+        UserDefaults.standard.set(true, forKey: Self.returning)
         Soundboard.shared.play(.mark)
     }
 
     func again() { replay += 1 }
 
     /// The password was not given, or the app went somewhere else.
-    func retry() { phase = .showing }
+    func retry() {
+        phase = .showing
+        UserDefaults.standard.removeObject(forKey: Self.returning)
+    }
 
     func leave() {
         end()
@@ -73,7 +88,7 @@ import SwiftUI
         if let window = AppDelegate.window, window.isVisible || window.isMiniaturized { window.makeKeyAndOrderFront(nil) }
     }
 
-    /// Full access counts from the next time the app opens.
+    /// macOS gives these permissions to the app from the next time it opens.
     func reopen() {
         let options = NSWorkspace.OpenConfiguration()
         options.createsNewApplicationInstance = true
@@ -111,14 +126,15 @@ import SwiftUI
             }
             let front = NSWorkspace.shared.frontmostApplication
             // A second window is a question of macOS, as the one for the password. Nothing may cover it.
+            if windows.count != 1 { touched = now }
             let shown = windows.count == 1 && (front?.bundleIdentifier == Self.app || phase == .dragging)
             show(shown)
             // Back in Brisa with the job done.
-            if front == .current && (phase == .dropped || phase == .done) { return end() }
+            if front == .current && (phase == .added || phase == .done) { return end() }
             if phase != .done && checked.duration(to: now) > .seconds(1) {
                 checked = now
                 await permissions.refresh()
-                if permissions.state(of: pane) == .on { finish() }
+                settle(quiet: touched.duration(to: now) > .seconds(2.5))
             }
             // Close to the window while it moves, and light the rest of the time.
             let pause = !shown ? 300 : moved.duration(to: now) < .seconds(1) ? 16 : 100
@@ -126,8 +142,21 @@ import SwiftUI
         }
     }
 
+    /// Follows what macOS says about the permission itself.
+    private func settle(quiet: Bool) {
+        let state = permissions.state(of: pane)
+        switch (pane, phase) {
+        case (_, .dragging), (_, .done): break
+        // The disk can be read now, without opening the app again.
+        case (.disk, _): if state == .on { finish() }
+        // The switch was turned on by hand.
+        case (_, .showing): if state == .on { add() }
+        // The password was not given.
+        case (_, .added): if quiet, let state, state != .on { retry() }
+        }
+    }
+
     private func finish() {
-        guard phase != .dragging else { return }
         phase = .done
         UserDefaults.standard.removeObject(forKey: Self.returning)
         Soundboard.shared.play(.scanDone)

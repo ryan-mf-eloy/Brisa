@@ -5,147 +5,13 @@ on:
     branches: [claude/friendly-hawking-en6a9e]
     paths: ['.github/workflows/facts.yml']
 jobs:
-  facts:
-    strategy:
-      fail-fast: false
-      matrix:
-        machine: [macos-15-intel, macos-26-intel, macos-26]
-    runs-on: ${{ matrix.machine }}
-    timeout-minutes: 12
-    steps:
-      - name: An administrator for this disposable machine
-        run: |
-          sw_vers; sudo sysadminctl -addUser brisatest -password brisa-test -admin 2>&1 | tail -2
-          dscl . -authonly brisatest brisa-test && echo "ready"
-      - name: Probe
-        run: |
-          mkdir -p Probe.app/Contents/MacOS shots
-          cat > Probe.app/Contents/Info.plist <<'END'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict><key>CFBundleIdentifier</key><string>org.brisa.Probe</string><key>CFBundleName</key><string>Probe</string><key>CFBundleExecutable</key><string>Probe</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>1.0</string></dict></plist>
-          END
-          cat > probe.swift <<'END'
-          import AppKit
-          import ApplicationServices
-          setvbuf(stdout, nil, _IONBF, 0)
-          let pane = CommandLine.arguments[1]
-          final class Source: NSView, NSDraggingSource {
-              override func draw(_ r: NSRect) { NSColor.systemPink.setFill(); r.fill() }
-              override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-              override func mouseDown(with event: NSEvent) { print("mouse down") }
-              var started = false
-              override func mouseDragged(with event: NSEvent) {
-                  guard !started else { return }
-                  started = true
-                  let item = NSDraggingItem(pasteboardWriter: Bundle.main.bundleURL as NSURL)
-                  item.setDraggingFrame(NSRect(x: 0, y: 0, width: 48, height: 48), contents: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
-                  beginDraggingSession(with: [item], event: event, source: self)
-                  print("drag began", NSPasteboard(name: .drag).types ?? [])
-              }
-              func draggingSession(_ s: NSDraggingSession, sourceOperationMaskFor c: NSDraggingContext) -> NSDragOperation { [.copy, .link, .generic] }
-              func draggingSession(_ s: NSDraggingSession, endedAt p: NSPoint, operation: NSDragOperation) { print("drag ended", p, "operation", operation.rawValue) }
-          }
-          func windows(_ pid: pid_t?) -> [(String, Int, CGRect, Int)] {
-              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-              return list.compactMap { w in
-                  guard pid == nil || (w[kCGWindowOwnerPID as String] as? pid_t) == pid, let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b) else { return nil }
-                  return (w[kCGWindowOwnerName as String] as? String ?? "?", w[kCGWindowLayer as String] as? Int ?? -1, r, w[kCGWindowNumber as String] as? Int ?? 0)
-              }
-          }
-          func shot(_ name: String) { let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); p.arguments = ["-x", "shots/\(pane)-\(name).png"]; try? p.run(); p.waitUntilExit() }
-          func attribute(_ e: AXUIElement, _ n: String) -> AnyObject? { var v: AnyObject?; AXUIElementCopyAttributeValue(e, n as CFString, &v); return v }
-          func frame(_ e: AXUIElement) -> CGRect { var p = CGPoint.zero, s = CGSize.zero; if let v = attribute(e, "AXPosition") { AXValueGetValue(v as! AXValue, .cgPoint, &p) }; if let v = attribute(e, "AXSize") { AXValueGetValue(v as! AXValue, .cgSize, &s) }; return CGRect(origin: p, size: s) }
-          func dump(_ e: AXUIElement, _ depth: Int) {
-              guard depth < 14 else { return }
-              let role = attribute(e, "AXRole") as? String ?? "?"
-              if !["AXRow", "AXCell"].contains(role) || depth < 11 {
-                  let text = [attribute(e, "AXTitle"), attribute(e, "AXValue"), attribute(e, "AXDescription"), attribute(e, "AXIdentifier")].compactMap { $0 as? String }.filter { !$0.isEmpty }.map { String($0.prefix(50)) }
-                  print(String(repeating: " ", count: depth), role, frame(e), text)
-              }
-              for c in (attribute(e, "AXChildren") as? [AXUIElement] ?? []).prefix(30) { dump(c, depth + 1) }
-          }
-          let app = NSApplication.shared
-          app.setActivationPolicy(.accessory)
-          Task { @MainActor in
-              print("trusted", AXIsProcessTrusted(), "screen", NSScreen.screens.map { ($0.frame, $0.visibleFrame) })
-              NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane)!)
-              var pid: pid_t?; var place: CGRect?
-              let start = Date()
-              while place == nil && Date().timeIntervalSince(start) < 30 {
-                  try? await Task.sleep(for: .milliseconds(200))
-                  pid = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences").first?.processIdentifier
-                  if let pid { place = windows(pid).filter { $0.1 == 0 }.map(\.2).max { $0.width * $0.height < $1.width * $1.height } }
-              }
-              print("found after", Date().timeIntervalSince(start), windows(pid))
-              try? await Task.sleep(for: .seconds(3))
-              print("front", NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "-")
-              print("later", windows(pid))
-              guard let pid, let place = windows(pid).filter({ $0.1 == 0 }).map(\.2).max(by: { $0.width * $0.height < $1.width * $1.height }) else { exit(1) }
-              let element = AXUIElementCreateApplication(pid)
-              if AXIsProcessTrusted() { for w in attribute(element, "AXWindows") as? [AXUIElement] ?? [] { for c in attribute(w, "AXChildren") as? [AXUIElement] ?? [] { dump(c, 1) } } }
-              let top = NSScreen.screens[0].frame.maxY
-              let panel = NSPanel(contentRect: NSRect(x: place.maxX - 300, y: top - place.maxY + 10, width: 80, height: 60), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-              panel.level = .floating; panel.hidesOnDeactivate = false
-              panel.contentView = Source(frame: NSRect(x: 0, y: 0, width: 80, height: 60))
-              panel.orderFrontRegardless()
-              try? await Task.sleep(for: .seconds(1))
-              let from = CGPoint(x: panel.frame.midX, y: top - panel.frame.midY), to = CGPoint(x: place.maxX - 250, y: place.minY + 190)
-              func reads() -> Bool { let h = open(NSHomeDirectory() + "/Library/Application Support/com.apple.TCC/TCC.db", O_RDONLY); if h >= 0 { close(h) }; return h >= 0 }
-              print("reads before", reads())
-              print("GO", Int(from.x), Int(from.y), Int(to.x), Int(to.y))
-              for _ in 0..<26 { try? await Task.sleep(for: .seconds(1)); print("reads", reads(), windows(pid).map { [$0.2.width, $0.2.height] }) }
-              exit(0)
-              Thread.detachNewThread {
-                  func send(_ t: CGEventType, _ p: CGPoint) { CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap); usleep(25000) }
-                  send(.mouseMoved, from); usleep(300000); send(.leftMouseDown, from); usleep(200000)
-                  for i in 1...40 { let f = Double(i) / 40; send(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * f, y: from.y + (to.y - from.y) * f)) }
-                  usleep(500000); DispatchQueue.global().async { shot("3-over") }; sleep(2)
-                  send(.leftMouseDragged, CGPoint(x: to.x + 1, y: to.y)); send(.leftMouseUp, to)
-              }
-              try? await Task.sleep(for: .seconds(8))
-              shot("4-after")
-              print("front after", NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "-")
-              for w in windows(nil) where w.1 >= 0 && w.1 < 1000 { print(w) }
-              exit(0)
-          }
-          app.run()
-          END
-          cat > hand.swift <<'END'
-          import AppKit
-          let v = CommandLine.arguments.dropFirst().compactMap(Double.init)
-          let from = CGPoint(x: v[0], y: v[1]), to = CGPoint(x: v[2], y: v[3])
-          func send(_ t: CGEventType, _ p: CGPoint) { CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap); usleep(25000) }
-          send(.mouseMoved, from); usleep(300000); send(.leftMouseDown, from); usleep(200000)
-          for i in 1...40 { let f = Double(i) / 40; send(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * f, y: from.y + (to.y - from.y) * f)) }
-          usleep(700000); send(.leftMouseDragged, CGPoint(x: to.x + 1, y: to.y)); send(.leftMouseUp, to)
-          END
-          swiftc -swift-version 5 hand.swift -o hand
-          build() { swiftc -swift-version 5 $1 probe.swift -o Probe.app/Contents/MacOS/Probe && codesign -s - -f Probe.app; }
-          rows() { for DB in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do sudo sqlite3 "$DB" "select service, client, auth_value, auth_reason, hex(csreq) from access where client like '%robe%';"; done; codesign -d -r- --verbose=4 Probe.app 2>&1 | grep -iE "designated|CDHash="; }
-          try() {
-            echo "== $1 $2"; : > log.txt
-            open -n --stdout "$PWD/log.txt" --stderr "$PWD/log.txt" Probe.app --args $1
-            for i in $(seq 1 40); do grep -q "^GO" log.txt && break; sleep 0.5; done
-            ./hand $(grep "^GO" log.txt | cut -d' ' -f2-); sleep 2
-            screencapture -x "shots/$1-$2-1-asked.png"
-            osascript -e 'tell application "System Events" to key code 48 using shift down' -e 'delay 0.3' -e 'tell application "System Events" to keystroke "brisatest"' -e 'tell application "System Events" to key code 48' -e 'delay 0.3' -e 'tell application "System Events" to keystroke "brisa-test"' -e 'delay 0.3' -e 'tell application "System Events" to key code 36'; sleep 4
-            screencapture -x "shots/$1-$2-2-added.png"; rows
-            sleep 6; screencapture -x "shots/$1-$2-3-later.png"
-            sleep 12; grep -vE "^ " log.txt | cut -c1-200 | uniq; killall "System Settings" Probe; sleep 2
-          }
-          build; try Privacy_AppBundles new; try Privacy_AllFiles new
-          echo "let other = 1" >> probe.swift; build; try Privacy_AppBundles rebuilt; try Privacy_AllFiles rebuilt
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: 'facts-${{ matrix.machine }}', path: shots }
   guide:
     strategy:
       fail-fast: false
       matrix:
         machine: [macos-15-intel, macos-26-intel]
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 22
+    timeout-minutes: 28
     steps:
       - uses: actions/checkout@v4
       - name: An administrator for this disposable machine
@@ -168,7 +34,7 @@ jobs:
           kill $TEST $LOOP 2>/dev/null || true
           grep -E "error: -|Test Case|Executed" beside/test.log | head -20
           xcrun xcresulttool export attachments --path beside.xcresult --output-path beside/screenshots || true
-          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service, client, auth_value, length(csreq) from access where client like '%brisa%'"
+          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service, client, auth_value, hex(csreq) from access where client like '%brisa%'"
           cp ~/Library/Logs/DiagnosticReports/Brisa* beside/ 2>/dev/null || true
       - if: always()
         uses: actions/upload-artifact@v4
@@ -181,14 +47,36 @@ jobs:
           ( for i in $(seq 1 50); do screencapture -x "dragged/$(printf %02d $i).png"; date +%T >> dragged/top.txt; top -l 1 -n 6 -o cpu -stats pid,command,cpu,mem | tail -7 >> dragged/top.txt; sleep 4; done ) &
           LOOP=$!
           TEST_RUNNER_BRISA_ADMIN=brisatest:brisa-test xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' -derivedDataPath DerivedData \
-            -resultBundlePath dragged.xcresult -only-testing:BrisaUITests/CleanupFlowTests/testAppIsDraggedIntoTheListOfMacOS test-without-building > dragged/test.log 2>&1 &
+            -resultBundlePath dragged.xcresult -only-testing:BrisaUITests/CleanupFlowTests/testTheListOfMacOSTakesTheApp test-without-building > dragged/test.log 2>&1 &
           TEST=$!
           for i in $(seq 1 45); do kill -0 $TEST 2>/dev/null || break; sleep 5; done
           kill $TEST $LOOP 2>/dev/null || true
           grep -E "error: -|Test Case|Executed" dragged/test.log | head -20
           xcrun xcresulttool export attachments --path dragged.xcresult --output-path dragged/screenshots || true
-          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service, client, auth_value, length(csreq) from access where client like '%brisa%'"
+          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service, client, auth_value, hex(csreq) from access where client like '%brisa%'"
           cp ~/Library/Logs/DiagnosticReports/Brisa* dragged/ 2>/dev/null || true
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: 'dragged-${{ matrix.machine }}', path: dragged }
+      - name: again
+        if: always()
+        timeout-minutes: 5
+        run: |
+          mkdir -p again
+          APP=DerivedData/Build/Products/Debug/Brisa.app
+          /usr/libexec/PlistBuddy -c "Add :BrisaBuild string 2" $APP/Contents/Info.plist
+          codesign -f -s - --preserve-metadata=entitlements,flags,identifier $APP; codesign -d --verbose=4 $APP 2>&1 | grep CDHash=
+          ( for i in $(seq 1 50); do screencapture -x "again/$(printf %02d $i).png"; date +%T >> again/top.txt; top -l 1 -n 6 -o cpu -stats pid,command,cpu,mem | tail -7 >> again/top.txt; sleep 4; done ) &
+          LOOP=$!
+          TEST_RUNNER_BRISA_ADMIN=brisatest:brisa-test xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' -derivedDataPath DerivedData \
+            -resultBundlePath again.xcresult -only-testing:BrisaUITests/CleanupFlowTests/testTheListOfMacOSTakesTheApp test-without-building > again/test.log 2>&1 &
+          TEST=$!
+          for i in $(seq 1 45); do kill -0 $TEST 2>/dev/null || break; sleep 5; done
+          kill $TEST $LOOP 2>/dev/null || true
+          grep -E "error: -|Test Case|Executed" again/test.log | head -20
+          xcrun xcresulttool export attachments --path again.xcresult --output-path again/screenshots || true
+          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service, client, auth_value, hex(csreq) from access where client like '%brisa%'"
+          cp ~/Library/Logs/DiagnosticReports/Brisa* again/ 2>/dev/null || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: 'again-${{ matrix.machine }}', path: again }

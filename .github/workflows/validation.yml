@@ -112,6 +112,10 @@ jobs:
         timeout-minutes: 25
         run: |
           set -o pipefail
+          # Adding an app to a list of macOS needs a password. This administrator exists only on this machine.
+          SECRET=$(uuidgen); echo "::add-mask::$SECRET"
+          sudo sysadminctl -addUser brisatest -password "$SECRET" -admin
+          export TEST_RUNNER_BRISA_ADMIN="brisatest:$SECRET"
           xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' \
             -derivedDataPath DerivedData -resultBundlePath Interface.xcresult \
             -only-testing:BrisaUITests test | tee interface.log | grep --line-buffered -E 'error:|Test Case|Executed|\*\* '

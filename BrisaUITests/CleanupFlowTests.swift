@@ -439,7 +439,7 @@ final class CleanupFlowTests: XCTestCase {
     }
 
     /// The list of macOS takes the app that leaves the card.
-    func testAppIsDraggedIntoTheListOfMacOS() throws {
+    func testTheListOfMacOSTakesTheApp() throws {
         let (app, settings, tile) = try guide()
         defer { settings.terminate() }
         let origin = settings.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
@@ -449,23 +449,27 @@ final class CleanupFlowTests: XCTestCase {
         screen("86-guide-dropped")
         // macOS asks for the password in a window of its own, and the card leaves it free.
         XCTAssertFalse(tile.exists)
-        let title = app.staticTexts["guide-title"]
-        var expected = "Leave the switch on"
-        if let words = ProcessInfo.processInfo.environment["BRISA_ADMIN"]?.split(separator: ":"), words.count == 2 {
-            // An administrator made for the test, on a machine that is thrown away.
-            settings.typeKey(.tab, modifierFlags: .shift)
-            settings.typeText(String(words[0]) + "\t" + String(words[1]) + "\r")
-            expected = "Brisa can remove apps"
-        } else {
+        guard let words = ProcessInfo.processInfo.environment["BRISA_ADMIN"]?.split(separator: ":"), words.count == 2 else {
             settings.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(tile.waitForExistence(timeout: 15), "Without the password the guide starts again")
+            return
         }
-        XCTAssertTrue(title.waitForExistence(timeout: 10))
-        sleep(3)
-        screen("88-guide-after-password")
-        XCTAssertEqual(title.value as? String ?? title.label, expected)
-        spot(app.buttons["guide-back"], in: settings).click()
-        XCTAssertTrue(app.buttons["permissions-done"].waitForExistence(timeout: 5))
-        capture(app, "87-permissions-after")
+        // An administrator made for the test, on a machine that is thrown away.
+        settings.typeKey(.tab, modifierFlags: .shift)
+        settings.typeText(String(words[0]) + "\t" + String(words[1]) + "\r")
+        let reopen = settings.buttons["Quit & Reopen"].firstMatch
+        XCTAssertTrue(reopen.waitForExistence(timeout: 15), "The app is in the list with its switch on")
+        screen("88-guide-added")
+        reopen.click()
+        // Brisa closes with its sheet open, comes back by itself and shows the sheet again.
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 15))
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
+        let done = app.buttons["permissions-done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 15))
+        sleep(2)
+        screen("87-permissions-after")
+        XCTAssertFalse(app.buttons["allow-apps"].exists, "The row says that it is allowed")
+        app.terminate()
     }
 
     /// The middle of something in the card, reached through System Settings. A click on an element of Brisa would bring

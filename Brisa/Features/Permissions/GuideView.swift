@@ -25,7 +25,7 @@ struct GuideCard: View {
             }
             switch guide.phase {
             case .showing, .dragging: tile
-            case .dropped, .done: ending.transition(.opacity)
+            case .added, .done: ending.transition(.opacity)
             }
         }
         .padding(16).frame(width: GuidePlace.card.width, height: GuidePlace.card.height, alignment: .top)
@@ -38,15 +38,15 @@ struct GuideCard: View {
         switch guide.phase {
         case .showing: "Drag Brisa into the list"
         case .dragging: "Drop it in the list"
-        case .dropped: "Leave the switch on"
-        case .done: guide.pane == .disk ? "Brisa sees the whole disk" : "Brisa can remove apps"
+        case .added: "Reopen Brisa to finish"
+        case .done: "Brisa sees the whole disk"
         }
     }
     private var detail: String {
         switch guide.phase {
         case .showing: "Already there? Turn it on."
         case .dragging: "Anywhere among the other apps."
-        case .dropped: "macOS may ask for your password."
+        case .added: guide.sure ? "It is in the list, with its switch on." : "Keep its switch on in the list."
         case .done: "You can change it here at any time."
         }
     }
@@ -78,15 +78,12 @@ struct GuideCard: View {
                     .accessibilityIdentifier("guide-back")
             } else {
                 AppFace(size: 38)
-                Button("Drag again") { guide.retry() }.buttonStyle(LinkStyle()).accessibilityIdentifier("guide-retry")
-                Spacer()
-                if guide.pane == .disk {
-                    Button("Reopen Brisa") { guide.reopen() }.buttonStyle(ActionStyle(primary: true))
-                        .help("Full access counts from the next time Brisa opens").accessibilityIdentifier("guide-reopen")
-                } else {
-                    Button("Back to Brisa") { guide.leave() }.buttonStyle(ActionStyle(primary: true))
-                        .accessibilityIdentifier("guide-back")
+                if !guide.sure {
+                    Button("Drag again") { guide.retry() }.buttonStyle(LinkStyle()).accessibilityIdentifier("guide-retry")
                 }
+                Spacer()
+                Button("Reopen Brisa") { guide.reopen() }.buttonStyle(ActionStyle(primary: true))
+                    .help("macOS gives this permission from the next time Brisa opens").accessibilityIdentifier("guide-reopen")
             }
         }.frame(height: 56)
     }
