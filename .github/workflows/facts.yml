@@ -1,5 +1,5 @@
 name: Facts
-# Temporary. The complete path of the guide, on two versions of macOS.
+# Temporary. The complete path of the guide on two versions of macOS, with both ways to reopen.
 on:
   push:
     branches: [claude/friendly-hawking-en6a9e]

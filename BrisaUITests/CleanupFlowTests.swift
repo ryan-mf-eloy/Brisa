@@ -473,7 +473,10 @@ final class CleanupFlowTests: XCTestCase {
             settings.typeKey(.return, modifierFlags: [])
         } else {
             // "Later", and then the button of the card.
-            settings.typeKey(.escape, modifierFlags: [])
+            let later = settings.buttons.matching(NSPredicate(format: "title == 'Later' OR label == 'Later'"))
+            let button = try XCTUnwrap(later.allElementsBoundByIndex.first { frame.contains($0.frame) })
+            let place = CGVector(dx: button.frame.midX, dy: button.frame.midY)
+            settings.menuBars.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(place).click()
             XCTAssertTrue(app.buttons["guide-reopen"].waitForExistence(timeout: 10))
             sleep(3)
             screen("89-guide-later")
