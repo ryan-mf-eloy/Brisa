@@ -1,82 +1,49 @@
 name: Facts
-# Temporary. Reads how the list of System Settings answers to a dragged app, on the machines of the test.
+# Temporary. Looks at the app on macOS 26, and at how it takes back an old permission of its own.
 on:
   push:
     branches: [claude/friendly-hawking-en6a9e]
     paths: ['.github/workflows/facts.yml']
 jobs:
-  guide:
+  look:
     strategy:
       fail-fast: false
       matrix:
-        machine: [macos-15-intel, macos-26-intel]
+        machine: [macos-15-intel, macos-26-intel, macos-26]
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 28
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: An administrator for this disposable machine
-        run: |
-          sw_vers; sudo sysadminctl -addUser brisatest -password brisa-test -admin 2>&1 | tail -2
-          dscl . -authonly brisatest brisa-test && echo "ready"
       - run: |
+          sw_vers
           xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' -derivedDataPath DerivedData build-for-testing | grep -E 'error:|\*\* '
-      - name: beside
+      - name: alone
+        timeout-minutes: 3
+        run: |
+          mkdir -p look; APP="$PWD/DerivedData/Build/Products/Debug/Brisa.app"
+          defaults write org.brisa.Brisa permissionsSeen -bool YES
+          open "$APP"; sleep 14
+          screencapture -x look/alone.png; sudo sample Brisa 3 -file look/alone.txt > /dev/null; ps -Ao pcpu,comm | grep Brisa | head -3
+          SYSTEM="/Library/Application Support/com.apple.TCC/TCC.db"; OWN="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
+          C="service,client,client_type,auth_value,auth_reason,auth_version,csreq,indirect_object_identifier,flags"
+          V="'org.brisa.Brisa',0,2,4,1,x'FADE0C00000000280000000100000008000000147B0864D3C3B675FBCF0E0F6F51FDA52B8AFFB85A','UNUSED',0"
+          sudo sqlite3 "$SYSTEM" "insert into access ($C) values ('kTCCServiceSystemPolicyAllFiles',$V)"
+          sqlite3 "$OWN" "insert into access ($C) values ('kTCCServiceSystemPolicyAppBundles',$V)"
+          rows() { for DB in "$SYSTEM" "$OWN"; do sudo sqlite3 "$DB" "select service, client, auth_value from access where client like '%risa%'"; done; }
+          echo "before"; rows
+          tccutil reset SystemPolicyAllFiles org.brisa.Brisa || true
+          tccutil reset SystemPolicyAppBundles org.brisa.Brisa || true
+          echo "after"; rows
+          killall Brisa || true
+      - name: tested
         if: always()
         timeout-minutes: 5
         run: |
-          mkdir -p beside
-          ( for i in $(seq 1 50); do screencapture -x "beside/$(printf %02d $i).png"; case $i in 4|7|10) sample Brisa 2 -file beside/sample$i.txt >/dev/null 2>&1;; esac; date +%T >> beside/top.txt; top -l 2 -s 1 -n 6 -o cpu -stats pid,command,cpu,mem | tail -6 >> beside/top.txt; sleep 4; done ) &
-          LOOP=$!
-          TEST_RUNNER_BRISA_ADMIN=brisatest:brisa-test xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' -derivedDataPath DerivedData \
-            -resultBundlePath beside.xcresult -only-testing:BrisaUITests/CleanupFlowTests/testGuideStaysBesideSystemSettings test-without-building > beside/test.log 2>&1 &
-          TEST=$!
-          for i in $(seq 1 45); do kill -0 $TEST 2>/dev/null || break; sleep 5; done
-          kill $TEST $LOOP 2>/dev/null || true
-          grep -E "error: -|Test Case|Executed" beside/test.log | head -20
-          xcrun xcresulttool export attachments --path beside.xcresult --output-path beside/screenshots || true
-          for DB in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do echo "in $DB"; sudo sqlite3 "$DB" "select service, client, client_type, auth_value, hex(csreq) from access where client like '%risa%'"; done
-          cp ~/Library/Logs/DiagnosticReports/Brisa* beside/ 2>/dev/null || true
+          ( sleep 25; for i in 1 2 3; do sudo sample Brisa 3 -file look/tested$i.txt > /dev/null; ps -Ao pcpu,comm | grep -i "MacOS/Brisa" | head -3; sleep 15; done ) &
+          xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' -derivedDataPath DerivedData \
+            -resultBundlePath look.xcresult -only-testing:BrisaUITests/CleanupFlowTests/testGuideStaysBesideSystemSettings test-without-building > look/test.log 2>&1 || true
+          grep -E "error: -|Test Case|Executed" look/test.log | head -20
+          xcrun xcresulttool export attachments --path look.xcresult --output-path look/screenshots || true
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: 'beside-${{ matrix.machine }}', path: beside }
-      - name: dragged
-        if: always()
-        timeout-minutes: 5
-        run: |
-          mkdir -p dragged
-          ( for i in $(seq 1 50); do screencapture -x "dragged/$(printf %02d $i).png"; case $i in 4|7|10) sample Brisa 2 -file dragged/sample$i.txt >/dev/null 2>&1;; esac; date +%T >> dragged/top.txt; top -l 2 -s 1 -n 6 -o cpu -stats pid,command,cpu,mem | tail -6 >> dragged/top.txt; sleep 4; done ) &
-          LOOP=$!
-          TEST_RUNNER_BRISA_ADMIN=brisatest:brisa-test xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' -derivedDataPath DerivedData \
-            -resultBundlePath dragged.xcresult -only-testing:BrisaUITests/CleanupFlowTests/testTheListOfMacOSTakesTheApp test-without-building > dragged/test.log 2>&1 &
-          TEST=$!
-          for i in $(seq 1 45); do kill -0 $TEST 2>/dev/null || break; sleep 5; done
-          kill $TEST $LOOP 2>/dev/null || true
-          grep -E "error: -|Test Case|Executed" dragged/test.log | head -20
-          xcrun xcresulttool export attachments --path dragged.xcresult --output-path dragged/screenshots || true
-          for DB in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do echo "in $DB"; sudo sqlite3 "$DB" "select service, client, client_type, auth_value, hex(csreq) from access where client like '%risa%'"; done
-          cp ~/Library/Logs/DiagnosticReports/Brisa* dragged/ 2>/dev/null || true
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: 'dragged-${{ matrix.machine }}', path: dragged }
-      - name: again
-        if: always()
-        timeout-minutes: 5
-        run: |
-          mkdir -p again
-          APP=DerivedData/Build/Products/Debug/Brisa.app
-          /usr/libexec/PlistBuddy -c "Add :BrisaBuild string 2" $APP/Contents/Info.plist
-          codesign -f -s - --preserve-metadata=entitlements,flags,identifier $APP; codesign -d --verbose=4 $APP 2>&1 | grep CDHash=
-          ( for i in $(seq 1 50); do screencapture -x "again/$(printf %02d $i).png"; case $i in 4|7|10) sample Brisa 2 -file again/sample$i.txt >/dev/null 2>&1;; esac; date +%T >> again/top.txt; top -l 2 -s 1 -n 6 -o cpu -stats pid,command,cpu,mem | tail -6 >> again/top.txt; sleep 4; done ) &
-          LOOP=$!
-          TEST_RUNNER_BRISA_ADMIN=brisatest:brisa-test xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' -derivedDataPath DerivedData \
-            -resultBundlePath again.xcresult -only-testing:BrisaUITests/CleanupFlowTests/testTheListOfMacOSTakesTheApp test-without-building > again/test.log 2>&1 &
-          TEST=$!
-          for i in $(seq 1 45); do kill -0 $TEST 2>/dev/null || break; sleep 5; done
-          kill $TEST $LOOP 2>/dev/null || true
-          grep -E "error: -|Test Case|Executed" again/test.log | head -20
-          xcrun xcresulttool export attachments --path again.xcresult --output-path again/screenshots || true
-          for DB in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do echo "in $DB"; sudo sqlite3 "$DB" "select service, client, client_type, auth_value, hex(csreq) from access where client like '%risa%'"; done
-          cp ~/Library/Logs/DiagnosticReports/Brisa* again/ 2>/dev/null || true
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: 'again-${{ matrix.machine }}', path: again }
+        with: { name: 'look-${{ matrix.machine }}', path: look }
