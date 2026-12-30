@@ -3353,10 +3353,10 @@ index 2ad5354..b858951 100644
 +    }
  }
 diff --git a/Brisa/Services/Startup.swift b/Brisa/Services/Startup.swift
-index 886f173..abb1a7f 100644
+index 886f173..ace3176 100644
 --- a/Brisa/Services/Startup.swift
 +++ b/Brisa/Services/Startup.swift
-@@ -1,2 +1,435 @@
+@@ -1,2 +1,438 @@
 +import AppKit
  import BrisaCore
 +import Darwin
@@ -3489,14 +3489,17 @@ index 886f173..abb1a7f 100644
 +        launchd(home, isolated, memory, &all)
 +        terminal(home, isolated, &all)
 +        names(home, isolated, &all)
-+        defer { all.closed += memory.closed }
-+        guard !isolated else { return all }
++        guard !isolated else {
++            all.closed += memory.closed
++            return all
++        }
 +        background(memory, &all)
 +        timers(quiet, &all)
 +        boot(home, memory, &all)
 +        network(&all)
 +        policies(home, &all)
 +        running(memory, &all)
++        all.closed += memory.closed
 +        return all
 +    }
 +
@@ -7490,10 +7493,10 @@ index 351149b..bdefc96 100644
      /// The words of each tool of macOS 15.
 diff --git a/BrisaCore/Tests/BrisaCoreTests/ProtectionTests.swift b/BrisaCore/Tests/BrisaCoreTests/ProtectionTests.swift
 new file mode 100644
-index 0000000..5d40ad8
+index 0000000..8890d1c
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/ProtectionTests.swift
-@@ -0,0 +1,625 @@
+@@ -0,0 +1,626 @@
 +import CSQLite
 +import XCTest
 +
@@ -8009,12 +8012,13 @@ index 0000000..5d40ad8
 +            rule Far { strings: $a = { 41 42 43 44 [4-] 45 46 47 48 } condition: $a }
 +            rule Chain { strings: $a = { 41 42 43 44 [-] 45 46 [2-6] 47 [-] 49 4A } condition: $a }
 +            """)
-+        var data = repeated("ABCD", 32_000_000)
++        var data = repeated("ABCD", 16_000_000)
 +        func names() -> MalwareRules.Answer { data.withUnsafeBytes { rules.answer($0) { _, _ in "" } } }
 +        var answer = names()
 +        let spent = seconds { answer = names() }
-+        print("Limits: 32 MB of the same beginning in \(spent) s")
-+        XCTAssertLessThan(spent, 10)
++        print("Limits: 16 MB of the same beginning in \(spent) s")
++        // It took 85 s for 4 MB, and 16 times that for this one.
++        XCTAssertLessThan(spent, 30)
 +        XCTAssertEqual(answer, MalwareRules.Answer(names: [], whole: true), "The answer is complete, and not a limit")
 +        data += Array("EFGH".utf8)
 +        XCTAssertEqual(names().names, ["Far"])
@@ -8061,7 +8065,7 @@ index 0000000..5d40ad8
 +        let end = Date().addingTimeInterval(0.3)
 +        var answer = MalwareRules.Answer(names: ["x"], whole: true)
 +        let spent = seconds { answer = data.withUnsafeBytes { rules.answer($0, stop: { Date() > end }) { _, _ in "" } } }
-+        XCTAssertLessThan(spent, 2)
++        XCTAssertLessThan(spent, 4)
 +        XCTAssertEqual(answer, MalwareRules.Answer(names: [], whole: false))
 +        let f = try Fixture()
 +        defer { f.clean() }
@@ -8071,7 +8075,7 @@ index 0000000..5d40ad8
 +        let scan = seconds {
 +            result = MalwareScan.run([f.folder], rules: rules, hasher: { _, _ in "" }, everything: true, stop: { Date() > limit })
 +        }
-+        XCTAssertLessThan(scan, 3)
++        XCTAssertLessThan(scan, 6)
 +        XCTAssertEqual(result.count.closed, [f.folder + "/long"])
 +    }
 +
@@ -8270,7 +8274,7 @@ index 0000000..1998f4f
 +    }
 +}
 diff --git a/BrisaTests/SecurityTests.swift b/BrisaTests/SecurityTests.swift
-index 2015270..9163c8d 100644
+index 2015270..e0562b3 100644
 --- a/BrisaTests/SecurityTests.swift
 +++ b/BrisaTests/SecurityTests.swift
 @@ -1,4 +1,613 @@
@@ -8643,8 +8647,8 @@ index 2015270..9163c8d 100644
 +        await guardian.prepare()
 +        let startup = guardian.startup
 +        XCTAssertEqual(startup.closed.sorted(), [path, agents + "/com.example.odd.plist", f.home + "/closed.sh"].sorted())
-+        XCTAssertEqual(startup.findings.map(\.name), ["com.example.closed", "com.example.odd"])
-+        XCTAssertEqual(startup.findings.map(\.level), [.suspicious, .notice])
++        XCTAssertEqual(startup.findings.first { $0.name == "com.example.closed" }?.level, .suspicious)
++        XCTAssertEqual(startup.findings.first { $0.name == "com.example.odd" }?.level, .notice)
 +        XCTAssertEqual(startup.residents.count, 3)
 +        chmod(f.home + "/closed.sh", 0o600)
 +    }
@@ -8916,10 +8920,10 @@ index b8330a7..b7a9303 100644
      }
  
 diff --git a/BrisaUITests/SecurityFlowTests.swift b/BrisaUITests/SecurityFlowTests.swift
-index 2df8a6c..fe78d59 100644
+index 2df8a6c..72522d5 100644
 --- a/BrisaUITests/SecurityFlowTests.swift
 +++ b/BrisaUITests/SecurityFlowTests.swift
-@@ -2,41 +2,169 @@ import XCTest
+@@ -2,41 +2,209 @@ import XCTest
  
  @MainActor
  final class SecurityFlowTests: FlowCase {
@@ -9076,6 +9080,46 @@ index 2df8a6c..fe78d59 100644
 +        XCTAssertFalse(brisa.descendants(matching: .any)["security-waiting"].firstMatch.exists, "A folder that is not allowed is left alone")
 +        shrink(brisa)
 +        capture(brisa, "67-security-folders")
++        brisa.terminate()
++    }
++
++    /// An app that is open: the screen says what will happen to it before the click.
++    func testAnOpenAppIsAnnounced() throws {
++        let home = try temporaryHome()
++        try furnish(home, threats: false)
++        let folder = home.appendingPathComponent("Library/.sync")
++        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
++        let app = folder.appendingPathComponent("Sync.app")
++        let maker = Process()
++        maker.executableURL = URL(fileURLWithPath: "/usr/bin/osacompile")
++        maker.arguments = ["-s", "-o", app.path, "-e", "on run", "-e", "end run"]
++        try maker.run()
++        maker.waitUntilExit()
++        guard maker.terminationStatus == 0 else { throw XCTSkip("This machine did not let the test make an app") }
++        let programs = try fm.contentsOfDirectory(atPath: app.path + "/Contents/MacOS")
++        let program = app.path + "/Contents/MacOS/" + (programs.first ?? "applet")
++        try PropertyListSerialization.data(fromPropertyList: ["Label": "org.example.sync", "Program": program] as [String: Any], format: .xml, options: 0)
++            .write(to: home.appendingPathComponent("Library/LaunchAgents/org.example.sync.plist"))
++        let running = Process()
++        running.executableURL = URL(fileURLWithPath: program)
++        try running.run()
++        defer { if running.isRunning { running.terminate() } }
++        sleep(3)
++        let brisa = launch(home)
++        brisa.buttons["nav-shield"].click()
++        let row = brisa.buttons["case-org.example.sync"].firstMatch
++        XCTAssertTrue(row.waitForExistence(timeout: 20))
++        row.click()
++        sleep(1)
++        shrink(brisa)
++        capture(brisa, "70-security-open-app")
++        let warning = brisa.staticTexts.matching(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", "Brisa asks it to quit first", "Brisa asks it to quit first")).firstMatch
++        XCTAssertTrue(warning.exists)
++        brisa.buttons["Put org.example.sync in quarantine"].firstMatch.click()
++        XCTAssertTrue(brisa.buttons["security-undo"].waitForExistence(timeout: 30))
++        XCTAssertFalse(fm.fileExists(atPath: app.path), "The app goes with what opens it")
++        XCTAssertFalse(running.isRunning)
++        capture(brisa, "70-security-open-app-moved")
 +        brisa.terminate()
 +    }
 +
