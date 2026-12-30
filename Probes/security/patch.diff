@@ -592,10 +592,10 @@ index e73a2a8..b21142c 100644
 +    }
 +}
 diff --git a/Brisa/Features/Security/SecurityView.swift b/Brisa/Features/Security/SecurityView.swift
-index d49798f..a064167 100644
+index d49798f..03b59fc 100644
 --- a/Brisa/Features/Security/SecurityView.swift
 +++ b/Brisa/Features/Security/SecurityView.swift
-@@ -14,42 +14,65 @@ struct CheckButton: View {
+@@ -14,42 +14,64 @@ struct CheckButton: View {
      }
  }
  
@@ -609,7 +609,6 @@ index d49798f..a064167 100644
      @Environment(Permissions.self) private var permissions
      @Environment(Router.self) private var router
 +    @AppStorage(Guardian.pace) private var pace = ScanPace.never.rawValue
-+    @AppStorage(Guardian.paceSince) private var paceSince = Date.distantPast
      @State private var removing: Finding?
      @State private var dropping = false
  
@@ -666,7 +665,7 @@ index d49798f..a064167 100644
          }
          .dropDestination(for: URL.self) { urls, _ in
              guard !guardian.busy else { return false }
-@@ -72,13 +95,17 @@ struct SecurityView: View {
+@@ -72,13 +94,17 @@ struct SecurityView: View {
          }
      }
  
@@ -687,7 +686,7 @@ index d49798f..a064167 100644
          text += guardian.clam == nil ? "With ClamAV installed, chosen items are checked by it too. " : "ClamAV also checks the items you choose. "
          return text + "Nothing leaves the Mac. Pictures, video and large documents are left out of a wide scan. A clean result means that nothing known was found, not that the Mac is proven safe."
      }
-@@ -88,32 +115,54 @@ struct SecurityView: View {
+@@ -88,32 +114,54 @@ struct SecurityView: View {
      private var start: some View {
          ScrollView {
              VStack(alignment: .leading, spacing: 16) {
@@ -724,7 +723,7 @@ index d49798f..a064167 100644
 +                    PillMenu(label: "Scan by itself", title: pace) {
 +                        Picker("Scan by itself", selection: $pace) { ForEach(ScanPace.allCases) { Text($0.rawValue).tag($0.rawValue) } }.pickerStyle(.inline)
 +                    }.accessibilityIdentifier("scan-pace")
-+                }.padding(.horizontal, 4).entrance(5).onChange(of: pace) { _, _ in paceSince = Date() }
++                }.padding(.horizontal, 4).entrance(5).onChange(of: pace) { _, _ in UserDefaults.standard.set(Date(), forKey: Guardian.paceSince) }
 +                HStack(alignment: .top, spacing: 16) {
 +                    ArrivalsCard().entrance(6)
 +                    protections.entrance(7)
@@ -752,7 +751,7 @@ index d49798f..a064167 100644
      private func card(_ symbol: String, _ title: String, _ text: String, _ id: String, _ run: @escaping () -> Void) -> some View {
          ChoiceCard(symbol: symbol, title: title, text: text, active: false, choose: run)
              .accessibilityIdentifier("scan-malware-" + id)
-@@ -121,18 +170,18 @@ struct SecurityView: View {
+@@ -121,18 +169,18 @@ struct SecurityView: View {
  
      /// The doors that macOS itself keeps. Brisa only reads them.
      private var protections: some View {
@@ -777,7 +776,7 @@ index d49798f..a064167 100644
      }
  
      private func cell(_ shield: Shield) -> some View {
-@@ -140,70 +189,15 @@ struct SecurityView: View {
+@@ -140,70 +188,15 @@ struct SecurityView: View {
          let color: Color = on == nil ? Ink.muted : on == true ? Ink.mint : Ink.gold
          let word = on == nil ? "Unknown" : on == true ? "On" : "Off"
          return HStack(spacing: 10) {
@@ -853,7 +852,7 @@ index d49798f..a064167 100644
      // MARK: While it runs
  
      private var progress: some View {
-@@ -220,7 +214,7 @@ struct SecurityView: View {
+@@ -220,7 +213,7 @@ struct SecurityView: View {
                          "Time",
                          Duration.seconds(max(0, Int(clock.date.timeIntervalSince(guardian.started)))).formatted(.time(pattern: .minuteSecond)))
                  }
@@ -862,7 +861,7 @@ index d49798f..a064167 100644
              }.padding(.top, 18)
              Text(count.path.isEmpty ? " " : Fmt.path(count.path, home: library.home)).secondaryText(12).lineLimit(1)
                  .truncationMode(.middle).frame(maxWidth: 440).padding(.top, 10)
-@@ -232,19 +226,21 @@ struct SecurityView: View {
+@@ -232,19 +225,21 @@ struct SecurityView: View {
  
      // MARK: After
  
@@ -889,7 +888,7 @@ index d49798f..a064167 100644
          if guardian.signed > 0 && guardian.untold == 0 {
              parts.append(guardian.signed == 1 ? "The app is signed." : "The \(Fmt.count(guardian.signed)) apps are signed.")
          } else if guardian.untold > 0 {
-@@ -254,34 +250,36 @@ struct SecurityView: View {
+@@ -254,34 +249,36 @@ struct SecurityView: View {
          return parts.joined(separator: " ")
      }
  
@@ -948,7 +947,7 @@ index d49798f..a064167 100644
                  }
              }.lineLimit(1).padding(.top, 6)
              if guardian.partial {
-@@ -290,19 +288,21 @@ struct SecurityView: View {
+@@ -290,19 +287,21 @@ struct SecurityView: View {
                      Button("Give more access") { router.permissions = true }.buttonStyle(LinkStyle())
                  }
              }
@@ -979,7 +978,7 @@ index d49798f..a064167 100644
                  Spacer()
                  Button("Done") { guardian.reset() }.buttonStyle(ActionStyle(primary: true))
                      .accessibilityIdentifier("security-done")
-@@ -310,6 +310,18 @@ struct SecurityView: View {
+@@ -310,6 +309,18 @@ struct SecurityView: View {
          }
      }
  
@@ -998,7 +997,7 @@ index d49798f..a064167 100644
      private var place: String {
          switch guardian.mode {
          case .quick: "Quick scan"
-@@ -323,27 +335,6 @@ struct SecurityView: View {
+@@ -323,27 +334,6 @@ struct SecurityView: View {
          let name = (first as NSString).lastPathComponent
          return guardian.targets.count > 1 ? "\(name) and \(guardian.targets.count - 1) more" : name
      }
