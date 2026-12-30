@@ -98,12 +98,15 @@ public struct AlertLog: Codable, Equatable, Sendable {
         memory.trim(now)
     }
 
-    /// The open note about something that is over. What is over needs no attention, so it counts as read.
+    /// Closes every open note about something that is over, because one that got worse has two. What is over needs no
+    /// attention, so it counts as read. Gives the newest one.
     @discardableResult public mutating func end(_ key: String, at date: Date?) -> AlertNote? {
-        guard let index = notes.firstIndex(where: { $0.key == key && $0.ended == nil }) else { return nil }
-        notes[index].ended = date ?? notes[index].date
-        notes[index].read = true
-        return notes[index]
+        let open = notes.indices.filter { notes[$0].key == key && notes[$0].ended == nil }
+        for index in open {
+            notes[index].ended = date ?? notes[index].date
+            notes[index].read = true
+        }
+        return open.first.map { notes[$0] }
     }
 
     public mutating func read(_ id: UUID) {

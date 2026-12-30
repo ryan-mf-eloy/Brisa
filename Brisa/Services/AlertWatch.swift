@@ -112,24 +112,35 @@ enum WireProbe {
         let link = NWConnection(host: NWEndpoint.Host(host), port: port, using: .tcp)
         let queue = DispatchQueue(label: "brisa.page", qos: .utility)
         let open = OSAllocatedUnfairLock(initialState: true)
+        let page = OSAllocatedUnfairLock(initialState: Data())
         return await withCheckedContinuation { next in
             @Sendable func end(_ answer: LinkAnswer) {
                 guard open.withLock({ was in defer { was = false }; return was }) else { return }
                 link.cancel()
                 next.resume(returning: answer)
             }
+            // The answer may come in pieces, and more so on the bad line where it is asked.
+            @Sendable func listen() {
+                link.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, closed, problem in
+                    let all = page.withLock { page in
+                        page.append(data ?? Data())
+                        return page
+                    }
+                    if problem != nil { return end(TestPage.broken(all)) }
+                    if let answer = TestPage.answer(all, whole: closed) { return end(answer) }
+                    listen()
+                }
+            }
             link.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
                     link.send(content: Data(TestPage.request.utf8), completion: .idempotent)
-                    link.receive(minimumIncompleteLength: 200, maximumLength: 4096) { data, _, _, _ in
-                        end(TestPage.answer(String(decoding: data ?? Data(), as: UTF8.self)))
-                    }
+                    listen()
                 case .failed: end(.none)
                 default: break
                 }
             }
-            queue.asyncAfter(deadline: .now() + patience) { end(.none) }
+            queue.asyncAfter(deadline: .now() + patience) { end(TestPage.broken(page.withLock { $0 })) }
             link.start(queue: queue)
         }
     }
@@ -409,9 +420,11 @@ enum WireProbe {
             return
         }
         guard doubt.asks(voices, awake: awake) else { return }
-        link.answer = await source.page()
-        doubt.heard(link.answer, awake: awake)
-        if link.answer == .yes { wires.answered() }
+        let said = await source.page()
+        doubt.heard(said, awake: awake)
+        // An answer nobody understands changes nothing: neither a new problem nor the end of one.
+        if said != .unknown { link.answer = said }
+        if said == .yes { wires.answered() }
     }
 }
 

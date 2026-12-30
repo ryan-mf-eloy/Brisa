@@ -105,7 +105,8 @@ public struct Doubt: Sendable {
 
     public mutating func heard(_ answer: LinkAnswer, awake: TimeInterval) {
         asked = awake
-        fine = answer == .yes ? fine + 1 : 0
+        // An answer nobody understands is no reason to insist either.
+        fine = answer == .yes || answer == .unknown ? fine + 1 : 0
     }
     /// Without the page, only several silent servers for longer are a proof.
     public static func proves(_ voices: WireWatch.Voices) -> Bool { voices.silence >= 90 && voices.deaf >= 3 }
@@ -117,10 +118,38 @@ public struct Doubt: Sendable {
 public enum TestPage {
     public static let host = "captive.apple.com"
     public static let request = "GET /hotspot-detect.html HTTP/1.0\r\nHost: \(host)\r\nUser-Agent: Brisa\r\nConnection: close\r\n\r\n"
-    /// Another page in its place is the sign-in of a hotel or an airport.
-    public static func answer(_ text: String) -> LinkAnswer {
-        guard text.hasPrefix("HTTP/") else { return .none }
-        return text.contains(">Success<") ? .yes : .signIn
+    /// Enough for this page, and for the beginning of any other.
+    public static let limit = 16_384
+
+    /// What the text that arrived so far means, or nil while the rest may change it. Another complete page in its place,
+    /// or the way to another one, is the sign-in of a hotel. An error of a server on the way is neither an outage nor a
+    /// sign-in, and nobody should be told about it.
+    /// - Parameter whole: nothing else comes.
+    public static func answer(_ data: Data, whole: Bool) -> LinkAnswer? {
+        guard let end = data.range(of: Data("\r\n\r\n".utf8)) else { return whole ? .unknown : nil }
+        let lines = String(decoding: data[..<end.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
+        let first = lines[0].split(separator: " ")
+        guard first.count >= 2, first[0].hasPrefix("HTTP/"), let code = Int(first[1]) else { return .unknown }
+        if [301, 302, 303, 307, 308].contains(code) { return .signIn }
+        guard code == 200 else { return .unknown }
+        let body = data[end.upperBound...]
+        if body.range(of: Data(">Success<".utf8)) != nil { return .yes }
+        // Closing is the end only when no size was promised. A page that was cut in the middle says nothing.
+        var complete = whole
+        if let size = size(lines) { complete = body.count >= size }
+        guard complete || data.count >= limit else { return whole ? .unknown : nil }
+        return body.isEmpty ? .unknown : .signIn
+    }
+
+    private static func size(_ headers: [String]) -> Int? {
+        let name = "content-length:"
+        let line = headers.first { $0.lowercased().hasPrefix(name) }
+        return line.flatMap { Int($0.dropFirst(name.count).trimmingCharacters(in: .whitespaces)) }
+    }
+
+    /// The patience ended, or the connection broke. Somebody who began to answer is there.
+    public static func broken(_ data: Data) -> LinkAnswer {
+        data.isEmpty ? .none : answer(data, whole: false) ?? .unknown
     }
 }
 

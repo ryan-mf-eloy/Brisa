@@ -341,6 +341,22 @@ final class AlertTests: XCTestCase {
         XCTAssertEqual(mac.over, ["drops"])
     }
 
+    func testTurningTheWiFiOffIsNotADrop() {
+        var mac = Mac()
+        for _ in 0..<4 {
+            mac.run(15) { $0.link = .off }
+            mac.run(90) { $0.link = .fine }
+        }
+        XCTAssertEqual(mac.titles, [], "The person did it, and not the router")
+        // It joins the network again before it has an address.
+        for _ in 0..<4 {
+            mac.run(15) { $0.link = .off }
+            mac.run(15) { $0.link = .lost }
+            mac.run(90) { $0.link = .fine }
+        }
+        XCTAssertEqual(mac.titles, [])
+    }
+
     func testWeakSignalAndSlowAnswers() {
         var mac = Mac()
         var weak = LinkLook.fine
@@ -466,12 +482,39 @@ final class AlertTests: XCTestCase {
         XCTAssertNil(watch.look(list([3, 1.5, 1.2, 0.05], 4), awake: 60).delay, "Connections at rest keep an old number")
     }
 
+    /// What Apple sends today: 385 bytes of headers and 69 of page.
+    private let apple = "HTTP/1.1 200 OK\r\ncontent-length: 69\r\ncache-control: max-age=31536000\r\ncontent-type: text/html\r\n"
+        + "via: http/1.1 edge-fx-044.ts.apple.com (acdn/29.17865)\r\nx-cache: hit-fresh\r\naccess-control-allow-origin: *\r\n"
+        + "connection: close\r\n\r\n<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>\n"
+
     func testTheTestPageOfApple() {
-        XCTAssertEqual(
-            TestPage.answer("HTTP/1.0 200 OK\r\n\r\n<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>"), .yes)
-        XCTAssertEqual(TestPage.answer("HTTP/1.1 302 Found\r\nLocation: http://hotel.example/login\r\n\r\n"), .signIn)
-        XCTAssertEqual(TestPage.answer(""), .none)
+        func said(_ text: String, whole: Bool = true) -> LinkAnswer? { TestPage.answer(Data(text.utf8), whole: whole) }
+        XCTAssertEqual(said(apple), .yes)
+        // Cut anywhere, it is never the sign-in of a hotel.
+        for length in 0..<apple.utf8.count {
+            let part = Data(apple.utf8.prefix(length))
+            let answer = TestPage.answer(part, whole: false)
+            XCTAssertTrue(answer == nil || answer == .yes, "\(length) bytes say \(String(describing: answer))")
+            XCTAssertNotEqual(TestPage.answer(part, whole: true), .signIn, "\(length) bytes, and then it closed")
+            XCTAssertNotEqual(TestPage.broken(part), .signIn, "\(length) bytes, and then it broke")
+        }
+        XCTAssertEqual(TestPage.broken(Data()), .none, "Nobody was there")
+        XCTAssertEqual(said("HTTP/1.1 302 Found\r\nLocation: http://hotel.example/login\r\n\r\n"), .signIn)
+        XCTAssertEqual(said("HTTP/1.1 307 Temporary Redirect\r\nLocation: /in\r\n\r\n", whole: false), .signIn)
+        // The page of the hotel in its place, with a size, without one, and too long to read.
+        XCTAssertEqual(said("HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\nWelcome", whole: false), .signIn)
+        XCTAssertNil(said("HTTP/1.1 200 OK\r\n\r\nWelcome", whole: false), "More may come")
+        XCTAssertEqual(said("HTTP/1.1 200 OK\r\n\r\nWelcome"), .signIn)
+        XCTAssertEqual(said("HTTP/1.1 200 OK\r\n\r\n" + String(repeating: "Welcome ", count: 3000), whole: false), .signIn)
+        XCTAssertEqual(said("HTTP/1.1 200 OK\r\nContent-Length: 900\r\n\r\nWel"), .unknown, "Cut in the middle")
+        // Errors on the way, and what is not this protocol.
+        for text in ["HTTP/1.1 503 Service Unavailable\r\n\r\nBusy", "HTTP/1.1 404 Not Found\r\n\r\n", "HTTP/1.1 200 OK\r\n\r\n", "SSH-2.0\r\n", ""] {
+            XCTAssertEqual(said(text), .unknown, text)
+        }
         XCTAssertTrue(TestPage.request.hasSuffix("\r\n\r\n"))
+        var doubt = Doubt()
+        doubt.heard(.unknown, awake: 0)
+        XCTAssertEqual(doubt.pause, 300, "An error that stays is not asked all night")
     }
 
     // MARK: List and file
@@ -509,6 +552,32 @@ final class AlertTests: XCTestCase {
         log.trim(now + 31 * 86400)
         XCTAssertEqual(log.notes, [])
         XCTAssertEqual(Set(log.memory.told.keys), ["space"], "What still goes on is remembered")
+    }
+
+    /// "Getting full", then "almost full", and then there is space again: nothing of it may stay unread.
+    func testWhatGotWorseEndsCompletely() {
+        var mac = Mac()
+        var log = AlertLog()
+        func keep() {
+            for fact in mac.said {
+                log.add(AlertNote(kind: fact.kind, level: fact.level, title: fact.title, text: fact.text, date: mac.date, key: fact.key))
+            }
+            for key in mac.over { log.end(key, at: mac.date) }
+            mac.said = []
+            mac.over = []
+        }
+        mac.run(120, every: 60) { $0.free = 18 * self.GB; $0.total = 500 * self.GB }
+        keep()
+        log.add(AlertNote(kind: .heat, level: .warning, title: "Your Mac is hot", text: "", date: mac.date, key: "heat"))
+        mac.run(120, every: 60) { $0.free = 3 * self.GB; $0.total = 500 * self.GB }
+        keep()
+        XCTAssertEqual(log.notes.filter { $0.key == "space" }.map(\.title), ["The disk is almost full", "The disk is getting full"])
+        XCTAssertEqual(log.unread, 3)
+        mac.run(180, every: 60) { $0.free = 90 * self.GB; $0.total = 500 * self.GB }
+        keep()
+        XCTAssertEqual(log.notes.filter { $0.key == "space" }.map(\.ended), [mac.date, mac.date])
+        XCTAssertEqual(log.notes.filter { !$0.read }.map(\.key), ["heat"], "Another subject stays open")
+        XCTAssertNil(log.end("space", at: mac.date), "Once")
     }
 
     func testFileIsPrivateAndABrokenOneStartsAgain() throws {

@@ -406,7 +406,8 @@ public struct AlertRules: Sendable {
     private mutating func connection(_ link: LinkLook, _ look: MacLook, _ out: inout [AlertChange]) {
         let trouble = Self.trouble(link)
         let online = link.linked && trouble == nil && link.way != .unknown
-        if wasOnline && !online && link.way != .unknown { falls.append(look.awake) }
+        // Without the cable or the Wi-Fi network there is nothing to fall: the person turned it off or went away.
+        if wasOnline && !online && link.linked && link.way != .unknown { falls.append(look.awake) }
         if link.way != .unknown { wasOnline = online }
         falls.removeAll { look.awake - $0 > Limit.dropsFor }
 
