@@ -155,7 +155,7 @@ final class ConversationTests: XCTestCase {
 
     func testNamesOfModelsForPeople() {
         for (id, name) in [
-            ("gpt-6.2-sol", "GPT-6.2 Sol"), ("GPT-6.2-Sol", "GPT-6.2 Sol"), ("GPT-6.1 Terra", "GPT-6.1 Terra"), ("gpt-4o-mini", "GPT-4o Mini"),
+            ("gpt-9.1-star", "GPT-9.1 Star"), ("GPT-9.1-Star", "GPT-9.1 Star"), ("GPT-9.1 Moon", "GPT-9.1 Moon"), ("gpt-9o-mini", "GPT-9o Mini"),
             ("gpt-9", "GPT-9"), ("gemini-9-flash", "Gemini 9 Flash"),
             ("claude-opus-9-1", "Claude Opus 9.1"), ("odd", "Odd"), ("", ""),
         ] {

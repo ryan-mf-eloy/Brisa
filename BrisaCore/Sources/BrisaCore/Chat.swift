@@ -144,7 +144,7 @@ public struct ChatModel: Sendable, Identifiable, Equatable {
         self.usual = usual.flatMap { levels.contains($0) ? $0 : nil }
     }
 
-    /// "gpt-6.2-sol" and "GPT-6.2-Sol" become "GPT-6.2 Sol", as OpenAI writes it for people. The numbers of a version may
+    /// "gpt-9.1-star" and "GPT-9.1-Star" become "GPT-9.1 Star", as OpenAI writes it for people. The numbers of a version may
     /// also come apart, as in "claude-opus-9-1".
     public static func readable(_ id: String) -> String {
         guard !id.contains(" ") else { return id }
