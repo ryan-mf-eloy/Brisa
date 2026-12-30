@@ -450,7 +450,7 @@ index 9ad4a38..45e4425 100644
  }
  
 diff --git a/Brisa/Features/Assistant/ChatView.swift b/Brisa/Features/Assistant/ChatView.swift
-index b50c43f..013fec1 100644
+index b50c43f..2e2b3f7 100644
 --- a/Brisa/Features/Assistant/ChatView.swift
 +++ b/Brisa/Features/Assistant/ChatView.swift
 @@ -1,7 +1,8 @@
@@ -730,7 +730,7 @@ index b50c43f..013fec1 100644
      // MARK: Field
  
      private var field: some View {
-@@ -210,49 +288,33 @@ struct ChatView: View {
+@@ -210,49 +288,39 @@ struct ChatView: View {
                          // The system draws its own placeholder too dark for this background.
                          if talk.draft.isEmpty { Text("Ask about this Mac").secondaryText(15).accessibilityHidden(true) }
                      }.padding(.vertical, 8)
@@ -741,7 +741,13 @@ index b50c43f..013fec1 100644
 -                        .foregroundStyle(Ink.background).frame(width: 34, height: 34).background(Ink.pink, in: Circle())
 -                }.buttonStyle(.plain).disabled(!talk.busy && talk.draft.isEmpty).opacity(talk.busy || !talk.draft.isEmpty ? 1 : 0.4)
 -                    .accessibilityLabel(talk.busy ? "Stop" : "Send").accessibilityIdentifier("chat-send")
-+                if !talk.silent { send }
++                if !talk.silent {
++                    send
++                } else if !talk.messages.isEmpty {
++                    // Whoever answered this conversation is gone, and the welcome with its button is not here.
++                    Button("Connect") { router.assistantPane = .connections }.buttonStyle(ActionStyle(primary: true))
++                        .accessibilityLabel("Connect an assistant").accessibilityIdentifier("chat-connect")
++                }
              }
 -            HStack(spacing: 6) {
 -                provider
@@ -797,7 +803,7 @@ index b50c43f..013fec1 100644
      }
  
      /// Everything the provider receives besides the words of the person, exactly as it goes.
-@@ -264,19 +326,21 @@ struct ChatView: View {
+@@ -264,19 +332,21 @@ struct ChatView: View {
                      let on = talk.subjects.contains(subject)
                      Button {
                          if on { talk.subjects.remove(subject) } else { talk.subjects.insert(subject) }
@@ -824,7 +830,7 @@ index b50c43f..013fec1 100644
                  .fixedSize(horizontal: false, vertical: true)
          }.padding(18).frame(width: 420).foregroundStyle(Ink.text).background(Ink.panel)
      }
-@@ -288,6 +352,7 @@ extension ChatAction {
+@@ -288,6 +358,7 @@ extension ChatAction {
          case .processes: "See processes"
          case .stop(let name): "Quit \(name)…"
          case .temperature: "See temperature"
@@ -832,7 +838,7 @@ index b50c43f..013fec1 100644
          case .storage: "See storage"
          case .cleanup: "Find what can go"
          case .network: "See the network"
-@@ -301,6 +366,7 @@ extension ChatAction {
+@@ -301,6 +372,7 @@ extension ChatAction {
          case .processes: "cpu"
          case .stop: "xmark.circle"
          case .temperature: "thermometer.medium"
@@ -840,7 +846,7 @@ index b50c43f..013fec1 100644
          case .storage: "internaldrive"
          case .cleanup: "trash"
          case .network: "network"
-@@ -310,114 +376,3 @@ extension ChatAction {
+@@ -310,114 +382,3 @@ extension ChatAction {
          }
      }
  }
@@ -956,7 +962,7 @@ index b50c43f..013fec1 100644
 -    }
 -}
 diff --git a/Brisa/Features/Assistant/ConnectView.swift b/Brisa/Features/Assistant/ConnectView.swift
-index d4d699b..e0b38b1 100644
+index d4d699b..db404c0 100644
 --- a/Brisa/Features/Assistant/ConnectView.swift
 +++ b/Brisa/Features/Assistant/ConnectView.swift
 @@ -1,65 +1,158 @@
@@ -1044,7 +1050,7 @@ index d4d699b..e0b38b1 100644
 +            Button("Use in the chat") { talk.use(item) }.buttonStyle(ActionStyle())
 +                .accessibilityLabel("Use \(spoken) in the chat").accessibilityIdentifier("use-\(item)")
 +        } else {
-+            Chip("Answers here", symbol: answering ? "checkmark.circle.fill" : "text.bubble", tint: answering ? Ink.pink : Ink.muted)
++            Chip(answering ? "Answers here" : "Can answer here", symbol: answering ? "checkmark.circle.fill" : "text.bubble", tint: answering ? Ink.pink : Ink.muted)
 +        }
 +    }
 +
@@ -1141,7 +1147,7 @@ index d4d699b..e0b38b1 100644
 +
 +    var body: some View {
 +        ConnectionLine(name: item.name, status: status, tint: links.changed == item ? Ink.mint : Ink.muted, present: present) {
-+            Chip("Can read this Mac", symbol: on ? "checkmark.circle.fill" : "eye", tint: on ? Ink.mint : Ink.muted)
++            Chip(on ? "Reads this Mac" : "Can read this Mac", symbol: on ? "checkmark.circle.fill" : "eye", tint: on ? Ink.mint : Ink.muted)
 +        } actions: {
 +            if present {
 +                Button(verb) { set() }.buttonStyle(ActionStyle(quiet: on)).disabled(links.busy != nil)
@@ -1210,15 +1216,15 @@ index d4d699b..e0b38b1 100644
 -    }
  }
 diff --git a/Brisa/Features/Assistant/ConnectionsView.swift b/Brisa/Features/Assistant/ConnectionsView.swift
-index e73a2a8..af90b6e 100644
+index e73a2a8..cd3caa3 100644
 --- a/Brisa/Features/Assistant/ConnectionsView.swift
 +++ b/Brisa/Features/Assistant/ConnectionsView.swift
 @@ -1,2 +1,113 @@
  import BrisaCore
  import SwiftUI
 +
-+/// The only list of what is connected, by company. Each line says what it gives: an answer in the chat, or an app that
-+/// can read this Mac by itself.
++/// The only list of what is connected, by company. Each line says what it gives: answers in the chat, or an app that reads
++/// this Mac by itself.
 +struct ConnectionsView: View {
 +    @Environment(Talk.self) private var talk
 +    @Environment(Links.self) private var links
@@ -1262,7 +1268,7 @@ index e73a2a8..af90b6e 100644
 +                        allow it for theirs, so Claude and Gemini need a key, billed apart from the plan. Keys stay in the \
 +                        Keychain of macOS.
 +
-+                        Can read this Mac: the app asks Brisa for readings, through MCP, and can change nothing. One entry \
++                        Reads this Mac: the app asks Brisa for readings, through MCP, and can change nothing. One entry \
 +                        is written in its settings, a copy of the old file stays beside it, and Disconnect takes it out.
 +                        """)
 +                }
@@ -3300,10 +3306,10 @@ index b8330a7..020dfe8 100644
  
      /// The choice of what goes belongs to the conversation, not to the screen.
 diff --git a/BrisaTests/TalkTests.swift b/BrisaTests/TalkTests.swift
-index d325a7e..d4a332a 100644
+index d325a7e..faa66c0 100644
 --- a/BrisaTests/TalkTests.swift
 +++ b/BrisaTests/TalkTests.swift
-@@ -1,4 +1,393 @@
+@@ -1,4 +1,397 @@
 +import BrisaCore
  import XCTest
  
@@ -3653,6 +3659,10 @@ index d325a7e..d4a332a 100644
 +        XCTAssertTrue(reader.text([.health]).contains("- Battery: 91%"))
 +        XCTAssertFalse(text.contains("/Users/"))
 +        XCTAssertFalse(reader.text([.machine]).contains("## Alerts"), "What the person leaves out stays out")
++        // The same readings for another app, with the question before them.
++        let whole = reader.text([.machine, .alerts], question: "Hot?")
++        XCTAssertTrue(whole.hasPrefix("Hot?\n"))
++        XCTAssertTrue(whole.contains("## This Mac") && whole.contains("… is dangerous"))
 +    }
 +
 +    func testTheBridgeOffersOnlyToolsThatRead() async throws {
@@ -3699,10 +3709,10 @@ index d325a7e..d4a332a 100644
 +    }
 +}
 diff --git a/BrisaUITests/AssistantFlowTests.swift b/BrisaUITests/AssistantFlowTests.swift
-index 72b7dfb..473faf3 100644
+index 72b7dfb..aaf635b 100644
 --- a/BrisaUITests/AssistantFlowTests.swift
 +++ b/BrisaUITests/AssistantFlowTests.swift
-@@ -2,84 +2,211 @@ import XCTest
+@@ -2,84 +2,242 @@ import XCTest
  
  @MainActor
  final class AssistantFlowTests: FlowCase {
@@ -3843,6 +3853,13 @@ index 72b7dfb..473faf3 100644
 +        sleep(1)
 +        capture(app, "85-chat-history")
 +
++        // The same question for the app the person already uses. Only copied here, so that no browser opens.
++        any(app, "chat-elsewhere").click()
++        app.menuItems["Only copy the question and the readings"].firstMatch.click()
++        XCTAssertTrue(any(app, "chat-told").waitForExistence(timeout: 5))
++        sleep(1)
++        capture(app, "88-ask-elsewhere")
++
 +        // Search, rename and delete.
 +        app.textFields["Search"].firstMatch.click()
 +        app.typeText("video")
@@ -3940,5 +3957,29 @@ index 72b7dfb..473faf3 100644
 +            XCTAssertEqual(app.buttons["send-chatgpt"].exists, !ready)
 +            app.terminate()
 +        }
++    }
++
++    /// Old conversations can be read when nobody answers any more, and the way back is on screen.
++    func testHistoryWithoutAnyProvider() throws {
++        let home = try temporaryHome()
++        _ = try remember(home)
++        let app = launch(home)
++        app.buttons["nav-sparkles"].click()
++        let old = app.buttons.matching(identifier: "conversation").matching(NSPredicate(format: "label == 'What is taking up my disk?'")).firstMatch
++        XCTAssertTrue(old.waitForExistence(timeout: 5))
++        sleep(1)
++        old.click()
++        XCTAssertTrue(app.buttons["See storage"].firstMatch.waitForExistence(timeout: 5))
++        XCTAssertTrue(app.buttons["chat-connect"].exists)
++        XCTAssertTrue(app.buttons["send-gemini"].exists)
++        sleep(1)
++        capture(app, "89-history-silent")
++        any(app, "history-options").click()
++        app.menuItems["Delete all…"].firstMatch.click()
++        XCTAssertTrue(app.sheets.buttons["Delete all"].waitForExistence(timeout: 5))
++        app.sheets.buttons["Delete all"].click()
++        XCTAssertTrue(app.buttons["chat-slow"].waitForExistence(timeout: 5))
++        XCTAssertFalse(app.buttons["chat-history"].exists)
++        app.terminate()
 +    }
  }
