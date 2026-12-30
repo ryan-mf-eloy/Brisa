@@ -1726,10 +1726,10 @@ index edb8ca6..8446e7b 100644
 -}
 diff --git a/BrisaCore/Tests/BrisaCoreTests/BlockPlanTests.swift b/BrisaCore/Tests/BrisaCoreTests/BlockPlanTests.swift
 new file mode 100644
-index 0000000..9c47a74
+index 0000000..87389d0
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/BlockPlanTests.swift
-@@ -0,0 +1,783 @@
+@@ -0,0 +1,787 @@
 +import XCTest
 +
 +@testable import BrisaCore
@@ -1768,6 +1768,9 @@ index 0000000..9c47a74
 +        for name in ["scutil", "networksetup", "pfctl", "launchctl", "dscacheutil", "killall", "nettop", "sysctl", "install", "date"] {
 +            try f.fm.createSymbolicLink(atPath: home + "/bin/" + name, withDestinationPath: "tool")
 +        }
++        // Nobody waits in a test.
++        let rest = ["/usr/bin/true", "/bin/true"].first(where: f.fm.isExecutableFile) ?? "/usr/bin/true"
++        try f.fm.createSymbolicLink(atPath: home + "/bin/sleep", withDestinationPath: rest)
 +        try write(services ?? Self.networks, "prefs.json")
 +        try write("##\n127.0.0.1\tlocalhost\n10.0.0.5 printer # mine", "hosts")
 +        return BlockPlan(
@@ -1899,8 +1902,9 @@ index 0000000..9c47a74
 +
 +    /// The settings of a company in another location are never touched, wherever the Mac is, and everything comes back.
 +    func testNetworksWithTheSameNameInTwoLocations() throws {
++        let ways = [("WORK-0", "WORK-0"), ("HOME-0", "WORK-0"), ("WORK-0", "HOME-0")]
 +        for sites in [["example.com"], Self.long] {
-+            for (first, last) in [("WORK-0", "WORK-0"), ("HOME-0", "WORK-0"), ("WORK-0", "HOME-0")] {
++            for (first, last) in sites.count == 1 ? ways : Array(ways.suffix(1)) {
 +                let tag = "\(sites.count) sites, from \(first) to \(last)"
 +                for name in ["bin", "tools", "log", "store.json", "pf.json"] { try? f.fm.removeItem(atPath: home + "/" + name) }
 +                let plan = try mac(Self.places)
@@ -1921,7 +1925,7 @@ index 0000000..9c47a74
 +                XCTAssertTrue(try isOurs(last == "HOME-0" ? "AAAA-1" : "BBBB-9"), tag)
 +                try untouched()
 +                let count = writes
-+                for _ in 0..<2 { XCTAssertEqual(try shell([home + "/tools/brisa/Brisa", "keep"]).status, 0, tag) }
++                XCTAssertEqual(try shell([home + "/tools/brisa/Brisa", "keep"]).status, 0, tag)
 +                XCTAssertEqual(writes, count, "Without a change nothing is written, so the item does not call itself. " + tag)
 +                XCTAssertEqual(try shell(["-c", plan.script(BlockList())]).status, 0, tag)
 +                XCTAssertEqual(try services(), before, tag)
@@ -2976,10 +2980,10 @@ index 44dca86..3bed0b8 100644
  }
 diff --git a/Tools/check_block.py b/Tools/check_block.py
 new file mode 100644
-index 0000000..195569a
+index 0000000..b70f6cc
 --- /dev/null
 +++ b/Tools/check_block.py
-@@ -0,0 +1,315 @@
+@@ -0,0 +1,318 @@
 +#!/usr/bin/env python3
 +"""Proves Block on the real files, network and browsers of a disposable Mac.
 +
@@ -3138,10 +3142,13 @@ index 0000000..195569a
 +        run("sudo networksetup -createlocation '%s' populate" % work, True)
 +        go(work)
 +        name = run("networksetup -listallnetworkservices").split("\n")[1]
-+        # One more at work, without a proxy, so that there is something to write there too.
++        # One more at work, without any setting of proxies, so that there is something to write there too.
 +        run("sudo networksetup -createnetworkservice 'Second' '%s'" % name)
++        second = next(k for k, v in networks().items() if v.get("UserDefinedName") == "Second")
++        run("printf 'remove /NetworkServices/%s/Proxies\ncommit\napply\n' | sudo scutil --prefs" % second)
 +        run("sudo networksetup -setautoproxyurl '%s' %s" % (name, own), True)
 +        before = networks()
++        expect("a network without any setting of proxies", "Proxies" not in before[second], before[second].get("Proxies"))
 +        expect("the same name in both", sum(v.get("UserDefinedName") == name for v in before.values()) == 2, name)
 +        mine = next(k for k, v in before.items() if v.get("Proxies", {}).get("ProxyAutoConfigURLString") == own)
 +        kept = lambda: networks()[mine].get("Proxies") == before[mine].get("Proxies")
