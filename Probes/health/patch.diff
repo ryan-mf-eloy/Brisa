@@ -930,7 +930,7 @@ index 67e4ca8..c203ab6 100644
 +#endif
 diff --git a/BrisaCore/Sources/BrisaCore/Health.swift b/BrisaCore/Sources/BrisaCore/Health.swift
 new file mode 100644
-index 0000000..917fda3
+index 0000000..6267097
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/Health.swift
 @@ -0,0 +1,492 @@
@@ -1309,7 +1309,7 @@ index 0000000..917fda3
 +        if used != nil { return Judgement(.good, "Nothing wrong in what the disk reports.") }
 +        return Judgement(
 +            nil, bus == "USB" ? "Most USB disks do not pass their health to macOS." : "This disk does not report its health to macOS.",
-+            step: "Keep a backup of what matters in it.")
++            step: "Keep a backup of what matters on it.")
 +    }
 +
 +    private static let leave = "Back up now, and replace the disk as soon as you can."
