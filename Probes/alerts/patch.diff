@@ -78,10 +78,10 @@ index 74eee08..686eb17 100644
  
      /// The number in the menu bar is a setting, so it follows the settings.
 diff --git a/Brisa/Features/Alerts/AlertSettings.swift b/Brisa/Features/Alerts/AlertSettings.swift
-index 257ec24..01fab57 100644
+index 257ec24..ae3157e 100644
 --- a/Brisa/Features/Alerts/AlertSettings.swift
 +++ b/Brisa/Features/Alerts/AlertSettings.swift
-@@ -1,7 +1,48 @@
+@@ -1,7 +1,52 @@
  import BrisaCore
  import SwiftUI
  
@@ -110,14 +110,7 @@ index 257ec24..01fab57 100644
 +                    ForEach(AlertGroup.allCases) { group in
 +                        Toggle(group.title, isOn: Binding(get: { alerts.hears(group) }, set: { alerts.set(group, $0) }))
 +                            .accessibilityIdentifier("alerts-" + group.rawValue)
-+                    }
-+                    if alerts.hears(.connection) {
-+                        HStack(spacing: 4) {
-+                            Toggle("Confirm with Apple", isOn: $alerts.usesPage).accessibilityIdentifier("alerts-page")
-+                            InfoTip(
-+                                "Brisa follows the connections your apps already have, and sends nothing. Only when they stop "
-+                                    + "getting answers, it asks Apple for the small page macOS uses to test a network.")
-+                        }
++                        if group == .connection && alerts.hears(group) { page.padding(.leading, 28) }
 +                    }
 +                    if !alerts.log.muted.isEmpty {
 +                        HStack {
@@ -131,12 +124,23 @@ index 257ec24..01fab57 100644
 +            AlertDoor()
 +        }
 +    }
++
++    /// The only time the alerts use the internet, and the person may say no.
++    private var page: some View {
++        @Bindable var alerts = alerts
++        return HStack(spacing: 2) {
++            Toggle("Confirm outages with Apple", isOn: $alerts.usesPage).accessibilityIdentifier("alerts-page")
++            InfoTip(
++                "Brisa follows the connections your apps already have, and sends nothing. Only when they stop getting "
++                    + "answers, it asks Apple for the small page macOS uses to test a network.")
++        }.frame(height: 18)
++    }
  }
 diff --git a/Brisa/Features/Alerts/AlertsView.swift b/Brisa/Features/Alerts/AlertsView.swift
-index fcf56cf..b8359f8 100644
+index fcf56cf..9a01d4d 100644
 --- a/Brisa/Features/Alerts/AlertsView.swift
 +++ b/Brisa/Features/Alerts/AlertsView.swift
-@@ -1,7 +1,306 @@
+@@ -1,7 +1,312 @@
  import BrisaCore
  import SwiftUI
  
@@ -395,6 +399,16 @@ index fcf56cf..b8359f8 100644
 +    }
 +
 +    private func card(_ note: AlertNote) -> some View {
++        VStack(alignment: .leading, spacing: 10) {
++            line(note)
++            if note.sample { SampleChip() }
++        }
++        .padding(14).frame(width: 340)
++        .background(Ink.track, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
++        .shadow(color: .black.opacity(0.45), radius: 22, y: 8)
++        .onAppear { AccessibilityNotification.Announcement(note.title + ". " + note.text).post() }
++    }
++    private func line(_ note: AlertNote) -> some View {
 +        HStack(alignment: .top, spacing: 4) {
 +            Button {
 +                alerts.open(note)
@@ -404,7 +418,6 @@ index fcf56cf..b8359f8 100644
 +                    VStack(alignment: .leading, spacing: 4) {
 +                        Text(note.title).font(Face.text(14, .bold)).lineLimit(1)
 +                        Text(note.text).secondaryText(12).lineLimit(3).fixedSize(horizontal: false, vertical: true)
-+                        if note.sample { SampleChip().padding(.top, 4) }
 +                    }.multilineTextAlignment(.leading)
 +                    Spacer(minLength: 0)
 +                }.contentShape(Rectangle())
@@ -417,9 +430,6 @@ index fcf56cf..b8359f8 100644
 +                    .frame(width: 24, height: 24).contentShape(Rectangle())
 +            }.buttonStyle(.plain).accessibilityLabel("Close")
 +        }
-+        .padding(14).frame(width: 340)
-+        .background(Ink.track, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-+        .shadow(color: .black.opacity(0.45), radius: 22, y: 8)
 +    }
 +}
 +
@@ -445,10 +455,10 @@ index fcf56cf..b8359f8 100644
 +    }
  }
 diff --git a/Brisa/Features/MenuBar/MenuPanel.swift b/Brisa/Features/MenuBar/MenuPanel.swift
-index 9ae01c4..58aaa63 100644
+index 9ae01c4..838e9c7 100644
 --- a/Brisa/Features/MenuBar/MenuPanel.swift
 +++ b/Brisa/Features/MenuBar/MenuPanel.swift
-@@ -1,8 +1,31 @@
+@@ -1,8 +1,32 @@
  import BrisaCore
  import SwiftUI
  
@@ -458,10 +468,11 @@ index 9ae01c4..58aaa63 100644
 +        let size = NSFont.menuBarFont(ofSize: 0).pointSize
 +        let wind = NSImage(systemSymbolName: "wind", accessibilityDescription: nil)?
 +            .withSymbolConfiguration(.init(pointSize: size, weight: .regular)) ?? NSImage()
-+        let whole = NSSize(width: wind.size.width + 4, height: wind.size.height + 2)
++        // The wind keeps its place, and the dot takes a corner that is empty in the drawing.
++        let whole = NSSize(width: wind.size.width + 4, height: wind.size.height + 4)
 +        let image = NSImage(size: whole, flipped: false) { _ in
-+            wind.draw(in: NSRect(origin: NSPoint(x: 0, y: 0), size: wind.size))
-+            let dot = NSRect(x: whole.width - 6.5, y: whole.height - 6.5, width: 6, height: 6)
++            wind.draw(in: NSRect(origin: NSPoint(x: 0, y: 2), size: wind.size))
++            let dot = NSRect(x: whole.width - 6, y: whole.height - 6.5, width: 6, height: 6)
 +            NSGraphicsContext.current?.compositingOperation = .clear
 +            NSBezierPath(ovalIn: dot.insetBy(dx: -1.75, dy: -1.75)).fill()
 +            NSGraphicsContext.current?.compositingOperation = .sourceOver
@@ -480,7 +491,7 @@ index 9ae01c4..58aaa63 100644
      @AppStorage(Preference.menuValue) private var value = MenuValue.icon
      @AppStorage(Preference.fahrenheit) private var fahrenheit = false
      private var number: String? {
-@@ -21,9 +44,15 @@ struct MenuLabel: View {
+@@ -21,9 +45,15 @@ struct MenuLabel: View {
      }
      var body: some View {
          HStack(spacing: 4) {
@@ -497,7 +508,7 @@ index 9ae01c4..58aaa63 100644
      }
  }
  
-@@ -34,20 +63,25 @@ struct MenuPanel: View {
+@@ -34,20 +64,25 @@ struct MenuPanel: View {
      @Environment(NetworkMonitor.self) private var network
      @Environment(LibraryModel.self) private var library
      @Environment(Router.self) private var router
@@ -527,7 +538,7 @@ index 9ae01c4..58aaa63 100644
                  readings
                  connection
                  programs
-@@ -63,7 +97,7 @@ struct MenuPanel: View {
+@@ -63,7 +98,7 @@ struct MenuPanel: View {
              Engine.shared.panel = now
              if !now {
                  asking = nil
@@ -536,7 +547,7 @@ index 9ae01c4..58aaa63 100644
              }
          }
      }
-@@ -86,12 +120,30 @@ struct MenuPanel: View {
+@@ -86,12 +121,33 @@ struct MenuPanel: View {
              if let state = heat.reading?.state, state != .nominal {
                  Chip(state.name + " heat", symbol: "thermometer.medium", tint: state.color)
              }
@@ -566,9 +577,12 @@ index 9ae01c4..58aaa63 100644
 +    /// The newest alert that was not read, above everything else.
 +    @ViewBuilder private var newest: some View {
 +        if let note = alerts.notes.first(where: { !$0.read }) {
-+            AlertRow(note: note) {
-+                dismiss()
-+                alerts.open(note)
++            VStack(alignment: .leading, spacing: 2) {
++                AlertRow(note: note) {
++                    dismiss()
++                    alerts.open(note)
++                }
++                if note.sample { SampleChip().padding([.leading, .bottom], 8) }
 +            }.padding(6).card(16)
          }
      }
@@ -598,7 +612,7 @@ index a1a2123..f259f0c 100644
              }
          }.padding(.horizontal, 12).frame(minHeight: 64).rowSurface().accessibilityElement(children: .contain)
 diff --git a/Brisa/Services/AlertWatch.swift b/Brisa/Services/AlertWatch.swift
-index 886f173..3f970b5 100644
+index 886f173..720abfb 100644
 --- a/Brisa/Services/AlertWatch.swift
 +++ b/Brisa/Services/AlertWatch.swift
 @@ -1,2 +1,434 @@
@@ -1002,7 +1016,7 @@ index 886f173..3f970b5 100644
 +        static func tell(now: Date = Date()) -> [(AlertChange, Date)] {
 +            var rules = AlertRules()
 +            var result = [(AlertChange, Date)]()
-+            var date = now - 4 * 3600
++            var date = now - 194 * 60
 +            var awake: TimeInterval = 9000
 +            func run(_ minutes: Double, _ set: (inout MacLook) -> Void) {
 +                for _ in 0..<Int(minutes * 2) {
@@ -3121,10 +3135,10 @@ index 783985c..b24f34d 100644
 +    func stop() { listener.cancel() }
 +}
 diff --git a/BrisaUITests/AlertsFlowTests.swift b/BrisaUITests/AlertsFlowTests.swift
-index d9c84e7..ee2095a 100644
+index d9c84e7..ee70c6f 100644
 --- a/BrisaUITests/AlertsFlowTests.swift
 +++ b/BrisaUITests/AlertsFlowTests.swift
-@@ -1,4 +1,116 @@
+@@ -1,4 +1,148 @@
  import XCTest
  
 +/// What the person sees of the alerts. No test machine is hot, full and offline on request, so these walks use hours made
@@ -3162,6 +3176,7 @@ index d9c84e7..ee2095a 100644
 +        screen("a1-alert-list")
 +        XCTAssertTrue(app.descendants(matching: .any)["test-data"].firstMatch.exists)
 +        // A click goes to the place where it is solved, and the list goes away.
++        app.scrollViews.containing(.button, identifier: "alert-space").firstMatch.scroll(byDeltaX: 0, deltaY: -300)
 +        app.buttons["alert-space"].firstMatch.click()
 +        XCTAssertTrue(app.staticTexts["Cleanup"].waitForExistence(timeout: 5))
 +        XCTAssertTrue(app.staticTexts["alerts-title"].waitForNonExistence(timeout: 5))
@@ -3218,8 +3233,8 @@ index d9c84e7..ee2095a 100644
 +        sleep(1)
 +        panel(title, app.buttons["open-brisa"], "a8-menu-panel-list")
 +        // The window was closed. The click brings it back in the right place.
-+        app.buttons["alert-space"].firstMatch.click()
-+        XCTAssertTrue(app.staticTexts["Cleanup"].waitForExistence(timeout: 10))
++        app.buttons["alert-memory"].firstMatch.click()
++        XCTAssertTrue(app.staticTexts["Processes"].waitForExistence(timeout: 10))
 +        app.terminate()
 +    }
 +
@@ -3237,8 +3252,39 @@ index d9c84e7..ee2095a 100644
 +            allow.click()
 +            sleep(3)
 +            screen("b1-question")
-+            print(center.debugDescription)
++            print("CENTER 1\n" + center.debugDescription)
++            let words = NSPredicate(format: "label CONTAINS[c] 'Notifications' OR title CONTAINS[c] 'Notifications' OR value CONTAINS[c] 'Notifications'")
++            let banner = center.descendants(matching: .any).matching(words).firstMatch
++            guard banner.waitForExistence(timeout: 5) else { throw XCTSkip("This machine shows no notifications") }
++            banner.hover()
++            sleep(1)
++            screen("b2-question-hover")
++            print("CENTER 2\n" + center.debugDescription)
++            let options = center.descendants(matching: .any).matching(NSPredicate(format: "label == 'Options' OR title == 'Options'")).firstMatch
++            if options.exists {
++                options.click()
++                sleep(1)
++                screen("b3-question-options")
++                print("CENTER 3\n" + center.debugDescription)
++            }
++            let yes = center.descendants(matching: .any).matching(NSPredicate(format: "label == 'Allow' OR title == 'Allow'")).firstMatch
++            if yes.exists { yes.click() }
++            sleep(2)
++            capture(app, "b4-answered")
++            XCTAssertTrue(allow.waitForNonExistence(timeout: 5), "The row says that it is allowed")
 +        }
 +        app.terminate()
++        let again = try open("story macos")
++        again.typeKey("w", modifierFlags: .command)
++        let title = NSPredicate(format: "label CONTAINS 'memory is almost' OR title CONTAINS 'memory is almost' OR value CONTAINS 'memory is almost'")
++        let news = center.descendants(matching: .any).matching(title).firstMatch
++        XCTAssertTrue(news.waitForExistence(timeout: 20))
++        screen("b5-notification")
++        print("CENTER 5\n" + center.debugDescription)
++        news.click()
++        XCTAssertTrue(again.staticTexts["Processes"].waitForExistence(timeout: 10), "The click opens the right place, with the window closed")
++        sleep(1)
++        screen("b6-after-click")
++        again.terminate()
 +    }
 +}
