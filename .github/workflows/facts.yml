@@ -25,7 +25,7 @@ jobs:
         timeout-minutes: 5
         run: |
           mkdir -p beside
-          ( for i in $(seq 1 50); do screencapture -x "beside/$(printf %02d $i).png"; date +%T >> beside/top.txt; top -l 1 -n 6 -o cpu -stats pid,command,cpu,mem | tail -7 >> beside/top.txt; sleep 4; done ) &
+          ( for i in $(seq 1 50); do screencapture -x "beside/$(printf %02d $i).png"; case $i in 4|7|10) sample Brisa 2 -file beside/sample$i.txt >/dev/null 2>&1;; esac; date +%T >> beside/top.txt; top -l 2 -s 1 -n 6 -o cpu -stats pid,command,cpu,mem | tail -6 >> beside/top.txt; sleep 4; done ) &
           LOOP=$!
           TEST_RUNNER_BRISA_ADMIN=brisatest:brisa-test xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' -derivedDataPath DerivedData \
             -resultBundlePath beside.xcresult -only-testing:BrisaUITests/CleanupFlowTests/testGuideStaysBesideSystemSettings test-without-building > beside/test.log 2>&1 &
@@ -44,7 +44,7 @@ jobs:
         timeout-minutes: 5
         run: |
           mkdir -p dragged
-          ( for i in $(seq 1 50); do screencapture -x "dragged/$(printf %02d $i).png"; date +%T >> dragged/top.txt; top -l 1 -n 6 -o cpu -stats pid,command,cpu,mem | tail -7 >> dragged/top.txt; sleep 4; done ) &
+          ( for i in $(seq 1 50); do screencapture -x "dragged/$(printf %02d $i).png"; case $i in 4|7|10) sample Brisa 2 -file dragged/sample$i.txt >/dev/null 2>&1;; esac; date +%T >> dragged/top.txt; top -l 2 -s 1 -n 6 -o cpu -stats pid,command,cpu,mem | tail -6 >> dragged/top.txt; sleep 4; done ) &
           LOOP=$!
           TEST_RUNNER_BRISA_ADMIN=brisatest:brisa-test xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' -derivedDataPath DerivedData \
             -resultBundlePath dragged.xcresult -only-testing:BrisaUITests/CleanupFlowTests/testTheListOfMacOSTakesTheApp test-without-building > dragged/test.log 2>&1 &
@@ -66,7 +66,7 @@ jobs:
           APP=DerivedData/Build/Products/Debug/Brisa.app
           /usr/libexec/PlistBuddy -c "Add :BrisaBuild string 2" $APP/Contents/Info.plist
           codesign -f -s - --preserve-metadata=entitlements,flags,identifier $APP; codesign -d --verbose=4 $APP 2>&1 | grep CDHash=
-          ( for i in $(seq 1 50); do screencapture -x "again/$(printf %02d $i).png"; date +%T >> again/top.txt; top -l 1 -n 6 -o cpu -stats pid,command,cpu,mem | tail -7 >> again/top.txt; sleep 4; done ) &
+          ( for i in $(seq 1 50); do screencapture -x "again/$(printf %02d $i).png"; case $i in 4|7|10) sample Brisa 2 -file again/sample$i.txt >/dev/null 2>&1;; esac; date +%T >> again/top.txt; top -l 2 -s 1 -n 6 -o cpu -stats pid,command,cpu,mem | tail -6 >> again/top.txt; sleep 4; done ) &
           LOOP=$!
           TEST_RUNNER_BRISA_ADMIN=brisatest:brisa-test xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' -derivedDataPath DerivedData \
             -resultBundlePath again.xcresult -only-testing:BrisaUITests/CleanupFlowTests/testTheListOfMacOSTakesTheApp test-without-building > again/test.log 2>&1 &
