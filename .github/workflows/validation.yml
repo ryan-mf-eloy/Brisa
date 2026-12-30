@@ -17,8 +17,6 @@ concurrency:
 jobs:
   macos:
     name: macOS · ${{ matrix.machine }}
-    # The probes of the team have their own workflows. (temporary)
-    if: ${{ !contains(github.event.head_commit.message, '[skip validation]') }}
     strategy:
       fail-fast: false
       matrix:
