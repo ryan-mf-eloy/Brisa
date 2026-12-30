@@ -1026,7 +1026,7 @@ index d49798f..03b59fc 100644
  
  extension Shield {
 diff --git a/Brisa/Services/Guardian.swift b/Brisa/Services/Guardian.swift
-index 3778cd4..9d320b2 100644
+index 3778cd4..70c226b 100644
 --- a/Brisa/Services/Guardian.swift
 +++ b/Brisa/Services/Guardian.swift
 @@ -5,70 +5,671 @@ import Observation
@@ -1303,7 +1303,7 @@ index 3778cd4..9d320b2 100644
 +    func run(_ order: Order, stage: @escaping @Sendable (String) -> Void = { _ in }, progress: @escaping @Sendable (Report) -> Void = { _ in }) async -> Report {
 +        if let limit = order.limit { state.withLock { $0.deadline = Date().addingTimeInterval(limit) } }
 +        stage("Checking who made each app")
-+        await sign(order, order.fresh ? { order.roots.flatMap(Self.apps(under:)) } : { Self.apps(in: order.roots) })
++        await sign(order) { order.fresh ? order.roots.flatMap { Self.apps(under: $0) } : Self.apps(in: order.roots) }
 +        progress(report)
 +        stage("Looking for malware")
 +        await look(order, order.roots, order.skip, progress: progress)
