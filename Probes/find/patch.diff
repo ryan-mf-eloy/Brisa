@@ -38,7 +38,7 @@ index 74eee08..e40a526 100644
  
      /// The number in the menu bar is a setting, so it follows the settings.
 diff --git a/Brisa/DesignSystem/Controls.swift b/Brisa/DesignSystem/Controls.swift
-index edf9e63..10c8206 100644
+index edf9e63..b9c9353 100644
 --- a/Brisa/DesignSystem/Controls.swift
 +++ b/Brisa/DesignSystem/Controls.swift
 @@ -16,6 +16,14 @@ struct PageHeader<Actions: View>: View {
@@ -70,8 +70,16 @@ index edf9e63..10c8206 100644
                  .background(alignment: .leading) {
                      // The system draws its own placeholder too dark for this background.
                      if router.search.isEmpty {
-@@ -38,11 +53,12 @@ struct SearchField: View {
+@@ -33,16 +48,20 @@ struct SearchField: View {
+             if !router.search.isEmpty {
+                 Button {
+                     router.search = ""
++                    searching = true
+                 } label: {
+                     Image(systemName: "xmark.circle.fill").foregroundStyle(Ink.muted)
                  }.buttonStyle(.plain).accessibilityLabel("Clear search")
++            } else if limit > 220 && !searching {
++                Text("⌘F").font(Face.text(12, .medium)).foregroundStyle(Ink.muted.opacity(0.7)).accessibilityHidden(true)
              }
          }
 -        .padding(.horizontal, 13).frame(minWidth: 130, maxWidth: 220).frame(height: 34)
@@ -454,10 +462,10 @@ index f223aa3..0003398 100644
              .animation(still ? nil : Motion.touch, value: count == 0)
      }
 diff --git a/Brisa/Features/Cleanup/FindView.swift b/Brisa/Features/Cleanup/FindView.swift
-index e73a2a8..31796cf 100644
+index e73a2a8..dd1a3eb 100644
 --- a/Brisa/Features/Cleanup/FindView.swift
 +++ b/Brisa/Features/Cleanup/FindView.swift
-@@ -1,2 +1,485 @@
+@@ -1,2 +1,483 @@
  import BrisaCore
  import SwiftUI
 +
@@ -599,9 +607,7 @@ index e73a2a8..31796cf 100644
 +
 +    private var bar: some View {
 +        HStack(spacing: 10) {
-+            ZStack {
-+                if seeker.busy { ProgressView().controlSize(.small) }
-+            }.frame(width: seeker.busy ? 16 : 0)
++            if seeker.busy { ProgressView().controlSize(.small) }
 +            Text(count).secondaryText(13).monospacedDigit().lineLimit(1).accessibilityIdentifier("found-count")
 +            Spacer(minLength: 4)
 +            filters
@@ -1190,10 +1196,10 @@ index 91cfa49..5f7eca0 100644
          else { return }
          cleaning = true
 diff --git a/Brisa/Services/Seeker.swift b/Brisa/Services/Seeker.swift
-index d491bf6..f794351 100644
+index d491bf6..f437039 100644
 --- a/Brisa/Services/Seeker.swift
 +++ b/Brisa/Services/Seeker.swift
-@@ -1,6 +1,476 @@
+@@ -1,6 +1,501 @@
 +import AppKit
  import BrisaCore
 -import Foundation
@@ -1215,7 +1221,11 @@ index d491bf6..f794351 100644
 +    /// While it still learns the disk, apps that are there are not in its answer.
 +    static func knows(_ folder: String) -> Bool {
 +        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
-+        let there = Set(names.filter { $0.hasSuffix(".app") }.map { folder + "/" + $0 })
++        // A second name for an app is a link, and the index knows only the app.
++        let there = Set(
++            names.filter { $0.hasSuffix(".app") }.map { folder + "/" + $0 }.filter {
++                (try? FileManager.default.destinationOfSymbolicLink(atPath: $0)) == nil
++            })
 +        guard there.count > 2 else { return true }
 +        let known = Set(find("kMDItemContentTypeTree == 'com.apple.application'", in: folder, limit: 0).map(\.path))
 +        return Double(there.subtracting(known).count) <= max(2, Double(there.count) * 0.25)
@@ -1294,14 +1304,26 @@ index d491bf6..f794351 100644
 +        if !place.isEmpty && place != "/" { MDQuerySetSearchScope(query, [place] as CFArray, 0) }
 +        if limit > 0 { MDQuerySetMaxCount(query, limit) }
 +        guard MDQueryExecute(query, CFOptionFlags(kMDQuerySynchronous.rawValue)) else { return [] }
-+        return (0..<MDQueryGetResultCount(query)).compactMap { index in
-+            guard let raw = MDQueryGetResultAtIndex(query, index) else { return nil }
++        var others = [Sighting]()
++        var apps = [(item: MDItem, path: String)]()
++        for index in 0..<MDQueryGetResultCount(query) {
++            guard let raw = MDQueryGetResultAtIndex(query, index) else { continue }
 +            let item = Unmanaged<MDItem>.fromOpaque(raw).takeUnretainedValue()
-+            guard let path = MDItemCopyAttribute(item, kMDItemPath) as? String else { return nil }
-+            let used = MDItemCopyAttribute(item, kMDItemLastUsedDate) as? Date
-+            // Only an app is called by another name in the language of the Mac.
-+            let label = path.hasSuffix(".app") ? MDItemCopyAttribute(item, kMDItemDisplayName) as? String : nil
-+            return Sighting(path, used: used, label: label)
++            guard let path = MDItemCopyAttribute(item, kMDItemPath) as? String else { continue }
++            if path.hasSuffix(".app") { apps.append((item, path)) } else { others.append(Sighting(path)) }
++        }
++        return facts(apps) + others
++    }
++
++    /// The last use of an app and its name in the language of the Mac. Each question to the index about a single item
++    /// takes long, so all of them go in one. The date of other files is written beside them.
++    private static func facts(_ apps: [(item: MDItem, path: String)]) -> [Sighting] {
++        guard !apps.isEmpty else { return [] }
++        let names = [kMDItemLastUsedDate, kMDItemDisplayName] as CFArray
++        let answer = MDItemsCopyAttributes(apps.map(\.item) as CFArray, names) as? [[Any]] ?? []
++        guard answer.count == apps.count else { return apps.map { Sighting($0.path) } }
++        return zip(apps, answer).map { app, values in
++            Sighting(app.path, used: values.first as? Date, label: values.last as? String)
 +        }
 +    }
 +}
@@ -1353,7 +1375,8 @@ index d491bf6..f794351 100644
 +    @ObservationIgnored private var turn = 0
 +    @ObservationIgnored private var long = Seeker.page
 +    @ObservationIgnored private var queue = [Found]()
-+    @ObservationIgnored private var works = [Int64: Task<Entry?, Never>]()
++    @ObservationIgnored private var works = [Int64: (task: Task<Entry?, Never>, number: Int)]()
++    @ObservationIgnored private var begun = 0
 +    @ObservationIgnored private var due = false
 +    /// Asking macOS about its index takes a moment, and the answer is good for a while.
 +    @ObservationIgnored private var health: (good: Bool, time: ContinuousClock.Instant)?
@@ -1399,7 +1422,10 @@ index d491bf6..f794351 100644
 +        task?.cancel()
 +        remains = nil
 +        queue = []
-+        for work in works.values { work.cancel() }
++        // A reading that was stopped knows nothing. The new answer asks for it again.
++        for work in works.values { work.task.cancel() }
++        works = [:]
++        reading = []
 +        gaps = []
 +        pace = nil
 +        guard !wanted.isEmpty else {
@@ -1535,6 +1561,8 @@ index d491bf6..f794351 100644
 +        let new = await hunter.answer(order: wanted.order, short: Self.short, long: long)
 +        guard !Task.isCancelled else { return }
 +        if new != answer { answer = new }
++        // The first ones are on screen already. The others ask when the person gets to them.
++        for item in new.items.prefix(14).reversed() { measure(item) }
 +        // The filter of size cannot decide about a folder before somebody reads it.
 +        for item in new.waiting.prefix(300) { if reads(item.path) { measure(item) } else { gaps.insert(.closed) } }
 +    }
@@ -1577,18 +1605,21 @@ index d491bf6..f794351 100644
 +    private func work() { while works.count < 2, let item = queue.popLast() { _ = start(item) } }
 +
 +    private func start(_ item: Found) -> Task<Entry?, Never> {
-+        if let work = works[item.id] { return work }
++        if let work = works[item.id] { return work.task }
 +        reading.insert(item.id)
++        begun += 1
++        let number = begun
 +        let hunter = hunter
-+        let work = Task {
++        let task = Task {
 +            let entry = await Self.away { await hunter.read(item) }
-+            end(item, entry)
++            end(item, entry, number)
 +            return entry
 +        }
-+        works[item.id] = work
-+        return work
++        works[item.id] = (task, number)
++        return task
 +    }
-+    private func end(_ item: Found, _ entry: Entry?) {
++    private func end(_ item: Found, _ entry: Entry?, _ number: Int) {
++        guard works[item.id]?.number == number else { return }
 +        works[item.id] = nil
 +        reading.remove(item.id)
 +        if let entry {
@@ -1760,10 +1791,10 @@ index 0000000..afb4cd2
 +}
 diff --git a/BrisaCore/Sources/BrisaCore/Inspector.swift b/BrisaCore/Sources/BrisaCore/Inspector.swift
 new file mode 100644
-index 0000000..3fbc27c
+index 0000000..0273f19
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/Inspector.swift
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,198 @@
 +import FileProbe
 +import Foundation
 +
@@ -1806,10 +1837,19 @@ index 0000000..3fbc27c
 +    public func glance(_ path: String, id: Int64, memory: inout Memory) -> Entry? {
 +        let seen = Self.now()
 +        var meta = BrisaStat()
-+        guard Scope.valid(path), path != "/", br_info(AT_FDCWD, path, &meta) == 0 else { return nil }
++        guard Scope.valid(path), path != "/" else { return nil }
++        switch br_info(AT_FDCWD, path, &meta) {
++        case 0: break
++        case EPERM, EACCES:
++            // It is there, and macOS tells nothing about it. That is an answer too.
++            let named: Kind = path.hasSuffix(".app") ? .application : .file
++            return entry(path, id, meta, named, (.protected, .unread), seen: seen, glance: false).closed()
++        default: return nil
++        }
 +        let around = around((path as NSString).deletingLastPathComponent, &memory)
 +        let folder = meta.directory != 0
-+        var kind = Kind.file
++        // Some apps of macOS live in a sealed place, and what Applications shows is a link to them.
++        var kind = !folder && meta.regular == 0 && path.hasSuffix(".app") ? Kind.application : .file
 +        // Asking what an ending means only helps where the item may go.
 +        if folder { kind = Walker.kind(AT_FDCWD, path, path, scope, ask: around.stop == nil) }
 +        let verdict = verdict(path, meta, kind, around)
@@ -1818,7 +1858,7 @@ index 0000000..3fbc27c
 +
 +    private func verdict(_ path: String, _ meta: BrisaStat, _ kind: Kind, _ around: Around) -> (risk: Risk, care: Care) {
 +        if let stop = around.stop { return (.protected, stop) }
-+        if meta.regular == 0 && meta.directory == 0 { return (.protected, .link) }
++        if meta.regular == 0 && meta.directory == 0 { return (.protected, Self.target(path)) }
 +        if let stop = stop(path, meta) { return (.protected, stop) }
 +        var verdict = CleanupPolicy.judge(
 +            path, meta, kind: kind, empty: kind == .file && meta.bytes == 0, cache: scope.isCache(path), scope: scope,
@@ -1826,6 +1866,13 @@ index 0000000..3fbc27c
 +        guard !verdict.care.blocks else { return verdict }
 +        Walker.apply(allowed(path, kind), to: &verdict)
 +        return verdict
++    }
++
++    /// A link stays, and one that shows a part of macOS says so.
++    private static func target(_ path: String) -> Care {
++        guard let real = realpath(path, nil) else { return .link }
++        defer { free(real) }
++        return String(cString: real).hasPrefix("/System/") ? .system : .link
 +    }
 +
 +    /// What stops an item before any other rule: where it is.
@@ -2400,10 +2447,10 @@ index 3edeeaa..5bfbda8 100644
          _ bytes: Int64, _ empty: Bool, _ cache: Bool, _ verdict: (risk: Risk, care: Care), _ incomplete: Bool
 diff --git a/BrisaCore/Sources/BrisaCore/Seek.swift b/BrisaCore/Sources/BrisaCore/Seek.swift
 new file mode 100644
-index 0000000..9adbbb7
+index 0000000..f983ed7
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/Seek.swift
-@@ -0,0 +1,448 @@
+@@ -0,0 +1,454 @@
 +import FileProbe
 +import Foundation
 +
@@ -2609,13 +2656,13 @@ index 0000000..9adbbb7
 +        var points = 0
 +        if path.hasPrefix(home + "/") {
 +            let inside = path.dropFirst(home.count + 1)
-+            points = inside.hasPrefix("Library/") ? -140 : 160
-+            if inside.split(separator: "/").dropLast().contains(where: { $0.hasPrefix(".") }) { points -= 160 }
++            points = inside.hasPrefix("Library/") ? -320 : 160
++            if inside.split(separator: "/").contains(where: { $0.hasPrefix(".") }) { points -= 620 }
 +        } else if !path.hasPrefix("/Applications/") {
 +            points = path.hasPrefix("/Volumes/") ? 40 : -260
 +        }
 +        for noise in ["/node_modules/", "/DerivedData/", "/site-packages/", "/.build/"] where path.contains(noise) {
-+            return points - 360
++            return points - 520
 +        }
 +        return points
 +    }
@@ -2743,12 +2790,18 @@ index 0000000..9adbbb7
 +        guard wanted.genre == .all || wanted.genre == genre else { return nil }
 +        if entry.glance, let read = known[path], read.same(entry), entry.seen - read.seen < Self.fresh { entry = read }
 +        guard wanted.size == .any || entry.glance || entry.bytes >= wanted.size.rawValue else { return nil }
-+        var item = Found(entry: entry, genre: genre, label: label, used: sight.used, score: 0)
-+        guard wanted.age.takes(item.date, now: now) else { return nil }
++        let used = sight.used ?? Self.used(path)
++        let date = [used, entry.date].compactMap { $0 }.max()
++        guard wanted.age.takes(date, now: now) else { return nil }
 +        let named = [folded, label.map(fold)].compactMap { $0 }
-+        let score = named.map { terms.score(name: $0, path: path, genre: genre, home: home, date: item.date, now: now) }.max()
-+        item = Found(entry: entry, genre: genre, label: label, used: sight.used, score: score ?? 0)
-+        return item
++        let score = named.map { terms.score(name: $0, path: path, genre: genre, home: home, date: date, now: now) }.max() ?? 0
++        // What stays is an answer, and rarely the one that a person who cleans is after.
++        return Found(entry: entry, genre: genre, label: label, used: used, score: entry.mayGo ? score : score - 260)
++    }
++
++    private static func used(_ path: String) -> Date? {
++        let seconds = br_used(path)
++        return seconds > 0 ? Date(timeIntervalSince1970: Double(seconds)) : nil
 +    }
 +
 +    /// Reads a folder or an app whole: how big it is and whether something inside has to stay.
@@ -3043,10 +3096,20 @@ index 8cb5051..d7695ec 100644
      }
  
 diff --git a/BrisaCore/Sources/FileProbe/Probe.c b/BrisaCore/Sources/FileProbe/Probe.c
-index 18511fe..9af2255 100644
+index 18511fe..c0fa707 100644
 --- a/BrisaCore/Sources/FileProbe/Probe.c
 +++ b/BrisaCore/Sources/FileProbe/Probe.c
-@@ -83,6 +83,24 @@ const char *br_next(DIR *stream, int *error) {
+@@ -9,6 +9,9 @@
+ #include <string.h>
+ #include <errno.h>
+ #include <stdlib.h>
++#ifdef __APPLE__
++#include <sys/xattr.h>
++#endif
+ 
+ int br_child(int parent, const char *name) {
+     return openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+@@ -83,6 +86,33 @@ const char *br_next(DIR *stream, int *error) {
      return NULL;
  }
  
@@ -3068,18 +3131,28 @@ index 18511fe..9af2255 100644
 +    return NULL;
 +}
 +
++// The last time somebody opened a file, as macOS writes it beside the file. Zero when it does not say.
++int64_t br_used(const char *path) {
++#ifdef __APPLE__
++    int64_t stamp[2];
++    if (getxattr(path, "com.apple.lastuseddate#PS", stamp, sizeof stamp, 0, XATTR_NOFOLLOW) == sizeof stamp) return stamp[0];
++#endif
++    return 0;
++}
++
  // Taking something out of a folder only asks for permission on the folder. A read-only file goes like any other.
  int br_writable(int parent) { return !faccessat(parent, ".", W_OK | X_OK, 0); }
  
 diff --git a/BrisaCore/Sources/FileProbe/include/FileProbe.h b/BrisaCore/Sources/FileProbe/include/FileProbe.h
-index a5f8c12..e7e300f 100644
+index a5f8c12..cc1e367 100644
 --- a/BrisaCore/Sources/FileProbe/include/FileProbe.h
 +++ b/BrisaCore/Sources/FileProbe/include/FileProbe.h
-@@ -12,5 +12,6 @@ int br_child(int parent, const char *name);
+@@ -12,5 +12,7 @@ int br_child(int parent, const char *name);
  int br_info(int fd, const char *name, BrisaStat *out);
  DIR *br_stream(int fd);
  const char *br_next(DIR *stream, int *error);
 +const char *br_name(DIR *stream, int *folder, int *other);
++int64_t br_used(const char *path);
  int br_writable(int parent);
  int br_rename(int from, const char *name, int to, const char *target);
 diff --git a/BrisaCore/Tests/BrisaCoreTests/SeekTests.swift b/BrisaCore/Tests/BrisaCoreTests/SeekTests.swift
@@ -3590,7 +3663,7 @@ index 0000000..b056624
 +    }
 +}
 diff --git a/BrisaTests/FindTests.swift b/BrisaTests/FindTests.swift
-index 4be3fd4..75327e8 100644
+index 4be3fd4..8126526 100644
 --- a/BrisaTests/FindTests.swift
 +++ b/BrisaTests/FindTests.swift
 @@ -1,4 +1,275 @@
@@ -3822,10 +3895,10 @@ index 4be3fd4..75327e8 100644
 +        let seeker = Seeker(home: home, indexed: true)
 +        seeker.wanted.text = "safari"
 +        try await wait(60) { seeker.answer.items.contains { $0.entry.name == "Safari.app" } }
-+        print("Without the index, first results: \(seeker.pace!.first)")
++        print("Without the index, first results: \(seeker.pace?.first ?? .zero)")
 +        seeker.wanted.text = "harbor quiet"
-+        try await wait(120) { seeker.answer.total > 0 }
-+        print("Without the index, a new file: \(seeker.pace!.first)")
++        try await wait(120) { seeker.answer.items.contains { $0.entry.name == "Quiet harbor.txt" } }
++        print("Without the index, a new file: \(seeker.pace?.first ?? .zero)")
 +        XCTAssertEqual(seeker.answer.items.first?.entry.name, "Quiet harbor.txt")
 +        XCTAssertTrue(seeker.gaps.contains(.index), "The person knows why it takes longer")
 +        seeker.clear()
