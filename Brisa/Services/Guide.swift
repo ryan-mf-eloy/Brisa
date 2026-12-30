@@ -64,6 +64,9 @@ import SwiftUI
 
     func again() { replay += 1 }
 
+    /// The password was not given, or the app went somewhere else.
+    func retry() { phase = .showing }
+
     func leave() {
         end()
         NSApp.activate()

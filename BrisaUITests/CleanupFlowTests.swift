@@ -427,27 +427,24 @@ final class CleanupFlowTests: XCTestCase {
         app.terminate()
     }
 
-    /// The real System Settings of the test machine: the card stays beside its window, and the list takes the app.
-    func testGuideInsideSystemSettings() throws {
-        let settings = XCUIApplication(bundleIdentifier: "com.apple.systempreferences")
-        settings.terminate()
+    /// The real System Settings of the test machine: the card stays beside its window and goes away with it.
+    func testGuideStaysBesideSystemSettings() throws {
+        let (app, settings, tile) = try guide()
         defer { settings.terminate() }
-        let app = launch(try temporaryHome())
-        app.buttons["settings"].click()
-        XCTAssertTrue(app.buttons["review-permissions"].waitForExistence(timeout: 10))
-        app.buttons["review-permissions"].click()
-        XCTAssertTrue(app.buttons["allow-apps"].waitForExistence(timeout: 5))
-        app.buttons["allow-apps"].click()
-        let tile = app.descendants(matching: .any)["guide-app"].firstMatch
-        XCTAssertTrue(tile.waitForExistence(timeout: 30), "The card arrives with the window of System Settings")
         for index in 0..<6 { screen("85-guide-\(index)") }
-        let window = settings.windows.firstMatch.frame
-        XCTAssertGreaterThan(tile.frame.midX, window.midX, "Under the list, not under the sidebar")
+        XCTAssertGreaterThan(tile.frame.midX, settings.windows.firstMatch.frame.midX, "Under the list, not under the sidebar")
+        app.buttons["guide-close"].click()
+        XCTAssertTrue(tile.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(settings.windows.firstMatch.exists, "Closing the guide leaves the settings open")
+    }
 
+    /// The list of macOS takes the app that leaves the card.
+    func testAppIsDraggedIntoTheListOfMacOS() throws {
+        let (app, settings, tile) = try guide()
+        defer { settings.terminate() }
         let start = tile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let origin = settings.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
-        let title = app.staticTexts["guide-title"]
-        let list = origin.withOffset(CGVector(dx: window.width - 250, dy: 196))
+        let list = origin.withOffset(CGVector(dx: settings.windows.firstMatch.frame.width - 250, dy: 152))
         start.click(forDuration: 0.4, thenDragTo: list, withVelocity: 400, thenHoldForDuration: 0.6)
         sleep(3)
         screen("86-guide-dropped")
@@ -459,12 +456,27 @@ final class CleanupFlowTests: XCTestCase {
             sleep(2)
             screen("88-guide-after-password")
         }
+        let title = app.staticTexts["guide-title"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         XCTAssertEqual(title.value as? String ?? title.label, "Leave the switch on", "macOS took the app")
         app.buttons["guide-back"].click()
-        XCTAssertTrue(tile.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["permissions-done"].waitForExistence(timeout: 5))
         capture(app, "87-permissions-after")
+    }
+
+    /// Opens App Management from the sheet of permissions.
+    private func guide() throws -> (XCUIApplication, XCUIApplication, XCUIElement) {
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.systempreferences")
+        settings.terminate()
+        let app = launch(try temporaryHome())
+        app.buttons["settings"].click()
+        XCTAssertTrue(app.buttons["review-permissions"].waitForExistence(timeout: 10))
+        app.buttons["review-permissions"].click()
+        XCTAssertTrue(app.buttons["allow-apps"].waitForExistence(timeout: 5))
+        app.buttons["allow-apps"].click()
+        let tile = app.descendants(matching: .any)["guide-app"].firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 30), "The card arrives with the window of System Settings")
+        return (app, settings, tile)
     }
 
     /// The real test of macOS, once, with the internet of the machine.

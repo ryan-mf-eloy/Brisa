@@ -59,6 +59,8 @@ What changed since `main` at `3981b11`, keeping the architecture, the identity a
 ## Permissions
 
 - The first time it opens, Brisa explains what each permission is for, with a button for each. It works without them, and reminds in the overview until the person says otherwise.
+- For Full Disk Access and App Management, a card stays beside System Settings with Brisa ready to be dragged into the list. A drawing shows the way, waits longer each time and stops with Reduce Motion.
+- A list can keep an older build of Brisa with its switch on. When macOS tells it, Brisa says that the old one has to go.
 
 ## Menu bar
 

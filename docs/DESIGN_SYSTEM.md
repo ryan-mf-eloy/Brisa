@@ -99,6 +99,7 @@ Movement has a meaning, is short and stops with Reduce Motion.
 | A cleanup ends | The ring closes, the check is drawn and the rows arrive |
 | Readings are refreshed | One gust runs along the gauge |
 | There is a network route | The wind runs from the Mac to the network |
+| A permission needs the list of macOS | Brisa leaves the card along a curve, becomes a row and its switch turns on. It repeats after 1, 2, 4 and then 8 seconds, and stops when the person takes the app |
 
 Everything uses SwiftUI shapes at up to 30 frames per second in continuous movement. Canvas, Swift Charts, symbol effects, shaders and the interpolation of text or symbols are out, because they need Metal and end the app on a virtual Intel Mac. Text that changes its face changes at once (`steady()`), and what is around it moves.
 

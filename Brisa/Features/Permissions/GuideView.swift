@@ -78,6 +78,7 @@ struct GuideCard: View {
                     .accessibilityIdentifier("guide-back")
             } else {
                 AppFace(size: 38)
+                Button("Drag again") { guide.retry() }.buttonStyle(LinkStyle()).accessibilityIdentifier("guide-retry")
                 Spacer()
                 if guide.pane == .disk {
                     Button("Reopen Brisa") { guide.reopen() }.buttonStyle(ActionStyle(primary: true))

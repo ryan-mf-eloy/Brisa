@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        machine: [macos-15, macos-26]
+        machine: [macos-15-intel, macos-26-intel, macos-26]
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 12
     steps:
@@ -140,3 +140,50 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: 'facts-${{ matrix.machine }}', path: shots }
+  guide:
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [macos-15-intel, macos-15]
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' -derivedDataPath DerivedData build-for-testing | grep -E 'error:|\*\* '
+      - name: beside
+        if: always()
+        timeout-minutes: 5
+        run: |
+          mkdir -p beside
+          ( for i in $(seq 1 50); do screencapture -x "beside/$(printf %02d $i).png"; date +%T >> beside/top.txt; top -l 1 -n 6 -o cpu -stats pid,command,cpu,mem | tail -7 >> beside/top.txt; sleep 4; done ) &
+          LOOP=$!
+          xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' -derivedDataPath DerivedData \
+            -resultBundlePath beside.xcresult -only-testing:BrisaUITests/CleanupFlowTests/testGuideStaysBesideSystemSettings test-without-building > beside/test.log 2>&1 &
+          TEST=$!
+          for i in $(seq 1 45); do kill -0 $TEST 2>/dev/null || break; sleep 5; done
+          kill $TEST $LOOP 2>/dev/null || true
+          grep -E "error: -|Test Case|Executed" beside/test.log | head -20
+          xcrun xcresulttool export attachments --path beside.xcresult --output-path beside/screenshots || true
+          cp ~/Library/Logs/DiagnosticReports/* /Library/Logs/DiagnosticReports/* beside/ 2>/dev/null || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: 'beside-${{ matrix.machine }}', path: beside }
+      - name: dragged
+        if: always()
+        timeout-minutes: 5
+        run: |
+          mkdir -p dragged
+          ( for i in $(seq 1 50); do screencapture -x "dragged/$(printf %02d $i).png"; date +%T >> dragged/top.txt; top -l 1 -n 6 -o cpu -stats pid,command,cpu,mem | tail -7 >> dragged/top.txt; sleep 4; done ) &
+          LOOP=$!
+          xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' -derivedDataPath DerivedData \
+            -resultBundlePath dragged.xcresult -only-testing:BrisaUITests/CleanupFlowTests/testAppIsDraggedIntoTheListOfMacOS test-without-building > dragged/test.log 2>&1 &
+          TEST=$!
+          for i in $(seq 1 45); do kill -0 $TEST 2>/dev/null || break; sleep 5; done
+          kill $TEST $LOOP 2>/dev/null || true
+          grep -E "error: -|Test Case|Executed" dragged/test.log | head -20
+          xcrun xcresulttool export attachments --path dragged.xcresult --output-path dragged/screenshots || true
+          cp ~/Library/Logs/DiagnosticReports/* /Library/Logs/DiagnosticReports/* dragged/ 2>/dev/null || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: 'dragged-${{ matrix.machine }}', path: dragged }
