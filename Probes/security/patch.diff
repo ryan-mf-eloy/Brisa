@@ -32,7 +32,7 @@ index 74eee08..6b0b292 100644
  
      /// The number in the menu bar is a setting, so it follows the settings.
 diff --git a/Brisa/Features/Security/SecurityParts.swift b/Brisa/Features/Security/SecurityParts.swift
-index e73a2a8..f9f1eb4 100644
+index e73a2a8..04cf286 100644
 --- a/Brisa/Features/Security/SecurityParts.swift
 +++ b/Brisa/Features/Security/SecurityParts.swift
 @@ -1,2 +1,617 @@
@@ -90,7 +90,7 @@ index e73a2a8..f9f1eb4 100644
 +        }.buttonStyle(.plain).help("Show which ones").accessibilityIdentifier("security-closed")
 +            .popover(isPresented: $open, arrowEdge: .bottom) {
 +                VStack(alignment: .leading, spacing: 8) {
-+                    Text("Nobody read these").font(Face.text(13, .bold))
++                    Text("Brisa could not read these").font(Face.text(13, .bold))
 +                    Text("They have a password, are damaged or too large, or macOS keeps them closed.").secondaryText(12).fixedSize(horizontal: false, vertical: true)
 +                    ForEach(Array(count.closed.prefix(12).enumerated()), id: \.offset) { _, path in
 +                        Text(Fmt.path(path, home: home)).font(Face.text(12)).lineLimit(1).truncationMode(.middle).help(path)
@@ -298,7 +298,7 @@ index e73a2a8..f9f1eb4 100644
 +        guard sentinel.on else { return "Nothing is checked until you ask. macOS goes on with its own protection." }
 +        if let current = sentinel.current { return "Checking \(current)" }
 +        return sentinel.wide
-+            ? "Checks downloads, the Desktop, new apps and what starts to open alone." : "Checks new apps and what starts to open alone."
++            ? "Checks downloads, the Desktop, new apps and what starts to open by itself." : "Checks new apps and what starts to open by itself."
 +    }
 +    var body: some View {
 +        VStack(alignment: .leading, spacing: 0) {
@@ -395,14 +395,14 @@ index e73a2a8..f9f1eb4 100644
 +        return "Nothing out of place"
 +    }
 +    private var scope: String {
-+        var text = Fmt.items(startup.residents.count) + " that open alone"
++        var text = Fmt.items(startup.residents.count) + (startup.residents.count == 1 ? " that opens by itself" : " that open by themselves")
 +        if startup.programs > 0 { text += ", \(Fmt.count(startup.programs)) open programs" }
 +        return text + " and the settings that programs like to change"
 +    }
 +
 +    var body: some View {
 +        if !startup.loaded {
-+            ProgressView("Looking at what opens alone…").controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
++            ProgressView("Looking at what opens by itself…").controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
 +        } else {
 +            VStack(alignment: .leading, spacing: 16) {
 +                HStack(spacing: 18) {
@@ -444,7 +444,7 @@ index e73a2a8..f9f1eb4 100644
 +                    }.padding(14).frame(maxWidth: .infinity, alignment: .leading).card()
 +                }
 +            }
-+            if startup.residents.isEmpty { Text("Nothing opens alone on this Mac besides what came with it").secondaryText().padding(.horizontal, 10) }
++            if startup.residents.isEmpty { Text("Nothing opens by itself on this Mac besides what came with it").secondaryText().padding(.horizontal, 10) }
 +        }
 +    }
 +
@@ -654,7 +654,7 @@ index e73a2a8..f9f1eb4 100644
 +    }
 +}
 diff --git a/Brisa/Features/Security/SecurityView.swift b/Brisa/Features/Security/SecurityView.swift
-index d49798f..56d795d 100644
+index d49798f..d42f8f3 100644
 --- a/Brisa/Features/Security/SecurityView.swift
 +++ b/Brisa/Features/Security/SecurityView.swift
 @@ -14,42 +14,64 @@ struct CheckButton: View {
@@ -785,7 +785,7 @@ index d49798f..56d795d 100644
 +                    Text("Scan by itself").secondaryText()
 +                    PillMenu(label: "Scan by itself", title: pace) {
 +                        Picker("Scan by itself", selection: $pace) { ForEach(ScanPace.allCases) { Text($0.rawValue).tag($0.rawValue) } }.pickerStyle(.inline)
-+                    }.accessibilityIdentifier("scan-pace")
++                    }.accessibilityIdentifier("scan-pace").help("A quick scan, without a sound. Brisa has to be open, even if only in the menu bar.")
 +                }.padding(.horizontal, 4).entrance(5).onChange(of: pace) { _, _ in UserDefaults.standard.set(Date(), forKey: Guardian.paceSince) }
 +                HStack(alignment: .top, spacing: 16) {
 +                    ArrivalsCard().entrance(6)
@@ -949,10 +949,10 @@ index d49798f..56d795d 100644
 -        if guardian.count.read == 0 { return "macOS did not let Brisa read it, or there are no files to read." }
 -        var parts = ["Nothing here matches the rules of Apple."]
 +        if guardian.count.read + guardian.count.same == 0 { return "macOS did not let Brisa read it, or there are no files to read." }
-+        if guardian.settled > 0 {
-+            return guardian.settled == 1 ? "What was found is out of the way. Nothing else matches the rules." : "All \(guardian.settled) that were found are out of the way."
-+        }
 +        var parts = ["Nothing here matches the rules of Apple or the habits of malware."]
++        if guardian.settled > 0 {
++            parts = [guardian.settled == 1 ? "What was found is out of the way." : "All \(guardian.settled) that were found are out of the way.", "Nothing else matches the rules."]
++        }
          if guardian.signed > 0 && guardian.untold == 0 {
              parts.append(guardian.signed == 1 ? "The app is signed." : "The \(Fmt.count(guardian.signed)) apps are signed.")
          } else if guardian.untold > 0 {
@@ -1100,7 +1100,7 @@ index d49798f..56d795d 100644
  
  extension Shield {
 diff --git a/Brisa/Services/Guardian.swift b/Brisa/Services/Guardian.swift
-index 3778cd4..4c462e7 100644
+index 3778cd4..d50bce7 100644
 --- a/Brisa/Services/Guardian.swift
 +++ b/Brisa/Services/Guardian.swift
 @@ -5,75 +5,711 @@ import Observation
@@ -1229,7 +1229,7 @@ index 3778cd4..4c462e7 100644
 +            if parts.count > 2, let seconds = Int64(parts[1], radix: 16), seconds > 0 {
 +                lines.append("Arrived on \(Fmt.date(Date(timeIntervalSince1970: Double(seconds))))" + (parts[2].isEmpty ? "" : " with \(parts[2])"))
 +            }
-+        }
+         }
 +        return lines
 +    }
 +
@@ -1239,9 +1239,11 @@ index 3778cd4..4c462e7 100644
 +        var data = Data(count: size)
 +        let got = data.withUnsafeMutableBytes { getxattr(path, name, $0.baseAddress, size, 0, XATTR_NOFOLLOW) }
 +        return got == size ? data : nil
-+    }
-+}
-+
+     }
+ }
+ 
+-/// Looks for known malware with the rules Apple keeps on this Mac, checks who signed each app and, when the person has
+-/// it, asks ClamAV too. It only reads, sends nothing, and moves nothing by itself.
 +/// What Brisa knows about malware, from Apple and from its own rules.
 +struct Library: Sendable {
 +    let rules: MalwareRules
@@ -1257,14 +1259,14 @@ index 3778cd4..4c462e7 100644
 +    static func load(_ known: Library? = nil) -> Library? {
 +        let bundles = ["/private/var/protected/xprotect/XProtect.bundle", "/Library/Apple/System/Library/CoreServices/XProtect.bundle"]
 +        for bundle in bundles {
-+            let folder = bundle + "/Contents/Resources/"
-+            let path = folder + "XProtect.yara"
++            let folder = bundle + "/Contents/Resources"
++            let path = folder + "/XProtect.yara"
 +            let date = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate]) as? Date
 +            if let known, known.path == path, known.date == date { return known }
 +            guard let data = FileManager.default.contents(atPath: path) else { continue }
 +            let fm = FileManager.default
 +            let list = AppleList(
-+                list: fm.contents(atPath: folder + "XProtect.plist"), meta: fm.contents(atPath: folder + "XProtect.meta.plist"), database: folder + "gk.db")
++                list: fm.contents(atPath: folder + "/XProtect.plist"), meta: fm.contents(atPath: folder + "/XProtect.meta.plist"), database: folder + "/gk.db")
 +            let apple = String(decoding: data, as: UTF8.self)
 +            let rules = MalwareRules(Self.source(apple, list))
 +            let count = rules.count - OwnRules.count
@@ -1773,8 +1775,8 @@ index 3778cd4..4c462e7 100644
 +            var hash = SHA256()
 +            hash.update(bufferPointer: data)
 +            return text(hash.finalize())
-         }
-     }
++        }
++    }
 +
 +    // MARK: ClamAV
 +
@@ -1786,10 +1788,8 @@ index 3778cd4..4c462e7 100644
 +        add(answer.out.split(separator: "\n").compactMap { ClamAV.finding(String($0)) })
 +        return true
 +    }
- }
- 
--/// Looks for known malware with the rules Apple keeps on this Mac, checks who signed each app and, when the person has
--/// it, asks ClamAV too. It only reads, sends nothing, and moves nothing by itself.
++}
++
 +// MARK: The screen
 +
 +/// Looks for malware with what Apple keeps on this Mac and with the rules of Brisa, checks who made each app and what opens
@@ -1861,14 +1861,6 @@ index 3778cd4..4c462e7 100644
 +    private(set) var moving = false
      var problem: String?
 +    var done: Done?
-+
-+    let home: String
-+    let isolated: Bool
-+    private let locker: Locker
-+    private var examiner: Examiner?
-+    private var preparing: Task<Void, Never>?
-+    /// The live protection uses it to close what it left open, when Brisa quits.
-+    var others = [Examiner]()
  
 -    private let home: String
 -    private let isolated: Bool
@@ -1876,6 +1868,14 @@ index 3778cd4..4c462e7 100644
 -    private var tool: Task<Command.Answer, Never>?
 -    /// Folders in use now, to close and delete them even when Brisa quits in the middle.
 -    private var folders = [String]()
++    let home: String
++    let isolated: Bool
++    private let locker: Locker
++    private var examiner: Examiner?
++    private var preparing: Task<Void, Never>?
++    /// The live protection uses it to close what it left open, when Brisa quits.
++    var others = [Examiner]()
++
 +    private var folder: String { home + "/Library/Application Support/Brisa/Security" }
  
      init(home: String? = nil) {
@@ -2098,7 +2098,7 @@ index 3778cd4..4c462e7 100644
              targets = roots
              guard !roots.isEmpty else {
                  problem = "It is no longer here."
-@@ -295,234 +909,137 @@ enum SignatureCheck {
+@@ -295,234 +909,142 @@ enum SignatureCheck {
                  problem = "The malware rules of macOS could not be read. Update macOS and try again."
                  return
              }
@@ -2213,18 +2213,14 @@ index 3778cd4..4c462e7 100644
 -        }.value
 -        count = before.0.adding(result.count)
 -        findings = Self.merge(before.1, result.findings.map(named))
-+    private func keep(_ memory: ScanMemory, whole: Bool) {
-+        let (file, folder) = (memoryFile, folder)
-+        Task.detached(priority: .utility) {
-+            try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-+            try? memory.data(whole: whole).write(to: URL(fileURLWithPath: file), options: .atomic)
-+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file)
-+        }
++    /// What the last scans already read, only to be asked.
++    func recall(_ library: Library) async -> ScanMemory? {
++        let (file, mark) = (memoryFile, library.rules.mark)
++        return await Task.detached(priority: .utility) { FileManager.default.contents(atPath: file).map { ScanMemory(rules: mark, data: $0) } }.value
      }
- 
+-
 -    // MARK: Files with others inside
-+    // MARK: History
- 
+-
 -    /// Archives, installers and disk images, each one in a folder of its own that goes away right after. What is found
 -    /// belongs to the file the person knows.
 -    private func open(_ roots: [String], _ rules: MalwareRules, _ flag: OSAllocatedUnfairLock<Bool>) async {
@@ -2236,13 +2232,14 @@ index 3778cd4..4c462e7 100644
 -            await open(path, parcel, rules, flag, depth: 0) { finding, place in
 -                Finding(path: path, name: finding.name, level: finding.level, reason: "\(finding.reason) Inside, in \(place).")
 -            }
--        }
-+    private func save() {
-+        let (ledger, path) = (ledger, folder + "/ledger.json")
-+        Self.disk.async { ledger.save(path) }
++    private func keep(_ memory: ScanMemory, whole: Bool) {
++        let (file, folder) = (memoryFile, folder)
++        Task.detached(priority: .utility) {
++            try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
++            try? memory.data(whole: whole).write(to: URL(fileURLWithPath: file), options: .atomic)
++            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file)
+         }
      }
-+    /// One at a time, in order.
-+    private nonisolated static let disk = DispatchQueue(label: "org.brisa.ledger", qos: .utility)
  
 -    /// - Parameter named: gives a finding of the inside to the file outside, with the place where it was.
 -    private func open(
@@ -2274,6 +2271,26 @@ index 3778cd4..4c462e7 100644
 -        }
 -        await Task.detached(priority: .utility) { Self.erase(folder) }.value
 -        folders.removeAll { $0 == folder }
+-    }
++    // MARK: History
+ 
+-    /// The path without any link. Foundation has a function for this that puts back the link of /tmp and /var.
+-    private nonisolated static func real(_ path: String) -> String {
+-        guard let result = realpath(path, nil) else { return path }
+-        defer { free(result) }
+-        return String(cString: result)
++    private func save() {
++        let (ledger, path) = (ledger, folder + "/ledger.json")
++        Self.disk.async { ledger.save(path) }
+     }
++    /// One at a time, in order.
++    private nonisolated static let disk = DispatchQueue(label: "org.brisa.ledger", qos: .utility)
+ 
+-    private func use(_ program: String, _ arguments: [String], input: String? = nil) async -> Command.Answer {
+-        let task = Task { await Command.run(program, arguments, input: input) }
+-        tool = task
+-        defer { tool = nil }
+-        return await task.value
 +    private func write(_ kind: ScanRecord.Kind) {
 +        let name = targets.first.map { ($0 as NSString).lastPathComponent }
 +        let end = finished ?? Date()
@@ -2283,27 +2300,6 @@ index 3778cd4..4c462e7 100644
 +                target: mode == .chosen ? name.map { targets.count > 1 ? "\($0) and \(targets.count - 1) more" : $0 } : nil))
 +        save()
 +        if !stopped && mode != .chosen { keep() }
-     }
- 
--    /// The path without any link. Foundation has a function for this that puts back the link of /tmp and /var.
--    private nonisolated static func real(_ path: String) -> String {
--        guard let result = realpath(path, nil) else { return path }
--        defer { free(result) }
--        return String(cString: result)
-+    /// What the start screen and the assistant say later.
-+    private func keep() {
-+        last = Last(date: finished ?? Date(), found: Self.cases(findings).count { $0.main.level != .notice }, full: mode == .full)
-+        if !isolated { UserDefaults.standard.set(try? JSONEncoder().encode(last), forKey: Self.key) }
-     }
- 
--    private func use(_ program: String, _ arguments: [String], input: String? = nil) async -> Command.Answer {
--        let task = Task { await Command.run(program, arguments, input: input) }
--        tool = task
--        defer { tool = nil }
--        return await task.value
-+    func clearHistory() {
-+        ledger.records = []
-+        save()
      }
  
 -    /// Nothing inside is ever run. The tools of macOS refuse paths that would leave the folder.
@@ -2344,8 +2340,11 @@ index 3778cd4..4c462e7 100644
 -            guard device(inside) != device(folder) else { return nil }
 -        }
 -        return inside
--    }
-+    // MARK: What arrived
++    /// What the start screen and the assistant say later.
++    private func keep() {
++        last = Last(date: finished ?? Date(), found: Self.cases(findings).count { $0.main.level != .notice }, full: mode == .full)
++        if !isolated { UserDefaults.standard.set(try? JSONEncoder().encode(last), forKey: Self.key) }
+     }
  
 -    /// The parcels of the folders, and how many are too large to open.
 -    private nonisolated static func parcels(_ roots: [String]) -> (list: [(String, Parcel)], closed: Int) {
@@ -2371,6 +2370,25 @@ index 3778cd4..4c462e7 100644
 -                    at: URL(fileURLWithPath: root), includingPropertiesForKeys: nil, options: [.skipsPackageDescendants])
 -            else { continue }
 -            while let item = list.nextObject() as? URL { add(item.path) }
+-        }
+-        return (result, closed)
++    func clearHistory() {
++        ledger.records = []
++        save()
+     }
+ 
+-    /// Every app of a folder, at any depth, or the app itself.
+-    private nonisolated static func apps(under folder: String) -> [String] {
+-        if folder.hasSuffix(".app") { return [folder] }
+-        guard let list = FileManager.default.enumerator(at: URL(fileURLWithPath: folder), includingPropertiesForKeys: nil, options: [.skipsPackageDescendants])
+-        else { return [] }
+-        var result = [String]()
+-        while let item = list.nextObject() as? URL, result.count < 300 { if item.pathExtension == "app" { result.append(item.path) } }
+-        return result
+-    }
++    // MARK: What arrived
+ 
+-    // MARK: ClamAV
 +    /// From the live protection. What was already waiting is not told again.
 +    /// - Returns: what is new.
 +    func receive(_ found: [Finding], from path: String, count: ScanCount, seconds: Double) -> [Finding] {
@@ -2384,24 +2402,11 @@ index 3778cd4..4c462e7 100644
 +            ledger.add(
 +                ScanRecord(
 +                    kind: .live, date: Date(), seconds: seconds, count: count, findings: new, target: (path as NSString).lastPathComponent))
-         }
--        return (result, closed)
--    }
--
--    /// Every app of a folder, at any depth, or the app itself.
--    private nonisolated static func apps(under folder: String) -> [String] {
--        if folder.hasSuffix(".app") { return [folder] }
--        guard let list = FileManager.default.enumerator(at: URL(fileURLWithPath: folder), includingPropertiesForKeys: nil, options: [.skipsPackageDescendants])
--        else { return [] }
--        var result = [String]()
--        while let item = list.nextObject() as? URL, result.count < 300 { if item.pathExtension == "app" { result.append(item.path) } }
--        return result
++        }
 +        if !serious.isEmpty || !known.isEmpty { save() }
 +        return new
-     }
++    }
  
--    // MARK: ClamAV
--
 -    private func ask(_ program: String, _ roots: [String]) async {
 -        stage = "Asking ClamAV"
 -        let answer = await use(program, ["--recursive", "--infected", "--no-summary", "--"] + roots)
@@ -2435,7 +2440,7 @@ index 3778cd4..4c462e7 100644
      }
  
      func reset() {
-@@ -532,72 +1049,37 @@ enum SignatureCheck {
+@@ -532,72 +1054,37 @@ enum SignatureCheck {
          finished = nil
          stopped = false
          problem = nil
@@ -2524,7 +2529,7 @@ index 3778cd4..4c462e7 100644
      /// Taking one file out of an app would only break it, so the whole app goes.
      nonisolated static func target(_ finding: Finding) -> String {
          var path = ""
-@@ -608,17 +1090,47 @@ enum SignatureCheck {
+@@ -608,17 +1095,47 @@ enum SignatureCheck {
          return finding.path
      }
  
@@ -2576,7 +2581,7 @@ index 3778cd4..4c462e7 100644
                  do {
                      _ = try Mover.move(URL(fileURLWithPath: target), elevated: true)
                      return nil
-@@ -628,9 +1140,94 @@ enum SignatureCheck {
+@@ -628,9 +1145,94 @@ enum SignatureCheck {
                  problem = failure
                  return
              }
@@ -2750,10 +2755,10 @@ index 886f173..64fd808 100644
 +    }
 +}
 diff --git a/Brisa/Services/Sentinel.swift b/Brisa/Services/Sentinel.swift
-index 2ad5354..c8fcb5d 100644
+index 2ad5354..fb5e11f 100644
 --- a/Brisa/Services/Sentinel.swift
 +++ b/Brisa/Services/Sentinel.swift
-@@ -1,9 +1,353 @@
+@@ -1,9 +1,365 @@
 +import AppKit
  import BrisaCore
 -import Foundation
@@ -2954,6 +2959,15 @@ index 2ad5354..c8fcb5d 100644
 +        watch()
 +    }
 +
++    /// The interface tests also show how it looks before the person allows the folders.
++    private static var shut: Bool {
++        #if DEBUG
++            return ProcessInfo.processInfo.environment["BRISA_TEST_SHUT"] != nil
++        #else
++            return false
++        #endif
++    }
++
 +    private func rest() {
 +        watcher?.stop()
 +        watcher = nil
@@ -2967,7 +2981,7 @@ index 2ad5354..c8fcb5d 100644
 +        guard let guardian else { return }
 +        rest()
 +        let home = Examiner.real(guardian.home)
-+        wide = guardian.isolated || Doors.open()
++        wide = guardian.isolated ? !Self.shut : Doors.open()
 +        if wide { refused = false }
 +        var places = guardian.isolated ? [] : ["/Applications", "/Library/LaunchAgents", "/Library/LaunchDaemons", "/Library/PrivilegedHelperTools"]
 +        places += [home + "/Applications", home + "/Library/LaunchAgents"]
@@ -3015,7 +3029,10 @@ index 2ad5354..c8fcb5d 100644
 +        await guardian.equip()
 +        guard let library = guardian.library else { return }
 +        let began = Date()
-+        let examiner = Examiner(library, memory: memory(library), ledger: guardian.ledger)
++        // An app that updates itself brings back thousands of files that the last scan already read.
++        var memory = memory(library)
++        if path.hasSuffix(".app"), let known = await guardian.recall(library) { memory = known }
++        let examiner = Examiner(library, memory: memory, ledger: guardian.ledger)
 +        guardian.others.append(examiner)
 +        var order = Examiner.Order(roots: [path], parcels: [path])
 +        order.everything = !path.hasSuffix(".app")
@@ -3111,10 +3128,10 @@ index 2ad5354..c8fcb5d 100644
 +    }
  }
 diff --git a/Brisa/Services/Startup.swift b/Brisa/Services/Startup.swift
-index 886f173..6a825f4 100644
+index 886f173..a6297db 100644
 --- a/Brisa/Services/Startup.swift
 +++ b/Brisa/Services/Startup.swift
-@@ -1,2 +1,385 @@
+@@ -1,2 +1,397 @@
 +import AppKit
  import BrisaCore
 +import Darwin
@@ -3286,7 +3303,7 @@ index 886f173..6a825f4 100644
 +
 +    /// The list behind Login Items, which Apple does not describe. The fields that Brisa does not know are ignored.
 +    @objc(BrisaItemRecord) private final class ItemRecord: NSObject, NSCoding {
-+        let name, identifier, program, developer: String?
++        let name, identifier, program: String?
 +        let words: [String]
 +        let url: URL?
 +        let kind, state: Int
@@ -3294,7 +3311,6 @@ index 886f173..6a825f4 100644
 +            name = coder.decodeObject(forKey: "name") as? String
 +            identifier = coder.decodeObject(forKey: "identifier") as? String
 +            program = coder.decodeObject(forKey: "executablePath") as? String
-+            developer = coder.decodeObject(forKey: "developerName") as? String
 +            words = coder.decodeObject(forKey: "programArguments") as? [String] ?? []
 +            url = coder.decodeObject(forKey: "url") as? URL
 +            kind = coder.decodeInteger(forKey: "type")
@@ -3315,13 +3331,20 @@ index 886f173..6a825f4 100644
 +        func encode(with coder: NSCoder) {}
 +    }
 +
-+    private nonisolated static func background(_ memory: Memory, _ all: inout Snapshot) {
++    struct Registered: Sendable {
++        let name, identifier, program: String?
++        let words: [String]
++        let url: URL?
++        let kind, state: Int
++    }
++
++    /// `nil` when macOS keeps the list closed, or when it changed in a way that Brisa does not know.
++    nonisolated static func registered() -> [Registered]? {
 +        let folder = "/private/var/db/com.apple.backgroundtaskmanagement"
 +        func number(_ name: String) -> Int { Int(name.filter(\.isNumber)) ?? 0 }
 +        let file = contents(folder).filter { $0.hasPrefix("BackgroundItems") && $0.hasSuffix(".btm") }.max { number($0) < number($1) }
 +        guard let file, let data = FileManager.default.contents(atPath: folder + "/" + file), let reader = try? NSKeyedUnarchiver(forReadingFrom: data) else {
-+            all.closed.append("Items that apps registered in Login Items")
-+            return
++            return nil
 +        }
 +        reader.requiresSecureCoding = false
 +        reader.decodingFailurePolicy = .setErrorAndReturn
@@ -3330,13 +3353,19 @@ index 886f173..6a825f4 100644
 +        reader.setClass(UserSettings.self, forClassName: "BTMUserSettings")
 +        let storage = reader.decodeObject(forKey: "store") as? ItemStorage
 +        reader.finishDecoding()
-+        guard let storage else {
++        return storage?.items.map {
++            Registered(name: $0.name, identifier: $0.identifier, program: $0.program, words: $0.words, url: $0.url, kind: $0.kind, state: $0.state)
++        }
++    }
++
++    private nonisolated static func background(_ memory: Memory, _ all: inout Snapshot) {
++        guard let items = registered() else {
 +            all.closed.append("Items that apps registered in Login Items")
 +            return
 +        }
 +        all.places += 1
 +        var seen = Set(all.residents.map(\.place))
-+        for item in storage.items {
++        for item in items {
 +            // 0x4 opens at login, 0x8 and 0x10 work in the background, and 0x10000 is a property list that was already read.
 +            let kind: Resident.Kind? = item.kind & 0x4 != 0 ? .login : item.kind & 0x10 != 0 ? .daemon : item.kind & 0x8 != 0 ? .agent : nil
 +            let id = item.identifier ?? ""
@@ -7054,10 +7083,10 @@ index 0000000..b95e170
 +    }
 +}
 diff --git a/BrisaTests/SecurityTests.swift b/BrisaTests/SecurityTests.swift
-index 2015270..fc72fab 100644
+index 2015270..367b7de 100644
 --- a/BrisaTests/SecurityTests.swift
 +++ b/BrisaTests/SecurityTests.swift
-@@ -1,4 +1,409 @@
+@@ -1,4 +1,420 @@
 +import BrisaCore
 +import Darwin
 +import SwiftUI
@@ -7438,6 +7467,17 @@ index 2015270..fc72fab 100644
 +        XCTAssertGreaterThan(all.programs, 20)
 +    }
 +
++    /// The list behind Login Items is not described by Apple. Here it is open, and has items of the machine itself.
++    func testListOfLoginItemsIsUnderstood() throws {
++        guard let items = Startup.registered() else {
++            if Doors.everything() { XCTFail("The list is open and was not understood") }
++            throw XCTSkip("This Mac keeps the list closed")
++        }
++        print("Registered: \(items.map { "\($0.name ?? "-") \($0.kind) \($0.state) \($0.program ?? "-")" })")
++        XCTAssertFalse(items.isEmpty)
++        XCTAssertTrue(items.contains { $0.program?.hasPrefix("/") == true && $0.url?.isFileURL == true && $0.kind & 0x18 != 0 })
++    }
++
 +    func testArgumentsOfAProgramAreRead() throws {
 +        let process = Process()
 +        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
@@ -7496,10 +7536,10 @@ index b8330a7..b7a9303 100644
      }
  
 diff --git a/BrisaUITests/SecurityFlowTests.swift b/BrisaUITests/SecurityFlowTests.swift
-index 2df8a6c..455bb89 100644
+index 2df8a6c..fe78d59 100644
 --- a/BrisaUITests/SecurityFlowTests.swift
 +++ b/BrisaUITests/SecurityFlowTests.swift
-@@ -2,41 +2,150 @@ import XCTest
+@@ -2,41 +2,169 @@ import XCTest
  
  @MainActor
  final class SecurityFlowTests: FlowCase {
@@ -7637,6 +7677,25 @@ index 2df8a6c..455bb89 100644
 +        sleep(1)
 +        XCTAssertEqual(text(brisa.staticTexts["live-state"]), "Off")
 +        capture(brisa, "67-security-live-off")
++        brisa.terminate()
++    }
++
++    /// Before the person allows Downloads and the Desktop, macOS is not asked for anything, and the screen says what is missing.
++    func testFoldersWaitForThePerson() throws {
++        let home = try temporaryHome()
++        try fm.createDirectory(at: home.appendingPathComponent("Downloads"), withIntermediateDirectories: true)
++        let brisa = XCUIApplication()
++        for (name, value) in ["BRISA_TEST_HOME": home.path, "BRISA_TEST_SHUT": "1", "BRISA_TEST_MOTION": "1"] { brisa.launchEnvironment[name] = value }
++        brisa.launchArguments = ["-ApplePersistenceIgnoreState", "YES"]
++        brisa.launch()
++        XCTAssertTrue(brisa.windows.firstMatch.waitForExistence(timeout: 15))
++        try Data(Self.thief.utf8).write(to: home.appendingPathComponent("Downloads/tool.sh"))
++        brisa.buttons["nav-shield"].click()
++        XCTAssertTrue(brisa.buttons["live-widen"].waitForExistence(timeout: 10))
++        sleep(8)
++        XCTAssertFalse(brisa.descendants(matching: .any)["security-waiting"].firstMatch.exists, "A folder that is not allowed is left alone")
++        shrink(brisa)
++        capture(brisa, "67-security-folders")
 +        brisa.terminate()
 +    }
 +
