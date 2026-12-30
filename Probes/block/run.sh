@@ -1,5 +1,5 @@
-WHICH=long,safari,killed,firefox,chrome,edge,new,403
-sw_vers; sysctl -n machdep.cpu.brand_string
+WHICH=safari,killed,chrome,edge,new,403
+ls -lde /Library /Library/Application\ Support /Library/PrivilegedHelperTools /Library/LaunchDaemons /etc/hosts; sw_vers; sysctl -n machdep.cpu.brand_string
 for a in "Google Chrome" "Microsoft Edge" Firefox Safari; do echo "$a $(defaults read "/Applications/$a.app/Contents/Info" CFBundleShortVersionString)"; done
 python3 -m venv /tmp/v && /tmp/v/bin/pip -q install selenium 2>&1 | grep -v notice
 sudo safaridriver --enable; mkdir -p /tmp/py
@@ -209,6 +209,14 @@ def guarded(name, f):
     try: f()
     except Exception as e: print("FAILED", name, str(e)[:300])
     finally: heal(); layers(False); print("     (%d s)" % (time.time() - t), flush=True)
+def exact():
+    keep = sh("plutil -p /Library/Preferences/SystemConfiguration/preferences.plist")
+    big = "data:application/x-ns-proxy-autoconfig;base64," + "Q" * 60000
+    print(sh("sudo networksetup -setautoproxyurl Ethernet '%s'; sudo /tmp/py/tool get %s | wc -c; sudo /tmp/py/tool get %s | cut -c1-90" % (big, ID, ID)))
+    print(sh("""printf 'get /NetworkServices/%s/Proxies\nd.remove ProxyAutoConfigEnable\nd.remove ProxyAutoConfigURLString\nset /NetworkServices/%s/Proxies\ncommit\napply\nquit\n' | sudo scutil --prefs""" % (ID, ID)))
+    after = sh("plutil -p /Library/Preferences/SystemConfiguration/preferences.plist"); print("   exact", keep == after)
+    print(sh("printf 'get /NetworkServices/none/Proxies\nd.show\nget /NetworkServices/%s\nd.show\nquit\n' | scutil --prefs" % ID))
+    print(sh("sudo pfctl -s References; sudo pfctl -E; sudo pfctl -s References; sudo pfctl -s info | head -2; ls -la /private/var/select/sh; sysctl kern.bootsessionuuid kern.boottime; ls ~/Library/Preferences/com.apple.networkserviceproxy.plist && plutil -p ~/Library/Preferences/com.apple.networkserviceproxy.plist | cut -c1-200 | head -30; ls /Library/Preferences/*networkservice* /Library/Preferences/com.apple.networkextension*"))
 def long():
     # Does scutil cut a long line?
     for n in (1500, 5000, 20000):
@@ -244,6 +252,7 @@ def fresh(n, port=9):
         for u in (SITES[0], SITES[6], SITES[9], OTHER[0]): show("new " + n, visit(x, u)); 
         visit(x, SITES[0]); time.sleep(1); shot("f-new-%s-%d" % (n, port)); print("       ", body(x)); quit(x)
     return f
+guarded("exact", exact)
 if "long" in which: guarded("long lines and odd hosts", long)
 sh("open -a Safari; sleep 8; osascript -e 'quit app \"Safari\"'")
 if "safari" in which: guarded("safari open", safari)
