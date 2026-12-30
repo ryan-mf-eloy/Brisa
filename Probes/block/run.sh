@@ -55,10 +55,10 @@ for i in range(3):
     t = time.time(); print("youtube after", b.fetch(), round(time.time() - t, 1))
 b.close(); print(c.run("sudo sh out/temp/remove.sh"))
 STEP
-export BRISA_BROWSERS="chrome edge firefox safari"
+export BRISA_BROWSERS="firefox safari"
 echo "=== step one"; SECONDS=0; bash -e out/one.sh 2>&1 | grep -v -E "  ok  |Compiling|^\\+|Test S"; echo "status ${PIPESTATUS[0]} in $SECONDS s"
 echo "=== neighbors"; python3 out/neighbors.py
 build || { grep -E 'error' -A6 out/build.log | grep -v "^--" | head -80; return 1; }
 echo "=== step two"; SECONDS=0; bash -e out/two.sh | grep -v IDETest; echo "status ${PIPESTATUS[0]} in $SECONDS s"
-tests BrisaTests/BlockTests BrisaUITests/BlockFlowTests
+tests BrisaTests/BlockTests BrisaTests/ServiceTests BrisaTests/MacIntegrationTests BrisaUITests/BlockFlowTests BrisaUITests/NavigationTests BrisaUITests/AssistantFlowTests
 ls /Library/PrivilegedHelperTools /etc/hosts*
