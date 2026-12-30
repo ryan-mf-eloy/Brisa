@@ -7054,7 +7054,7 @@ index 0000000..b95e170
 +    }
 +}
 diff --git a/BrisaTests/SecurityTests.swift b/BrisaTests/SecurityTests.swift
-index 2015270..06f8d73 100644
+index 2015270..fc72fab 100644
 --- a/BrisaTests/SecurityTests.swift
 +++ b/BrisaTests/SecurityTests.swift
 @@ -1,4 +1,409 @@
@@ -7392,7 +7392,7 @@ index 2015270..06f8d73 100644
 +        let sentinel = Sentinel()
 +        var alerts = [String]()
 +        sentinel.guardian = guardian
-+        sentinel.raise = { alerts.append("\($0) \($1)") }
++        sentinel.raise = { level, title, _ in alerts.append("\(level) \(title)") }
 +        sentinel.start()
 +        defer { sentinel.turn(false) }
 +        try await Task.sleep(for: .seconds(1.5))
