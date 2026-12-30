@@ -133,7 +133,7 @@ struct AnswerPicker: View {
         let model = talk.model(provider)?.short(provider) ?? ""
         return provider.rawValue + (model.isEmpty ? "" : " · " + model)
     }
-    private var seen: ChatProvider { looking ?? talk.provider ?? ChatProvider.allCases.first { !talk.ready.contains($0) } ?? .plan }
+    private var seen: ChatProvider? { looking ?? talk.provider }
 
     var body: some View {
         Button {
@@ -166,21 +166,25 @@ struct AnswerPicker: View {
                 }.buttonStyle(LinkStyle()).accessibilityIdentifier("chat-connections")
             }
             HStack(spacing: 6) { ForEach(ChatProvider.allCases) { item in who(item) } }
-            if talk.ready.contains(seen) {
-                models(seen)
-                if let model = talk.model(seen), !model.levels.isEmpty { thinking(seen, model) }
-            } else if seen.usesKey {
-                // Connected, it answers at once, and its models take the place of the field.
-                KeyForm(item: seen).id(seen)
-            } else {
-                Text(seen.terms).secondaryText(12)
-                HStack(spacing: 8) {
-                    Text(talk.planStatus).font(Face.text(13)).fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                    PlanButtons()
-                }
-            }
+            if let seen { details(seen) } else { Text("Choose one. Your question goes only there.").secondaryText() }
         }.padding(18).frame(width: 384).foregroundStyle(Ink.text).background(Ink.panel)
+    }
+
+    @ViewBuilder private func details(_ item: ChatProvider) -> some View {
+        if talk.ready.contains(item) {
+            models(item)
+            if let model = talk.model(item), !model.levels.isEmpty { thinking(item, model) }
+        } else if item.usesKey {
+            // Connected, it answers at once, and its models take the place of the field.
+            KeyForm(item: item).id(item)
+        } else {
+            Text(item.terms).secondaryText(12)
+            HStack(spacing: 8) {
+                Text(talk.planStatus).font(Face.text(13)).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                PlanButtons()
+            }
+        }
     }
 
     private func who(_ item: ChatProvider) -> some View {

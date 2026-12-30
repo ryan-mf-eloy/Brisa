@@ -60,7 +60,7 @@ final class AssistantFlowTests: FlowCase {
         XCTAssertTrue(app.buttons["use-claude"].exists)
         // The check opens Brisa as the Claude app would, and asks the ones that answer here.
         app.buttons["check-all"].click()
-        count(app.staticTexts.matching(NSPredicate(format: "value BEGINSWITH 'Works.' OR label BEGINSWITH 'Works.'")), 3)
+        count(app.staticTexts.matching(NSPredicate(format: "value CONTAINS 'Checked at' OR label CONTAINS 'Checked at'")), 3)
         sleep(1)
         capture(app, "72-connect")
         XCTAssertTrue(try String(contentsOf: settings, encoding: .utf8).contains("\"brisa\""))

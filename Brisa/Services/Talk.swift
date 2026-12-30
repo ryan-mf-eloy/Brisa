@@ -272,7 +272,7 @@ struct Vault: Sendable {
         for item in ChatProvider.allCases where ready.contains(item) {
             let words = await test(item)
             guard !Task.isCancelled else { return }
-            if ready.contains(item) { proofs[item] = Proof(problem: words) }
+            if ready.contains(item) { proofs[item] = Proof(seen: item == .plan ? "Signed in" : "The key works", problem: words) }
         }
     }
 
@@ -584,11 +584,12 @@ struct Vault: Sendable {
     }
 }
 
-/// The result of a check, with its time. Without a problem, it works.
+/// The result of a check, with its time. It says only what was seen, because no question goes.
 struct Proof: Sendable, Equatable {
-    var date = Date()
+    let seen: String
     var problem: String?
-    var text: String { problem ?? "Works. Checked at " + date.formatted(date: .omitted, time: .shortened) }
+    var date = Date()
+    var text: String { problem ?? seen + ". Checked at " + date.formatted(date: .omitted, time: .shortened) }
 }
 
 /// Connects assistants to Brisa by writing in their settings, one click each, and takes it out the same way.
@@ -648,7 +649,9 @@ struct Proof: Sendable, Equatable {
             program, ["mcp"], input: Bridge.hello, environment: ProcessInfo.processInfo.environment.filter { passed.contains($0.key) })
         guard !Task.isCancelled else { return }
         changed = nil
-        proof = Proof(problem: Bridge.tools(in: answer.out).isEmpty ? "Brisa did not answer. Quit it, open it again and check once more." : nil)
+        proof = Proof(
+            seen: "Ready to read this Mac",
+            problem: Bridge.tools(in: answer.out).isEmpty ? "Brisa did not answer. Quit it, open it again and check once more." : nil)
     }
 
     func set(_ item: Connector, _ on: Bool) async {

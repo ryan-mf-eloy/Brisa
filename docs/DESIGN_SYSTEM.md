@@ -140,7 +140,7 @@ The switch is in Settings and in the Go menu. Brisa also respects the macOS sett
 - **Block.** Coral is blocked and gold is not entirely, always with the word. One line at the bottom has the result of the test and at most one action.
 - **Security.** Coral is only for malware. Gold means worth a look and blue is good to know. The wind around the shield is mint while Brisa watches. The figure counts files, because there is no honest percentage before the end.
 - **Chat.** Words of the person on a panel at the right, answers without a panel at the left with the mark of who wrote them. The conversations stay at the left, grouped by day. Suggestions are ordinary buttons.
-- **Connections.** Every line has the same columns: what it is and its state, what it gives and what can be done. A pink check answers in the chat, and a mint one reads this Mac. An app that reads says that it answers in its own app. After a check, the state says whether it works and when it was tested.
+- **Connections.** Every line has the same columns: what it is and its state, what it gives and what can be done. A pink check answers in the chat, and a mint one reads this Mac. An app that reads says that it answers in its own app. After a check, the state says what was seen and when.
 - **Cleanup.** The four groups share one bar, so that their size can be compared. Each kind shows its five largest items before the full list. [MacPaw](https://macpaw.com/support/cleanmymac/knowledgebase/large-and-old) guides categories, filters, selection, details and the fixed summary.
 
 No sample series when a value is missing: the line loses its color and the text says it. Time and scope are shown instead of ratings without a basis.
