@@ -642,10 +642,10 @@ index 04b9b9b..44b2ea7 100644
          for sensor in reading.sensors {
              add(sensor.label.part.name, sensor.label.name, sensor.label.key, sensor.celsius, sensor.id) {
 diff --git a/Brisa/Services/AlertWatch.swift b/Brisa/Services/AlertWatch.swift
-index 886f173..84bb387 100644
+index 886f173..ab6b11b 100644
 --- a/Brisa/Services/AlertWatch.swift
 +++ b/Brisa/Services/AlertWatch.swift
-@@ -1,2 +1,459 @@
+@@ -1,2 +1,472 @@
 +import AppKit
  import BrisaCore
 -import Foundation
@@ -761,24 +761,35 @@ index 886f173..84bb387 100644
 +        let link = NWConnection(host: NWEndpoint.Host(host), port: port, using: .tcp)
 +        let queue = DispatchQueue(label: "brisa.page", qos: .utility)
 +        let open = OSAllocatedUnfairLock(initialState: true)
++        let page = OSAllocatedUnfairLock(initialState: Data())
 +        return await withCheckedContinuation { next in
 +            @Sendable func end(_ answer: LinkAnswer) {
 +                guard open.withLock({ was in defer { was = false }; return was }) else { return }
 +                link.cancel()
 +                next.resume(returning: answer)
 +            }
++            // The answer may come in pieces, and more so on the bad line where it is asked.
++            @Sendable func listen() {
++                link.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, closed, problem in
++                    let all = page.withLock { page in
++                        page.append(data ?? Data())
++                        return page
++                    }
++                    if problem != nil { return end(TestPage.broken(all)) }
++                    if let answer = TestPage.answer(all, whole: closed) { return end(answer) }
++                    listen()
++                }
++            }
 +            link.stateUpdateHandler = { state in
 +                switch state {
 +                case .ready:
 +                    link.send(content: Data(TestPage.request.utf8), completion: .idempotent)
-+                    link.receive(minimumIncompleteLength: 200, maximumLength: 4096) { data, _, _, _ in
-+                        end(TestPage.answer(String(decoding: data ?? Data(), as: UTF8.self)))
-+                    }
++                    listen()
 +                case .failed: end(.none)
 +                default: break
 +                }
 +            }
-+            queue.asyncAfter(deadline: .now() + patience) { end(.none) }
++            queue.asyncAfter(deadline: .now() + patience) { end(TestPage.broken(page.withLock { $0 })) }
 +            link.start(queue: queue)
 +        }
 +    }
@@ -1058,9 +1069,11 @@ index 886f173..84bb387 100644
 +            return
 +        }
 +        guard doubt.asks(voices, awake: awake) else { return }
-+        link.answer = await source.page()
-+        doubt.heard(link.answer, awake: awake)
-+        if link.answer == .yes { wires.answered() }
++        let said = await source.page()
++        doubt.heard(said, awake: awake)
++        // An answer nobody understands changes nothing: neither a new problem nor the end of one.
++        if said != .unknown { link.answer = said }
++        if said == .yes { wires.answered() }
 +    }
 +}
 +
@@ -1536,10 +1549,10 @@ index d22870a..627ed53 100644
      private nonisolated static func readsFolders() async -> Bool {
 diff --git a/BrisaCore/Sources/BrisaCore/AlertRules.swift b/BrisaCore/Sources/BrisaCore/AlertRules.swift
 new file mode 100644
-index 0000000..c3fe7fe
+index 0000000..aa04227
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/AlertRules.swift
-@@ -0,0 +1,532 @@
+@@ -0,0 +1,533 @@
 +import Foundation
 +
 +/// A program at work, as an average since the look before.
@@ -1948,7 +1961,8 @@ index 0000000..c3fe7fe
 +    private mutating func connection(_ link: LinkLook, _ look: MacLook, _ out: inout [AlertChange]) {
 +        let trouble = Self.trouble(link)
 +        let online = link.linked && trouble == nil && link.way != .unknown
-+        if wasOnline && !online && link.way != .unknown { falls.append(look.awake) }
++        // Without the cable or the Wi-Fi network there is nothing to fall: the person turned it off or went away.
++        if wasOnline && !online && link.linked && link.way != .unknown { falls.append(look.awake) }
 +        if link.way != .unknown { wasOnline = online }
 +        falls.removeAll { look.awake - $0 > Limit.dropsFor }
 +
@@ -2073,7 +2087,7 @@ index 0000000..c3fe7fe
 +    }
 +}
 diff --git a/BrisaCore/Sources/BrisaCore/Alerts.swift b/BrisaCore/Sources/BrisaCore/Alerts.swift
-index ad14a62..b54861d 100644
+index ad14a62..971d467 100644
 --- a/BrisaCore/Sources/BrisaCore/Alerts.swift
 +++ b/BrisaCore/Sources/BrisaCore/Alerts.swift
 @@ -3,6 +3,29 @@ import Foundation
@@ -2125,7 +2139,7 @@ index ad14a62..b54861d 100644
          id = UUID()
          self.kind = kind
          self.level = level
-@@ -27,5 +60,88 @@ public struct AlertNote: Codable, Identifiable, Equatable, Sendable {
+@@ -27,5 +60,91 @@ public struct AlertNote: Codable, Identifiable, Equatable, Sendable {
          self.text = text
          self.date = date
          self.read = read
@@ -2167,12 +2181,15 @@ index ad14a62..b54861d 100644
 +        memory.trim(now)
 +    }
 +
-+    /// The open note about something that is over. What is over needs no attention, so it counts as read.
++    /// Closes every open note about something that is over, because one that got worse has two. What is over needs no
++    /// attention, so it counts as read. Gives the newest one.
 +    @discardableResult public mutating func end(_ key: String, at date: Date?) -> AlertNote? {
-+        guard let index = notes.firstIndex(where: { $0.key == key && $0.ended == nil }) else { return nil }
-+        notes[index].ended = date ?? notes[index].date
-+        notes[index].read = true
-+        return notes[index]
++        let open = notes.indices.filter { notes[$0].key == key && notes[$0].ended == nil }
++        for index in open {
++            notes[index].ended = date ?? notes[index].date
++            notes[index].read = true
++        }
++        return open.first.map { notes[$0] }
 +    }
 +
 +    public mutating func read(_ id: UUID) {
@@ -2216,10 +2233,10 @@ index ad14a62..b54861d 100644
  }
 diff --git a/BrisaCore/Sources/BrisaCore/LinkWatch.swift b/BrisaCore/Sources/BrisaCore/LinkWatch.swift
 new file mode 100644
-index 0000000..be501f7
+index 0000000..e66b8a3
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/LinkWatch.swift
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,158 @@
 +import Foundation
 +
 +/// One connection between a program of this Mac and a server, as the kernel describes it. Reading it sends nothing.
@@ -2327,7 +2344,8 @@ index 0000000..be501f7
 +
 +    public mutating func heard(_ answer: LinkAnswer, awake: TimeInterval) {
 +        asked = awake
-+        fine = answer == .yes ? fine + 1 : 0
++        // An answer nobody understands is no reason to insist either.
++        fine = answer == .yes || answer == .unknown ? fine + 1 : 0
 +    }
 +    /// Without the page, only several silent servers for longer are a proof.
 +    public static func proves(_ voices: WireWatch.Voices) -> Bool { voices.silence >= 90 && voices.deaf >= 3 }
@@ -2339,10 +2357,38 @@ index 0000000..be501f7
 +public enum TestPage {
 +    public static let host = "captive.apple.com"
 +    public static let request = "GET /hotspot-detect.html HTTP/1.0\r\nHost: \(host)\r\nUser-Agent: Brisa\r\nConnection: close\r\n\r\n"
-+    /// Another page in its place is the sign-in of a hotel or an airport.
-+    public static func answer(_ text: String) -> LinkAnswer {
-+        guard text.hasPrefix("HTTP/") else { return .none }
-+        return text.contains(">Success<") ? .yes : .signIn
++    /// Enough for this page, and for the beginning of any other.
++    public static let limit = 16_384
++
++    /// What the text that arrived so far means, or nil while the rest may change it. Another complete page in its place,
++    /// or the way to another one, is the sign-in of a hotel. An error of a server on the way is neither an outage nor a
++    /// sign-in, and nobody should be told about it.
++    /// - Parameter whole: nothing else comes.
++    public static func answer(_ data: Data, whole: Bool) -> LinkAnswer? {
++        guard let end = data.range(of: Data("\r\n\r\n".utf8)) else { return whole ? .unknown : nil }
++        let lines = String(decoding: data[..<end.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
++        let first = lines[0].split(separator: " ")
++        guard first.count >= 2, first[0].hasPrefix("HTTP/"), let code = Int(first[1]) else { return .unknown }
++        if [301, 302, 303, 307, 308].contains(code) { return .signIn }
++        guard code == 200 else { return .unknown }
++        let body = data[end.upperBound...]
++        if body.range(of: Data(">Success<".utf8)) != nil { return .yes }
++        // Closing is the end only when no size was promised. A page that was cut in the middle says nothing.
++        var complete = whole
++        if let size = size(lines) { complete = body.count >= size }
++        guard complete || data.count >= limit else { return whole ? .unknown : nil }
++        return body.isEmpty ? .unknown : .signIn
++    }
++
++    private static func size(_ headers: [String]) -> Int? {
++        let name = "content-length:"
++        let line = headers.first { $0.lowercased().hasPrefix(name) }
++        return line.flatMap { Int($0.dropFirst(name.count).trimmingCharacters(in: .whitespaces)) }
++    }
++
++    /// The patience ended, or the connection broke. Somebody who began to answer is there.
++    public static func broken(_ data: Data) -> LinkAnswer {
++        data.isEmpty ? .none : answer(data, whole: false) ?? .unknown
 +    }
 +}
 +
@@ -2351,10 +2397,10 @@ index 0000000..be501f7
 +}
 diff --git a/BrisaCore/Tests/BrisaCoreTests/AlertTests.swift b/BrisaCore/Tests/BrisaCoreTests/AlertTests.swift
 new file mode 100644
-index 0000000..cc61698
+index 0000000..22b12ab
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/AlertTests.swift
-@@ -0,0 +1,565 @@
+@@ -0,0 +1,634 @@
 +import Foundation
 +import XCTest
 +
@@ -2698,6 +2744,22 @@ index 0000000..cc61698
 +        XCTAssertEqual(mac.over, ["drops"])
 +    }
 +
++    func testTurningTheWiFiOffIsNotADrop() {
++        var mac = Mac()
++        for _ in 0..<4 {
++            mac.run(15) { $0.link = .off }
++            mac.run(90) { $0.link = .fine }
++        }
++        XCTAssertEqual(mac.titles, [], "The person did it, and not the router")
++        // It joins the network again before it has an address.
++        for _ in 0..<4 {
++            mac.run(15) { $0.link = .off }
++            mac.run(15) { $0.link = .lost }
++            mac.run(90) { $0.link = .fine }
++        }
++        XCTAssertEqual(mac.titles, [])
++    }
++
 +    func testWeakSignalAndSlowAnswers() {
 +        var mac = Mac()
 +        var weak = LinkLook.fine
@@ -2823,12 +2885,39 @@ index 0000000..cc61698
 +        XCTAssertNil(watch.look(list([3, 1.5, 1.2, 0.05], 4), awake: 60).delay, "Connections at rest keep an old number")
 +    }
 +
++    /// What Apple sends today: 385 bytes of headers and 69 of page.
++    private let apple = "HTTP/1.1 200 OK\r\ncontent-length: 69\r\ncache-control: max-age=31536000\r\ncontent-type: text/html\r\n"
++        + "via: http/1.1 edge-fx-044.ts.apple.com (acdn/29.17865)\r\nx-cache: hit-fresh\r\naccess-control-allow-origin: *\r\n"
++        + "connection: close\r\n\r\n<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>\n"
++
 +    func testTheTestPageOfApple() {
-+        XCTAssertEqual(
-+            TestPage.answer("HTTP/1.0 200 OK\r\n\r\n<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>"), .yes)
-+        XCTAssertEqual(TestPage.answer("HTTP/1.1 302 Found\r\nLocation: http://hotel.example/login\r\n\r\n"), .signIn)
-+        XCTAssertEqual(TestPage.answer(""), .none)
++        func said(_ text: String, whole: Bool = true) -> LinkAnswer? { TestPage.answer(Data(text.utf8), whole: whole) }
++        XCTAssertEqual(said(apple), .yes)
++        // Cut anywhere, it is never the sign-in of a hotel.
++        for length in 0..<apple.utf8.count {
++            let part = Data(apple.utf8.prefix(length))
++            let answer = TestPage.answer(part, whole: false)
++            XCTAssertTrue(answer == nil || answer == .yes, "\(length) bytes say \(String(describing: answer))")
++            XCTAssertNotEqual(TestPage.answer(part, whole: true), .signIn, "\(length) bytes, and then it closed")
++            XCTAssertNotEqual(TestPage.broken(part), .signIn, "\(length) bytes, and then it broke")
++        }
++        XCTAssertEqual(TestPage.broken(Data()), .none, "Nobody was there")
++        XCTAssertEqual(said("HTTP/1.1 302 Found\r\nLocation: http://hotel.example/login\r\n\r\n"), .signIn)
++        XCTAssertEqual(said("HTTP/1.1 307 Temporary Redirect\r\nLocation: /in\r\n\r\n", whole: false), .signIn)
++        // The page of the hotel in its place, with a size, without one, and too long to read.
++        XCTAssertEqual(said("HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\nWelcome", whole: false), .signIn)
++        XCTAssertNil(said("HTTP/1.1 200 OK\r\n\r\nWelcome", whole: false), "More may come")
++        XCTAssertEqual(said("HTTP/1.1 200 OK\r\n\r\nWelcome"), .signIn)
++        XCTAssertEqual(said("HTTP/1.1 200 OK\r\n\r\n" + String(repeating: "Welcome ", count: 3000), whole: false), .signIn)
++        XCTAssertEqual(said("HTTP/1.1 200 OK\r\nContent-Length: 900\r\n\r\nWel"), .unknown, "Cut in the middle")
++        // Errors on the way, and what is not this protocol.
++        for text in ["HTTP/1.1 503 Service Unavailable\r\n\r\nBusy", "HTTP/1.1 404 Not Found\r\n\r\n", "HTTP/1.1 200 OK\r\n\r\n", "SSH-2.0\r\n", ""] {
++            XCTAssertEqual(said(text), .unknown, text)
++        }
 +        XCTAssertTrue(TestPage.request.hasSuffix("\r\n\r\n"))
++        var doubt = Doubt()
++        doubt.heard(.unknown, awake: 0)
++        XCTAssertEqual(doubt.pause, 300, "An error that stays is not asked all night")
 +    }
 +
 +    // MARK: List and file
@@ -2866,6 +2955,32 @@ index 0000000..cc61698
 +        log.trim(now + 31 * 86400)
 +        XCTAssertEqual(log.notes, [])
 +        XCTAssertEqual(Set(log.memory.told.keys), ["space"], "What still goes on is remembered")
++    }
++
++    /// "Getting full", then "almost full", and then there is space again: nothing of it may stay unread.
++    func testWhatGotWorseEndsCompletely() {
++        var mac = Mac()
++        var log = AlertLog()
++        func keep() {
++            for fact in mac.said {
++                log.add(AlertNote(kind: fact.kind, level: fact.level, title: fact.title, text: fact.text, date: mac.date, key: fact.key))
++            }
++            for key in mac.over { log.end(key, at: mac.date) }
++            mac.said = []
++            mac.over = []
++        }
++        mac.run(120, every: 60) { $0.free = 18 * self.GB; $0.total = 500 * self.GB }
++        keep()
++        log.add(AlertNote(kind: .heat, level: .warning, title: "Your Mac is hot", text: "", date: mac.date, key: "heat"))
++        mac.run(120, every: 60) { $0.free = 3 * self.GB; $0.total = 500 * self.GB }
++        keep()
++        XCTAssertEqual(log.notes.filter { $0.key == "space" }.map(\.title), ["The disk is almost full", "The disk is getting full"])
++        XCTAssertEqual(log.unread, 3)
++        mac.run(180, every: 60) { $0.free = 90 * self.GB; $0.total = 500 * self.GB }
++        keep()
++        XCTAssertEqual(log.notes.filter { $0.key == "space" }.map(\.ended), [mac.date, mac.date])
++        XCTAssertEqual(log.notes.filter { !$0.read }.map(\.key), ["heat"], "Another subject stays open")
++        XCTAssertNil(log.end("space", at: mac.date), "Once")
 +    }
 +
 +    func testFileIsPrivateAndABrokenOneStartsAgain() throws {
@@ -2921,10 +3036,10 @@ index 0000000..cc61698
 +    }
 +}
 diff --git a/BrisaTests/AlertTests.swift b/BrisaTests/AlertTests.swift
-index 783985c..cb138fa 100644
+index 783985c..1d41d64 100644
 --- a/BrisaTests/AlertTests.swift
 +++ b/BrisaTests/AlertTests.swift
-@@ -1,4 +1,399 @@
+@@ -1,4 +1,460 @@
 +import AppKit
 +import BrisaCore
 +import Network
@@ -2939,7 +3054,7 @@ index 783985c..cb138fa 100644
 +
 +    /// A real connection inside this Mac, seen in the list of the kernel.
 +    func testConnectionsAreReadFromTheKernel() async throws {
-+        let server = try Server { _ in "HTTP/1.0 200 OK\r\n\r\n<TITLE>Success</TITLE>" + String(repeating: " ", count: 200) }
++        let server = try Server(pieces: ["HTTP/1.0 200 OK\r\n\r\n<TITLE>Success</TITLE>"], closes: true)
 +        defer { server.stop() }
 +        let port = try await server.port()
 +        let link = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
@@ -2973,23 +3088,35 @@ index 783985c..cb138fa 100644
 +        XCTAssertFalse(links.contains("lo0"))
 +    }
 +
-+    /// The page is asked to a server of the test, not to Apple.
++    /// The page is asked to a server of the test, not to Apple. The answer comes in pieces, as on a bad line, where each
++    /// piece alone could look like the page of a hotel.
 +    func testPageSaysWhoAnswers() async throws {
-+        let good = try Server { _ in "HTTP/1.0 200 OK\r\n\r\n<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>" }
-+        let hotel = try Server { _ in "HTTP/1.1 302 Found\r\nLocation: http://hotel.example/\r\n\r\n" }
-+        let deaf = try Server { _ in nil }
-+        defer { [good, hotel, deaf].forEach { $0.stop() } }
-+        let ports = try await [good.port().rawValue, hotel.port().rawValue, deaf.port().rawValue]
-+        let answers = [
-+            await WireProbe.ask(host: "127.0.0.1", port: ports[0], patience: 5),
-+            await WireProbe.ask(host: "127.0.0.1", port: ports[1], patience: 5),
++        let head = "HTTP/1.1 200 OK\r\ncontent-length: 69\r\ncache-control: max-age=31536000\r\ncontent-type: text/html\r\n"
++            + "via: http/1.1 edge-fx-044.ts.apple.com (acdn/29.17865)\r\nx-cache: hit-fresh\r\naccess-control-allow-origin: *\r\n"
++            + "connection: close\r\n\r\n"
++        XCTAssertGreaterThan(head.utf8.count, 200)
++        let body = "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>\n"
++        let cases: [(name: String, pieces: [String]?, closes: Bool, answer: LinkAnswer)] = [
++            ("at once", [head + body], true, .yes),
++            ("headers and then the page", [head, body], true, .yes),
++            ("cut in the middle of both", [String(head.prefix(40)), String(head.dropFirst(40)), "<HTML><HEAD><TITLE>Suc", "cess</TITLE>"], false, .yes),
++            ("a hotel that sends to its page", ["HTTP/1.1 302 Found\r\nLocation: http://hotel.example/\r\n\r\n"], true, .signIn),
++            ("a hotel with its own page", ["HTTP/1.1 200 OK\r\n\r\n<html>Wel", "come</html>"], true, .signIn),
++            ("a server that is busy", ["HTTP/1.1 503 Service Unavailable\r\n\r\n", "Try again later"], true, .unknown),
++            ("closed after the headers", [head], true, .unknown),
++            ("silent after the headers", [head], false, .unknown),
++            ("silent", nil, false, .none),
 +        ]
-+        XCTAssertEqual(answers, [.yes, .signIn])
-+        let began = Date()
-+        let silence = await WireProbe.ask(host: "127.0.0.1", port: ports[2], patience: 1)
-+        XCTAssertEqual(silence, .none)
-+        XCTAssertLessThan(Date().timeIntervalSince(began), 5)
-+        XCTAssertTrue(good.heard.withLock { $0 }.contains("Host: captive.apple.com"))
++        for item in cases {
++            let server = try Server(pieces: item.pieces, closes: item.closes)
++            let port = try await server.port().rawValue
++            let began = Date()
++            let answer = await WireProbe.ask(host: "127.0.0.1", port: port, patience: 3)
++            XCTAssertEqual(answer, item.answer, item.name)
++            XCTAssertLessThan(Date().timeIntervalSince(began), 8, item.name)
++            XCTAssertTrue(server.heard.withLock { $0 }.contains("Host: captive.apple.com"), item.name)
++            server.stop()
++        }
 +    }
 +
 +    /// One complete look at this Mac, and what it costs.
@@ -3191,6 +3318,31 @@ index 783985c..cb138fa 100644
 +        XCTAssertEqual(mac.pages, asked)
 +    }
 +
++    /// A busy server on the way is neither a sign-in nor an outage, and it does not end one.
++    func testAnAnswerNobodyUnderstandsChangesNothing() async {
++        let mac = FakeMac()
++        let time = Clock()
++        let watch = AlertWatch(source: mac.source, clock: { (time.date, time.awake) })
++        var said = [AlertChange]()
++        watch.report = { changes, _ in said += changes }
++        watch.groups = [.connection]
++        watch.follow(.available)
++        await run(watch, time, minutes: 2)
++        mac.set { mac in
++            mac.page = .unknown
++            mac.wires = ["17.0.0.1", "140.82.0.1"].map { Wire(id: $0, host: $0, open: true, again: 4, delay: 0.05, heard: 1) }
++        }
++        await run(watch, time, minutes: 12)
++        XCTAssertEqual(said, [])
++        XCTAssertTrue((2...3).contains(mac.pages), "\(mac.pages) times in 12 minutes")
++        mac.set { $0.page = .none }
++        await run(watch, time, minutes: 16)
++        XCTAssertEqual(said.count, 1)
++        mac.set { $0.page = .unknown }
++        await run(watch, time, minutes: 10)
++        XCTAssertEqual(said.count, 1, "Still away, and nobody says that it is back")
++    }
++
 +    func testNothingRunsWhenAlertsAreOff() async throws {
 +        let mac = FakeMac()
 +        let watch = AlertWatch(source: mac.source)
@@ -3282,6 +3434,12 @@ index 783985c..cb138fa 100644
 +        XCTAssertEqual(alerts.notes.count, 1, "The list keeps one line for the whole story")
 +        XCTAssertNotNil(alerts.notes[0].ended)
 +        XCTAssertEqual(alerts.unread, 0)
++        // One that got worse has two lines, and both end together.
++        alerts.apply([.begins(fact("space", .space, "The disk is getting full"))], now)
++        alerts.apply([.begins(fact("space", .space, "The disk is almost full"))], now + 60)
++        XCTAssertEqual(alerts.unread, 2)
++        alerts.apply([.ends("space", nil)], now + 120)
++        XCTAssertEqual(alerts.unread, 0, "The bell and the dot go away")
 +        alerts.apply([.begins(fact("program:node", .processor, "node is working hard"))], now)
 +        XCTAssertEqual(Alerts.subject("program:node"), "node")
 +        XCTAssertNil(Alerts.subject("internet"))
@@ -3297,24 +3455,39 @@ index 783985c..cb138fa 100644
 +    }
 +}
 +
-+/// A server inside this Mac that gives the answer of the test, or none.
++/// A server inside this Mac that gives the answer of the test, or none. The pieces leave apart from each other, as when
++/// they travel in different packets.
 +private final class Server: Sendable {
 +    let heard = OSAllocatedUnfairLock(initialState: "")
 +    private let listener: NWListener
-+    init(_ answer: @escaping @Sendable (String) -> String?) throws {
++    /// Kept, because a connection that nobody holds would close by itself.
++    private let links = OSAllocatedUnfairLock(initialState: [NWConnection]())
++    /// - Parameter closes: hangs up after the last piece.
++    init(pieces: [String]?, closes: Bool) throws {
 +        let settings = NWParameters.tcp
 +        settings.requiredInterfaceType = .loopback
 +        listener = try NWListener(using: settings)
-+        listener.newConnectionHandler = { [heard] link in
++        listener.newConnectionHandler = { [heard, links] link in
++            links.withLock { $0.append(link) }
 +            link.start(queue: .global())
 +            link.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, _, _ in
-+                let text = String(decoding: data ?? Data(), as: UTF8.self)
-+                heard.withLock { $0 += text }
-+                guard let words = answer(text) else { return }
-+                link.send(content: Data(words.utf8), contentContext: .finalMessage, isComplete: true, completion: .idempotent)
++                heard.withLock { $0 += String(decoding: data ?? Data(), as: UTF8.self) }
++                guard let pieces else { return }
++                Self.send(pieces, closes, link)
 +            }
 +        }
 +        listener.start(queue: .global())
++    }
++    private static func send(_ pieces: [String], _ closes: Bool, _ link: NWConnection) {
++        guard let first = pieces.first else {
++            if closes { link.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .idempotent) }
++            return
++        }
++        link.send(
++            content: Data(first.utf8),
++            completion: .contentProcessed { _ in
++                DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { send(Array(pieces.dropFirst()), closes, link) }
++            })
 +    }
 +    func port() async throws -> NWEndpoint.Port {
 +        for _ in 0..<50 {
@@ -3323,7 +3496,10 @@ index 783985c..cb138fa 100644
 +        }
 +        throw Problem("The server of the test did not open")
 +    }
-+    func stop() { listener.cancel() }
++    func stop() {
++        listener.cancel()
++        links.withLock { $0.forEach { $0.cancel() } }
++    }
 +}
 diff --git a/BrisaUITests/AlertsFlowTests.swift b/BrisaUITests/AlertsFlowTests.swift
 index d9c84e7..f2b6cff 100644

@@ -6,7 +6,7 @@ concurrency: { group: 'probe-alerts', cancel-in-progress: true }
 jobs:
   probe:
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: |
