@@ -26,20 +26,29 @@ extension FileIndex: FileScanning {
     }
 }
 
+/// Where a walk leaves what it sees. A scan keeps everything in the index.
+protocol Shelf {
+    func firstVisit(device: Int64, inode: Int64) throws -> Bool
+    func insert(_ entry: Entry) throws
+}
+extension Database: Shelf {}
+
 // A single worker streams readdir directly into SQLite. File descriptors, not
 // concatenated path strings, anchor the descent through each parent.
-private final class Walker {
+final class Walker {
     let scope: Scope
-    let db: Database
+    let db: Shelf
     let allowed: ItemCheck
     let publish: @Sendable (ProgressInfo) -> Void
     var info = ProgressInfo()
+    /// The last change of any file seen, in nanoseconds.
+    private(set) var newest: Int64 = 0
     private var last = ContinuousClock.now
     private var devices = Set<Int64>()
-    private let excluded = ["/Volumes", "/System/Volumes", "/dev", "/Network", "/net", "/home", "/.vol", "/cores"]
+    static let excluded = ["/Volumes", "/System/Volumes", "/dev", "/Network", "/net", "/home", "/.vol", "/cores"]
 
     init(
-        scope: Scope, db: Database, allowed: @escaping ItemCheck,
+        scope: Scope, db: Shelf, allowed: @escaping ItemCheck,
         publish: @escaping @Sendable (ProgressInfo) -> Void
     ) {
         self.scope = scope
@@ -53,21 +62,43 @@ private final class Walker {
         info.issue(path, explain(code), denied: denied)
     }
 
-    func walk() throws {
-        info.started = Date()
+    /// The disk that starts the Mac and the one with the personal folder. The others stay out.
+    static func devices(_ scope: Scope) -> Set<Int64> {
+        var result = Set<Int64>()
         for path in ["/", scope.home] {
             let fd = br_root(path)
-            if fd >= 0 {
-                var meta = BrisaStat()
-                if br_info(fd, nil, &meta) == 0 { devices.insert(meta.device) }
-                close(fd)
-            }
+            guard fd >= 0 else { continue }
+            defer { close(fd) }
+            var meta = BrisaStat()
+            if br_info(fd, nil, &meta) == 0 { result.insert(meta.device) }
         }
+        return result
+    }
+
+    /// One item found by its name, read by the same rules. The way down to it was not walked, so the caller says whether
+    /// it is inside a project.
+    func single(_ path: String, project: Bool) throws {
+        devices = Self.devices(scope)
+        let parent = br_root((path as NSString).deletingLastPathComponent)
+        guard parent >= 0 else { return error(path, code: errno) }
+        defer { close(parent) }
+        let name = (path as NSString).lastPathComponent
+        var meta = BrisaStat()
+        let status = br_info(parent, name, &meta)
+        guard status == 0 else { return error(path, code: status) }
+        guard meta.regular != 0 || meta.directory != 0, devices.contains(meta.device), meta.offline == 0 else { return }
+        info.visited = 1
+        _ = try visit(parent, name, path, 0, meta, index: true, project: project)
+    }
+
+    func walk() throws {
+        info.started = Date()
+        devices = Self.devices(scope)
         for root in scope.roots {
             if Task.isCancelled { break }
             info.path = root
             publish(info)
-            if excluded.contains(where: { Scope.inside(root, $0) }) || cloud(root) {
+            if Self.excluded.contains(where: { Scope.inside(root, $0) }) || scope.cloud(root) {
                 info.issue(root, "Outside the supported local disk")
                 continue
             }
@@ -100,13 +131,27 @@ private final class Walker {
         publish(info)
     }
 
-    private func cloud(_ path: String) -> Bool {
-        path.hasSuffix(".icloud") || Scope.inside(path, scope.home + "/Library/CloudStorage")
-            || Scope.inside(path, scope.home + "/Library/Mobile Documents")
+    /// What a folder is. A place of the disk is given by the folder where it is and its name, or by `AT_FDCWD` and its path.
+    /// - Parameter ask: whether macOS may tell about endings that are not in the list.
+    static func kind(_ fd: Int32, _ name: String, _ path: String, _ scope: Scope, ask: Bool = true) -> Kind {
+        // Many identifiers end in ".app" or ".key". Below the cache root they name plain folders.
+        let plain = (path as NSString).deletingLastPathComponent == scope.caches
+        let ext = plain ? "" : (path as NSString).pathExtension.lowercased()
+        if ext == "app" { return bundled(fd, name) ? .application : .directory }
+        if CleanupPolicy.packages.contains(ext) { return .package }
+        #if os(macOS)
+            if ask && !ext.isEmpty
+                && (try? URL(fileURLWithPath: path, isDirectory: true).resourceValues(forKeys: [.isPackageKey]).isPackage)
+                    == true
+            {
+                return .package
+            }
+        #endif
+        return .directory
     }
 
     /// macOS apps keep `Contents`, iPhone and iPad apps keep `Wrapper`.
-    private func bundled(_ fd: Int32, _ name: String) -> Bool {
+    private static func bundled(_ fd: Int32, _ name: String) -> Bool {
         var meta = BrisaStat()
         for part in ["Contents", "Wrapper"] where br_info(fd, name + "/" + part, &meta) == 0 {
             if meta.directory != 0 { return true }
@@ -114,9 +159,10 @@ private final class Walker {
         return false
     }
 
-    private func versioned(_ fd: Int32) -> Bool {
+    /// - Parameter place: empty for the folder that is open, or a path that ends in a slash.
+    static func versioned(_ fd: Int32, _ place: String = "") -> Bool {
         var meta = BrisaStat()
-        for marker in [".git", ".hg", ".svn"] where br_info(fd, marker, &meta) == 0 { return true }
+        for marker in [".git", ".hg", ".svn"] where br_info(fd, place + marker, &meta) == 0 { return true }
         return false
     }
 
@@ -130,7 +176,7 @@ private final class Walker {
         defer { closedir(stream) }
         let initialSkipped = info.skipped
         // A repository at the home folder usually tracks settings. It must not cover everything the person has.
-        let project = project || (index && path != scope.home && versioned(fd))
+        let project = project || (index && path != scope.home && Self.versioned(fd))
         if scope.roots.contains(path) { info.readableRoots += 1 }
         var total: Int64 = 0
         var empty = true
@@ -149,7 +195,7 @@ private final class Walker {
                 publish(info)
                 last = .now
             }
-            if excluded.contains(child) || cloud(child) {
+            if Self.excluded.contains(child) || scope.cloud(child) {
                 info.issue(child, "Special volume or cloud content")
                 continue
             }
@@ -190,22 +236,7 @@ private final class Walker {
         var blocked = false
         let before = info.skipped
         if meta.directory != 0 {
-            // Many identifiers end in ".app" or ".key". Below the cache root they name plain folders.
-            let plain = path == scope.caches + "/" + name
-            let ext = plain ? "" : (name as NSString).pathExtension.lowercased()
-            if ext == "app" {
-                kind = bundled(fd, name) ? .application : .directory
-            } else {
-                kind = CleanupPolicy.packages.contains(ext) ? .package : .directory
-            }
-            #if os(macOS)
-                if index && kind == .directory && !ext.isEmpty && ext != "app"
-                    && (try? URL(fileURLWithPath: path, isDirectory: true).resourceValues(forKeys: [.isPackageKey])
-                        .isPackage) == true
-                {
-                    kind = .package
-                }
-            #endif
+            kind = Self.kind(fd, name, path, scope, ask: index)
             bytes = 0
             empty = false
             let next = br_child(fd, name)
@@ -223,6 +254,7 @@ private final class Walker {
             }
         } else {
             info.bytes += bytes
+            if name != ".DS_Store" { newest = max(newest, meta.modified) }
         }
         // What is inside an app or a package goes with it and is not judged piece by piece.
         guard index else { return (bytes, meta.locked != 0) }
@@ -237,13 +269,7 @@ private final class Walker {
             } else if blocked && kind != .file {
                 verdict = (.protected, kind == .application ? .system : .contains)
             } else {
-                switch allowed(path, kind) {
-                case .free: break
-                case .open: verdict.care = .open
-                case .used: if [.none, .unknown].contains(verdict.care) { verdict.care = .used }
-                case .synced: verdict = (.high, .synced)
-                case .blocked: verdict = (.protected, .system)
-                }
+                Self.apply(allowed(path, kind), to: &verdict)
             }
         }
         try add(
@@ -251,6 +277,17 @@ private final class Walker {
             incomplete)
         // An item that only cannot leave its folder goes with the folder. The others hold everything above them.
         return (bytes, verdict.care.blocks && verdict.care != .closed)
+    }
+
+    /// What only the running system knows comes after the rules, and never makes them looser.
+    static func apply(_ state: ItemState, to verdict: inout (risk: Risk, care: Care)) {
+        switch state {
+        case .free: break
+        case .open: verdict.care = .open
+        case .used: if [.none, .unknown].contains(verdict.care) { verdict.care = .used }
+        case .synced: verdict = (.high, .synced)
+        case .blocked: verdict = (.protected, .system)
+        }
     }
 
     private func add(

@@ -107,7 +107,7 @@ struct BrisaApp: App {
                 Button("Find") {
                     // Screens without a list send the search to the processes.
                     let searchable =
-                        router.current == .processes || (router.current == .cleanup && library.canReview)
+                        router.current == .processes || (router.current == .cleanup && !library.cleaning)
                         || (router.current == .storage && library.hasResults)
                         || (router.current == .temperature && router.everySensor && heat.main != nil)
                     if !searchable { router.go(.processes) }
@@ -286,7 +286,8 @@ private struct Feedback: ViewModifier {
             }
             .onChange(of: library.selected.count) { old, new in
                 // The selection also empties when a scan or a cleanup begins. Only the person's own marks sound.
-                if library.canReview { board.tap(new > old ? .mark : .unmark) }
+                let own = library.canReview || (!library.busy && !library.cleaning && library.report.isEmpty)
+                if own { board.tap(new > old ? .mark : .unmark) }
             }
             .onChange(of: heat.reading?.state) { old, new in
                 if let new, new >= .serious, new > (old ?? .nominal) { board.play(.notice) }

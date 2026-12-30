@@ -9,6 +9,9 @@
 #include <string.h>
 #include <errno.h>
 #include <stdlib.h>
+#ifdef __APPLE__
+#include <sys/xattr.h>
+#endif
 
 int br_child(int parent, const char *name) {
     return openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
@@ -81,6 +84,33 @@ const char *br_next(DIR *stream, int *error) {
     }
     *error = errno;
     return NULL;
+}
+
+// The folder already says what each name is, so looking for a name asks nothing about the others.
+const char *br_name(DIR *stream, int *folder, int *other) {
+    struct dirent *entry;
+    while ((entry = readdir(stream))) {
+        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
+        int type = entry->d_type;
+        if (type == DT_UNKNOWN) {
+            struct stat s;
+            if (fstatat(dirfd(stream), entry->d_name, &s, AT_SYMLINK_NOFOLLOW) != 0) continue;
+            type = S_ISDIR(s.st_mode) ? DT_DIR : S_ISREG(s.st_mode) ? DT_REG : S_ISLNK(s.st_mode) ? DT_LNK : DT_SOCK;
+        }
+        *folder = type == DT_DIR;
+        *other = type != DT_DIR && type != DT_REG && type != DT_LNK;
+        return entry->d_name;
+    }
+    return NULL;
+}
+
+// The last time somebody opened a file, as macOS writes it beside the file. Zero when it does not say.
+int64_t br_used(const char *path) {
+#ifdef __APPLE__
+    int64_t stamp[2];
+    if (getxattr(path, "com.apple.lastuseddate#PS", stamp, sizeof stamp, 0, XATTR_NOFOLLOW) == sizeof stamp) return stamp[0];
+#endif
+    return 0;
 }
 
 // Taking something out of a folder only asks for permission on the folder. A read-only file goes like any other.

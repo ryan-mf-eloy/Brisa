@@ -67,6 +67,11 @@ enum MenuValue: String, CaseIterable, Identifiable {
                 BlockPlan(hosts: $0 + "/hosts", rules: $0 + "/rules", daemon: $0 + "/daemon.plist", live: false)
             } ?? .system)
         monitor.visible = false
+        if test == nil {
+            seeker.access = { [permissions] in
+                Seeker.Access(everything: permissions.disk == .on, common: permissions.folders == .on)
+            }
+        }
     }
 
     /// The number in the menu bar is a setting, so it follows the settings.

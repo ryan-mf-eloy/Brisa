@@ -99,7 +99,7 @@ struct CandidateRow: View {
     let focused: Bool
     let choose: () -> Void
     var body: some View {
-        let marked = model.selected[item.id] != nil
+        let marked = model.holds(item)
         HStack(spacing: 8) {
             if item.canSelect {
                 Mark(label: "Select " + item.name, value: marked ? .on : .off) {
@@ -129,6 +129,67 @@ struct CandidateRow: View {
         }.padding(.leading, 6).padding(.trailing, 12).rowSurface(active: focused)
     }
 }
+
+// MARK: Details
+
+/// The advice in blocks, its name and one sentence. Color is never the only sign.
+struct Advice: View {
+    let tier: Tier
+    let reason: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TierBadge(tier: tier)
+            Meter(level: tier == .protected ? 0 : tier.rawValue + 1, of: 3, color: tier.color)
+            Text(reason).secondaryText(13).fixedSize(horizontal: false, vertical: true)
+        }.accessibilityElement(children: .combine)
+    }
+}
+
+struct ItemName: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        // Identifiers have no spaces. They may break after a dot, never in the middle of a word.
+        Text(text.contains(" ") ? text : text.replacingOccurrences(of: ".", with: ".\u{200B}"))
+            .font(Face.display(18)).fixedSize(horizontal: false, vertical: true).accessibilityLabel(text)
+    }
+}
+
+/// The path is also the way to the Finder.
+struct PlaceLink: View {
+    let path: String
+    let home: String
+    var body: some View {
+        Button {
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Image(systemName: "folder").font(.system(size: 11))
+                Text(Fmt.path(path, home: home)).font(Face.text(12)).multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }.foregroundStyle(Ink.muted).contentShape(Rectangle())
+        }.buttonStyle(.plain).help("Show in Finder: " + path).accessibilityLabel("Show in Finder, " + path)
+            .accessibilityIdentifier("show-in-finder")
+    }
+}
+
+/// A name on one side and its value on the other.
+struct DetailLine: View {
+    let title, value: String
+    init(_ title: String, _ value: String) {
+        self.title = title
+        self.value = value
+    }
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).secondaryText(12)
+            Spacer(minLength: 8)
+            Text(value).font(Face.text(13, .bold)).monospacedDigit().multilineTextAlignment(.trailing)
+        }.accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: Progress
 
 /// The items leave as small leaves, carried to the Trash in the center.
 struct MoveProgress: View {
