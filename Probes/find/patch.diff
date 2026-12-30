@@ -174,7 +174,7 @@ index dbc252f..6f3eb0c 100644
  struct MoveProgress: View {
      @Environment(LibraryModel.self) private var model
 diff --git a/Brisa/Features/Cleanup/CleanupView.swift b/Brisa/Features/Cleanup/CleanupView.swift
-index f223aa3..0003398 100644
+index f223aa3..090a07d 100644
 --- a/Brisa/Features/Cleanup/CleanupView.swift
 +++ b/Brisa/Features/Cleanup/CleanupView.swift
 @@ -2,13 +2,19 @@ import BrisaCore
@@ -445,7 +445,18 @@ index f223aa3..0003398 100644
      }
  
      // MARK: Footer
-@@ -608,13 +617,13 @@ struct CleanupView: View {
+@@ -598,7 +607,9 @@ struct CleanupView: View {
+                     .font(count == 0 ? Face.text(14, .medium) : Face.display(20)).monospacedDigit()
+                     .foregroundStyle(count == 0 ? Ink.muted : Ink.text)
+                     .accessibilityIdentifier("selection-summary")
+-                if let notice = model.notice {
++                if model.busy && count > 0 {
++                    Text("The scan has to end before the review").secondaryText(12)
++                } else if let notice = model.notice {
+                     Text(notice).font(Face.text(12)).foregroundStyle(Ink.gold)
+                 } else if count > 0 {
+                     mix
+@@ -608,13 +619,13 @@ struct CleanupView: View {
              if count > 0 {
                  Button("Clear") { model.unmarkAll() }.buttonStyle(ActionStyle(quiet: true))
                      .accessibilityIdentifier("clear-selection").transition(.opacity)
@@ -462,10 +473,10 @@ index f223aa3..0003398 100644
              .animation(still ? nil : Motion.touch, value: count == 0)
      }
 diff --git a/Brisa/Features/Cleanup/FindView.swift b/Brisa/Features/Cleanup/FindView.swift
-index e73a2a8..dd1a3eb 100644
+index e73a2a8..5a1a164 100644
 --- a/Brisa/Features/Cleanup/FindView.swift
 +++ b/Brisa/Features/Cleanup/FindView.swift
-@@ -1,2 +1,483 @@
+@@ -1,2 +1,491 @@
  import BrisaCore
  import SwiftUI
 +
@@ -494,7 +505,9 @@ index e73a2a8..dd1a3eb 100644
 +                    let wide = geo.size.width >= 940
 +                    HStack(alignment: .top, spacing: 20) {
 +                        results(wide).frame(maxWidth: .infinity, maxHeight: .infinity)
-+                        detail.frame(width: wide ? 270 : 226).frame(maxHeight: .infinity).card()
++                        if shown != nil {
++                            detail.frame(width: wide ? 270 : 226).frame(maxHeight: .infinity).card()
++                        }
 +                    }
 +                }
 +            }
@@ -609,13 +622,16 @@ index e73a2a8..dd1a3eb 100644
 +        HStack(spacing: 10) {
 +            if seeker.busy { ProgressView().controlSize(.small) }
 +            Text(count).secondaryText(13).monospacedDigit().lineLimit(1).accessibilityIdentifier("found-count")
++            InfoTip(
++                "The index of macOS answers first. Then Brisa reads the names in your folders, hidden ones and caches too. What is inside an app or a package goes with it, so it is not in the list."
++            )
 +            Spacer(minLength: 4)
 +            filters
 +        }.frame(height: 34).padding(.leading, 10)
 +    }
 +    private var count: String {
 +        let total = seeker.answer.total
-+        if total == 0 { return seeker.busy ? "Looking…" : "Nothing found" }
++        if total == 0 { return seeker.busy ? "Looking…" : "No items" }
 +        return Fmt.items(total) + (seeker.gaps.contains(.full) ? " or more" : "")
 +    }
 +
@@ -649,7 +665,10 @@ index e73a2a8..dd1a3eb 100644
 +
 +    /// Something that was not found is not always something that is not there, so the limits stay in sight.
 +    @ViewBuilder private var limits: some View {
-+        if seeker.stage == .deeper && !items.isEmpty {
++        if !seeker.answer.waiting.isEmpty && seeker.wanted.size != .any && !seeker.reading.isEmpty {
++            let left = seeker.answer.waiting.count
++            line("Measuring \(left == 1 ? "1 app or folder" : Fmt.count(left) + " apps and folders") more", symbol: "wind")
++        } else if seeker.stage == .deeper && !items.isEmpty {
 +            line("Still reading hidden folders and caches", symbol: "wind")
 +        } else if seeker.gaps.contains(.full) {
 +            line("Too many to show. One more word helps.", symbol: "text.magnifyingglass")
@@ -812,7 +831,7 @@ index e73a2a8..dd1a3eb 100644
 +            if let used = item.used { DetailLine("Last opened", Fmt.date(used)) }
 +            DetailLine("Changed", Fmt.date(entry.date))
 +        }.padding(.vertical, 4)
-+        if item.genre == .apps && seeker.remains == nil {
++        if item.genre == .apps && entry.mayGo && seeker.remains == nil {
 +            Button("Find what it leaves") { Task { await seeker.trace(item) } }.buttonStyle(ActionStyle())
 +                .accessibilityIdentifier("find-leftovers")
 +        }
@@ -1196,10 +1215,10 @@ index 91cfa49..5f7eca0 100644
          else { return }
          cleaning = true
 diff --git a/Brisa/Services/Seeker.swift b/Brisa/Services/Seeker.swift
-index d491bf6..f437039 100644
+index d491bf6..a79f844 100644
 --- a/Brisa/Services/Seeker.swift
 +++ b/Brisa/Services/Seeker.swift
-@@ -1,6 +1,501 @@
+@@ -1,6 +1,505 @@
 +import AppKit
  import BrisaCore
 -import Foundation
@@ -1260,7 +1279,9 @@ index d491bf6..f437039 100644
 +        if [.all, .apps].contains(wanted.genre) { list.append(all([apps, ending] + named)) }
 +        guard wanted.genre != .apps else { return list }
 +        let rest = [ending, kind(wanted.genre)]
-+        return list + [all(begins + rest), all(holds + rest)]
++        // A single letter begins too many words, and then this question is the slow one.
++        if words.allSatisfy({ $0.count > 1 }) { list.append(all(begins + rest)) }
++        return list + [all(holds + rest)]
 +    }
 +
 +    private static func kind(_ genre: Genre) -> String {
@@ -1372,7 +1393,6 @@ index d491bf6..f437039 100644
 +    private let hunter: Hunter
 +    @ObservationIgnored private let policy: OSAllocatedUnfairLock<AppPolicy>
 +    @ObservationIgnored private var task: Task<Void, Never>?
-+    @ObservationIgnored private var turn = 0
 +    @ObservationIgnored private var long = Seeker.page
 +    @ObservationIgnored private var queue = [Found]()
 +    @ObservationIgnored private var works = [Int64: (task: Task<Entry?, Never>, number: Int)]()
@@ -1447,7 +1467,9 @@ index d491bf6..f437039 100644
 +            guard !Task.isCancelled else { return }
 +            let turn = await hunter.start(wanted, terms)
 +            guard !Task.isCancelled else { return }
-+            self.turn = turn
++            // The folders of the person are read whatever the index says. They begin a little later, because most
++            // questions are over by then, and a slow one already shows something.
++            async let near = stroll([terms.place.isEmpty || terms.place == "/" ? home : terms.place], terms, wanted, turn, began, after: 0.4)
 +            var good = false
 +            if indexed {
 +                async let health = indexIsGood()
@@ -1463,7 +1485,11 @@ index d491bf6..f437039 100644
 +                for question in good ? list : [] { guard await ask(question, terms, turn, began) else { return } }
 +            }
 +            stage = .deeper
-+            guard await stroll(terms, wanted, good, turn, began) else { return }
++            guard await near else { return }
++            if indexed && !good && (terms.place.isEmpty || terms.place == "/") {
++                let rest = ["/Applications", "/System/Applications", "/Library", "/usr/local", "/opt", "/Users/Shared"]
++                guard await stroll(rest, terms, wanted, turn, began) else { return }
++            }
 +            if await hunter.full { gaps.insert(.full) }
 +            guard !Task.isCancelled else { return }
 +            await show()
@@ -1501,37 +1527,34 @@ index d491bf6..f437039 100644
 +
 +    /// - Returns: false when the question changed meanwhile.
 +    private func take(_ sights: [Sighting], _ turn: Int, _ began: ContinuousClock.Instant) async -> Bool {
-+        guard !Task.isCancelled else { return false }
-+        guard let new = await hunter.add(sights, turn: turn), !Task.isCancelled else { return false }
-+        if new {
++        // A few hundred at a time, so that a broad question shows something while the rest is looked at.
++        for start in stride(from: 0, to: sights.count, by: 400) {
++            let part = Array(sights[start..<min(sights.count, start + 400)])
++            guard let new = await hunter.add(part, turn: turn), !Task.isCancelled else { return false }
++            guard new else { continue }
 +            await show()
 +            if pace == nil { pace = (began.duration(to: .now), nil) }
 +        }
 +        return !Task.isCancelled
 +    }
 +
-+    /// Reads names folder by folder. With a good index only the folders of the person need it.
++    /// Reads names folder by folder, for what the index does not have.
++    /// - Parameter pause: seconds to wait before it begins.
 +    private func stroll(
-+        _ terms: Terms, _ wanted: Wanted, _ good: Bool, _ turn: Int, _ began: ContinuousClock.Instant
++        _ roots: [String], _ terms: Terms, _ wanted: Wanted, _ turn: Int, _ began: ContinuousClock.Instant,
++        after pause: Double = 0
 +    ) async -> Bool {
++        if pause > 0 && indexed { try? await Task.sleep(for: .seconds(pause)) }
 +        let access = access()
 +        var skip = Set([home + "/.Trash", home + "/Library/Mobile Documents", home + "/Library/CloudStorage"])
-+        if !access.everything { skip.formUnion(Stroll.guarded(home)) }
-+        if !access.everything && !access.common { skip.formUnion(Stroll.common(home)) }
-+        var roots = [String]()
-+        if !terms.place.isEmpty && terms.place != "/" {
-+            // Another disk is only known by its index, because opening it makes macOS ask.
-+            let shut = terms.place.hasPrefix("/Volumes/") || skip.contains { terms.place == $0 || terms.place.hasPrefix($0 + "/") }
-+            if !shut { roots = [terms.place] }
-+            if shut && !access.everything { gaps.insert(.closed) }
-+        } else {
-+            let apps = ["/Applications", home + "/Applications"]
-+            roots = good ? [home] : (indexed ? apps : []) + [home]
-+            if !good && indexed && !access.everything { skip.formUnion(["/Library/Application Support/com.apple.TCC"]) }
-+            if !good && indexed { roots += ["/System/Applications", "/Library", "/usr/local", "/opt", "/Users/Shared"] }
-+            skip.insert(home + "/Applications")
-+            if good || !indexed { skip.remove(home + "/Applications") }
-+            if !access.everything { gaps.insert(.closed) }
++        if !access.everything {
++            gaps.insert(.closed)
++            skip.formUnion(Stroll.guarded(home))
++            if !access.common { skip.formUnion(Stroll.common(home)) }
++        }
++        // Another disk is only known by its index, because opening it makes macOS ask too.
++        let roots = roots.filter { root in
++            !root.hasPrefix("/Volumes/") && !skip.contains { root == $0 || root.hasPrefix($0 + "/") }
 +        }
 +        // With too many already, more of them help nobody.
 +        guard !roots.isEmpty, await !hunter.full else { return !Task.isCancelled }
@@ -1602,7 +1625,7 @@ index d491bf6..f437039 100644
 +    }
 +    func leave(_ item: Found) { queue.removeAll { $0.id == item.id } }
 +
-+    private func work() { while works.count < 2, let item = queue.popLast() { _ = start(item) } }
++    private func work() { while works.count < 3, let item = queue.popLast() { _ = start(item) } }
 +
 +    private func start(_ item: Found) -> Task<Entry?, Never> {
 +        if let work = works[item.id] { return work.task }
@@ -1706,10 +1729,10 @@ index d491bf6..f437039 100644
 +}
 diff --git a/BrisaCore/Sources/BrisaCore/Genre.swift b/BrisaCore/Sources/BrisaCore/Genre.swift
 new file mode 100644
-index 0000000..afb4cd2
+index 0000000..9b0ded8
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/Genre.swift
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,82 @@
 +import Foundation
 +
 +#if canImport(UniformTypeIdentifiers)
@@ -1753,6 +1776,9 @@ index 0000000..afb4cd2
 +            lz lzma lz4 z sit sitx ipa apk msi exe ova ovf crx whl
 +            """,
 +    ]
++    /// The endings of the names of this kind.
++    public var names: [String] { Self.endings[self]?.split(whereSeparator: \.isWhitespace).map(String.init) ?? [] }
++
 +    private static let table: [String: Genre] = {
 +        var table = [String: Genre]()
 +        for (genre, words) in endings {
@@ -3663,7 +3689,7 @@ index 0000000..b056624
 +    }
 +}
 diff --git a/BrisaTests/FindTests.swift b/BrisaTests/FindTests.swift
-index 4be3fd4..8126526 100644
+index 4be3fd4..395daf0 100644
 --- a/BrisaTests/FindTests.swift
 +++ b/BrisaTests/FindTests.swift
 @@ -1,4 +1,275 @@
@@ -3833,11 +3859,11 @@ index 4be3fd4..8126526 100644
 +        }
 +        let file = folder + "/Résumé \(mark).txt"
 +        try Data("x".utf8).write(to: URL(fileURLWithPath: file))
-+        _ = await Command.run("/usr/bin/mdimport", [folder, file])
 +        let question = Spotlight.questions(Terms("resume " + mark, home: home), Wanted()).last ?? ""
 +        let began = ContinuousClock.now
 +        var seen = [Sighting]()
 +        while seen.isEmpty && began.duration(to: .now) < .seconds(150) {
++            _ = await Command.run("/usr/bin/mdimport", [folder, file])
 +            seen = await Task.detached { Spotlight.find(question, in: "", limit: 100) }.value
 +            if seen.isEmpty { try await Task.sleep(for: .seconds(2)) }
 +        }
