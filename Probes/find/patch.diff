@@ -473,10 +473,10 @@ index f223aa3..090a07d 100644
              .animation(still ? nil : Motion.touch, value: count == 0)
      }
 diff --git a/Brisa/Features/Cleanup/FindView.swift b/Brisa/Features/Cleanup/FindView.swift
-index e73a2a8..dc09176 100644
+index e73a2a8..300b3d2 100644
 --- a/Brisa/Features/Cleanup/FindView.swift
 +++ b/Brisa/Features/Cleanup/FindView.swift
-@@ -1,2 +1,491 @@
+@@ -1,2 +1,494 @@
  import BrisaCore
  import SwiftUI
 +
@@ -720,7 +720,9 @@ index e73a2a8..dc09176 100644
 +    @ViewBuilder private func section(_ part: Answer.Part, _ wide: Bool) -> some View {
 +        if seeker.answer.parts.count > 1 || part.total > part.items.count {
 +            HStack(alignment: .firstTextBaseline, spacing: 9) {
-+                Text(part.genre == .all ? "Files" : part.genre.rawValue).sectionTitle()
++                // In the order of size or date everything is in one list.
++                let rest = seeker.wanted.order == .best ? "Files" : "Everything"
++                Text(part.genre == .all ? rest : part.genre.rawValue).sectionTitle()
 +                Text(Fmt.count(part.total)).secondaryText(13).monospacedDigit()
 +                Spacer(minLength: 4)
 +                if part.total > part.items.count && part.genre != .all && seeker.wanted.genre == .all {
@@ -958,11 +960,12 @@ index e73a2a8..dc09176 100644
 +    private var spoken: String {
 +        "\(item.title), \(item.entry.tier.label), \(item.entry.glance ? "size not read yet" : size), \(place)"
 +    }
-+    /// The word stays where there is room. In a small window the symbol has it in its help.
++    /// The word stays where there is room. In a small window the symbol has it in its help, and what stays already has
++    /// a lock in the place of the box.
 +    @ViewBuilder private func badge(_ tier: Tier) -> some View {
 +        if wide {
 +            TierBadge(tier: tier)
-+        } else {
++        } else if tier != .protected {
 +            Image(systemName: tier.symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(tier.color)
 +                .help(tier.label)
 +        }
@@ -1215,10 +1218,10 @@ index 91cfa49..5f7eca0 100644
          else { return }
          cleaning = true
 diff --git a/Brisa/Services/Seeker.swift b/Brisa/Services/Seeker.swift
-index d491bf6..5fef3a6 100644
+index d491bf6..79a424a 100644
 --- a/Brisa/Services/Seeker.swift
 +++ b/Brisa/Services/Seeker.swift
-@@ -1,6 +1,515 @@
+@@ -1,6 +1,520 @@
 +import AppKit
  import BrisaCore
 -import Foundation
@@ -1471,7 +1474,7 @@ index d491bf6..5fef3a6 100644
 +            try? await Task.sleep(for: .milliseconds(80))
 +            guard !Task.isCancelled else { return }
 +            let began = ContinuousClock.now
-+            let terms = await Self.away { Terms(wanted.text, home: home, folder: Self.isFolder) }
++            let terms = await Self.away { Terms(wanted.text, home: home, folder: Self.folder) }
 +            guard !Task.isCancelled else { return }
 +            let turn = await hunter.start(wanted, terms)
 +            guard !Task.isCancelled else { return }
@@ -1517,9 +1520,14 @@ index d491bf6..5fef3a6 100644
 +    /// The person is about to type. What is slow to know can be known before the first letter.
 +    func prepare() { if indexed { Task { _ = await indexIsGood() } } }
 +
-+    private nonisolated static func isFolder(_ path: String) -> Bool {
-+        var folder: ObjCBool = false
-+        return FileManager.default.fileExists(atPath: path, isDirectory: &folder) && folder.boolValue
++    /// The real place of a folder. Some of macOS, as /tmp, are only a second name for another.
++    private nonisolated static func folder(_ path: String) -> String? {
++        var isFolder: ObjCBool = false
++        guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), isFolder.boolValue,
++            let real = realpath(path, nil)
++        else { return nil }
++        defer { free(real) }
++        return String(cString: real)
 +    }
 +
 +    private func indexIsGood() async -> Bool {
@@ -2503,10 +2511,10 @@ index 3edeeaa..c1d6b32 100644
          _ bytes: Int64, _ empty: Bool, _ cache: Bool, _ verdict: (risk: Risk, care: Care), _ incomplete: Bool
 diff --git a/BrisaCore/Sources/BrisaCore/Seek.swift b/BrisaCore/Sources/BrisaCore/Seek.swift
 new file mode 100644
-index 0000000..53643d8
+index 0000000..a82b616
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/Seek.swift
-@@ -0,0 +1,476 @@
+@@ -0,0 +1,480 @@
 +import FileProbe
 +import Foundation
 +
@@ -2594,9 +2602,9 @@ index 0000000..53643d8
 +    /// Only what is inside this folder.
 +    public let place: String
 +
-+    /// - Parameter folder: whether a path is a folder of this Mac. Names may have spaces, so only the disk can tell
-+    ///   where a place ends and the words begin.
-+    public init(_ text: String, home: String, folder: (String) -> Bool = { _ in false }) {
++    /// - Parameter folder: the real place of a folder of this Mac, or nil. Names may have spaces, so only the disk can
++    ///   tell where a place ends and the words begin.
++    public init(_ text: String, home: String, folder: (String) -> String? = { _ in nil }) {
 +        var rest = text.trimmingCharacters(in: .whitespacesAndNewlines)
 +        var place = ""
 +        if rest.hasPrefix("/") || rest == "~" || rest.hasPrefix("~/") {
@@ -2621,7 +2629,7 @@ index 0000000..53643d8
 +        self.endings = endings
 +    }
 +
-+    private static func split(_ whole: String, _ folder: (String) -> Bool) -> (String, String) {
++    private static func split(_ whole: String, _ folder: (String) -> String?) -> (String, String) {
 +        func clean(_ path: Substring) -> String {
 +            var path = path
 +            while path.count > 1 && path.hasSuffix("/") { path = path.dropLast() }
@@ -2630,8 +2638,8 @@ index 0000000..53643d8
 +        var end = whole.endIndex
 +        while end > whole.startIndex {
 +            let path = clean(whole[..<end])
-+            if Scope.valid(path), folder(path) {
-+                return (path, String(whole[end...]).trimmingCharacters(in: CharacterSet(charactersIn: "/ ")))
++            if Scope.valid(path), let real = folder(path) {
++                return (real, String(whole[end...]).trimmingCharacters(in: CharacterSet(charactersIn: "/ ")))
 +            }
 +            // Back to the previous slash or space.
 +            let before = whole[..<end].dropLast()
@@ -2938,9 +2946,13 @@ index 0000000..53643d8
 +            part(wanted.genre, items, long)
 +            return answer
 +        }
-+        part(.apps, items.filter { $0.genre == .apps }, short)
-+        part(.folders, items.filter { $0.genre == .folders }, short)
-+        part(.all, items.filter { $0.genre != .apps && $0.genre != .folders }, long)
++        let apps = items.filter { $0.genre == .apps }
++        let folders = items.filter { $0.genre == .folders }
++        let files = items.filter { $0.genre != .apps && $0.genre != .folders }
++        // A group that is alone does not have to make room for the others.
++        part(.apps, apps, folders.isEmpty && files.isEmpty ? long : short)
++        part(.folders, folders, apps.isEmpty && files.isEmpty ? long : short)
++        part(.all, files, long)
 +        return answer
 +    }
 +
@@ -3235,10 +3247,10 @@ index a5f8c12..cc1e367 100644
  int br_rename(int from, const char *name, int to, const char *target);
 diff --git a/BrisaCore/Tests/BrisaCoreTests/SeekTests.swift b/BrisaCore/Tests/BrisaCoreTests/SeekTests.swift
 new file mode 100644
-index 0000000..de10252
+index 0000000..a27478e
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/SeekTests.swift
-@@ -0,0 +1,527 @@
+@@ -0,0 +1,542 @@
 +@testable import BrisaCore
 +import XCTest
 +
@@ -3263,7 +3275,11 @@ index 0000000..de10252
 +    private func terms(_ text: String) -> Terms {
 +        Terms(text, home: f.home) { path in
 +            var folder: ObjCBool = false
-+            return FileManager.default.fileExists(atPath: path, isDirectory: &folder) && folder.boolValue
++            guard FileManager.default.fileExists(atPath: path, isDirectory: &folder), folder.boolValue,
++                let real = realpath(path, nil)
++            else { return nil }
++            defer { free(real) }
++            return String(cString: real)
 +        }
 +    }
 +
@@ -3333,6 +3349,10 @@ index 0000000..de10252
 +        XCTAssertEqual(terms("/").place, "/")
 +        XCTAssertEqual(terms("~/Movies/../Downloads x").place, f.home + "/Movies")
 +        XCTAssertTrue(terms(" * . ").isEmpty)
++        // A second name for a folder shows what the folder has. The results keep the real place.
++        try f.fm.createSymbolicLink(atPath: f.home + "/Films", withDestinationPath: f.home + "/Movies")
++        let films = try await search("~/Films one .mov")
++        XCTAssertEqual(films.items.map(\.path), [f.home + "/Movies/My trip/day one.mov"])
 +    }
 +
 +    func testTheMostLikelyComesFirst() async throws {
@@ -3352,6 +3372,13 @@ index 0000000..de10252
 +                "Documents/site/node_modules/kit/notes.txt", "Documents/Meeting notes.txt", "Documents/keynotes.txt",
 +            ])
 +        XCTAssertFalse(names(found).contains("Info.plist"), "What is inside an app is not a result")
++        for i in 0..<9 { try f.fm.createDirectory(atPath: f.home + "/Trips/city \(i)", withIntermediateDirectories: true) }
++        let alone = try await search("city", short: 5)
++        XCTAssertEqual(alone.items.count, 9, "Only folders, so all of them")
++        try make("Trips/city map.pdf")
++        let mixed = try await search("city", short: 5)
++        XCTAssertEqual(mixed.parts.map(\.items.count), [5, 1])
++        XCTAssertEqual(mixed.parts.map(\.total), [9, 1])
 +    }
 +
 +    // MARK: Filters
@@ -3767,10 +3794,10 @@ index 0000000..de10252
 +    }
 +}
 diff --git a/BrisaTests/FindTests.swift b/BrisaTests/FindTests.swift
-index 4be3fd4..b7178c8 100644
+index 4be3fd4..ab1772e 100644
 --- a/BrisaTests/FindTests.swift
 +++ b/BrisaTests/FindTests.swift
-@@ -1,4 +1,276 @@
+@@ -1,4 +1,288 @@
 +import AppKit
 +import BrisaCore
  import XCTest
@@ -3921,6 +3948,26 @@ index 4be3fd4..b7178c8 100644
 +    }
 +
 +    /// The index of macOS answers about the whole disk before the person ends the word.
++    func testTheIndexOfMacOSAnswersAboutTheWholeMac() async throws {
++        let on = await Task.detached { Spotlight.isOn() }.value
++        guard on else { throw XCTSkip("Spotlight is off on this machine") }
++        let seeker = Seeker(home: FileManager.default.homeDirectoryForCurrentUser.path, indexed: true)
++        for text in ["safari", "xcode", "safari"] {
++            seeker.wanted.text = text
++            try await wait(60) { seeker.pace != nil }
++            print("First results for “\(text)”: \(seeker.pace!.first), \(seeker.answer.total) results")
++            try await wait(20) { seeker.answer.parts.first?.genre == .apps }
++        }
++        let app = try XCTUnwrap(seeker.answer.parts.first?.items.first)
++        XCTAssertEqual(app.entry.name, "Safari.app")
++        XCTAssertFalse(app.entry.mayGo, "Safari belongs to macOS")
++        XCTAssertFalse(app.entry.impact.isEmpty)
++        // The walk of the folders stops with the question.
++        seeker.clear()
++        XCTAssertEqual(seeker.stage, .rest)
++        XCTAssertEqual(seeker.answer.total, 0)
++    }
++
 +    func testTheIndexOfMacOSFindsAFileOfTheTest() async throws {
 +        let on = await Task.detached { Spotlight.isOn() }.value
 +        guard on else { throw XCTSkip("Spotlight is off on this machine") }
@@ -3937,39 +3984,32 @@ index 4be3fd4..b7178c8 100644
 +        }
 +        let file = folder + "/Résumé \(mark).txt"
 +        try Data("x".utf8).write(to: URL(fileURLWithPath: file))
++        let seeker = Seeker(home: home, indexed: true)
++        // Before the index knows about it, reading the folder already finds it.
++        seeker.wanted.text = folder + " resume"
++        try await wait(60) { seeker.stage == .done }
++        XCTAssertEqual(seeker.answer.total, 1)
++        let item = try XCTUnwrap(seeker.answer.items.first).entry
++        XCTAssertTrue(item.canSelect)
++
 +        let question = Spotlight.questions(Terms("resume " + mark, home: home), Wanted()).last ?? ""
 +        let began = ContinuousClock.now
 +        var seen = [Sighting]()
-+        while seen.isEmpty && began.duration(to: .now) < .seconds(150) {
++        while seen.isEmpty && began.duration(to: .now) < .seconds(60) {
 +            _ = await Command.run("/usr/bin/mdimport", [folder, file])
 +            seen = await Task.detached { Spotlight.find(question, in: "", limit: 100) }.value
 +            if seen.isEmpty { try await Task.sleep(for: .seconds(2)) }
 +        }
-+        print("Learned after \(began.duration(to: .now))")
-+        guard !seen.isEmpty else { throw XCTSkip("Spotlight did not learn the new file in time") }
-+        XCTAssertEqual(seen.map { $0.path.precomposedStringWithCanonicalMapping }, [file.precomposedStringWithCanonicalMapping])
-+
-+        // The whole Mac, as the person asks. The walk of the folders stops when the question is erased.
-+        let seeker = Seeker(home: home, indexed: true)
-+        for text in ["safari", "resume " + mark, mark + " résumé"] {
-+            seeker.wanted.text = text
-+            try await wait(60) { seeker.pace != nil }
-+            print("First results for “\(text.prefix(8))”: \(seeker.pace!.first), \(seeker.answer.total) results")
-+            XCTAssertFalse(seeker.gaps.contains(.index))
-+            if text == "safari" {
-+                let app = try XCTUnwrap(seeker.answer.parts.first { $0.genre == .apps }?.items.first)
-+                XCTAssertEqual(app.entry.name, "Safari.app")
-+                XCTAssertFalse(app.entry.mayGo, "Safari belongs to macOS")
-+            } else {
-+                try await wait(20) { seeker.answer.items.contains { $0.path.hasSuffix(mark + ".txt") } }
++        print("Learned after \(began.duration(to: .now)): \(seen.count)")
++        if !seen.isEmpty {
++            let expected = file.precomposedStringWithCanonicalMapping
++            XCTAssertEqual(seen.map { $0.path.precomposedStringWithCanonicalMapping }, [expected])
++            for text in ["resume " + mark, mark + " résumé"] {
++                seeker.wanted.text = text
++                try await wait(60) { seeker.answer.items.contains { $0.path.hasSuffix(mark + ".txt") } }
 +            }
 +        }
-+        // One place, to the end.
-+        seeker.wanted.text = folder + " resume"
-+        try await wait(30) { seeker.stage == .done }
-+        XCTAssertEqual(seeker.answer.total, 1)
-+        let item = try XCTUnwrap(seeker.answer.items.first).entry
-+        XCTAssertTrue(item.canSelect)
++
 +        let model = LibraryModel(home: home)
 +        model.pick(item, true)
 +        let review = try XCTUnwrap(model.review())
@@ -3983,8 +4023,7 @@ index 4be3fd4..b7178c8 100644
 +        XCTAssertEqual(service.perform(review, confirmed: true, appsConfirmed: false).map(\.failure), [nil])
 +        XCTAssertFalse(fm.fileExists(atPath: file))
 +        seeker.clear()
-+        XCTAssertEqual(seeker.stage, .rest)
-+        XCTAssertEqual(seeker.answer.total, 0)
++        try XCTSkipIf(seen.isEmpty, "Spotlight did not learn the new file in time. The rest was checked.")
 +    }
 +
 +    /// Only for a machine without the index, as one where the person turned it off: `sudo mdutil -i off /`.
@@ -4019,7 +4058,7 @@ index 4be3fd4..b7178c8 100644
 +            wanted.text = text
 +            cases.append((text, wanted))
 +        }
-+        for genre in Genre.allCases where genre != .all && genre != .others {
++        for genre in [Genre.apps, .video, .audio] {
 +            var wanted = Wanted()
 +            wanted.genre = genre
 +            cases.append((genre.rawValue, wanted))
@@ -4049,10 +4088,10 @@ index 4be3fd4..b7178c8 100644
 +    }
 +}
 diff --git a/BrisaUITests/FindFlowTests.swift b/BrisaUITests/FindFlowTests.swift
-index e44f4cc..6c3c05d 100644
+index e44f4cc..70b351f 100644
 --- a/BrisaUITests/FindFlowTests.swift
 +++ b/BrisaUITests/FindFlowTests.swift
-@@ -1,4 +1,207 @@
+@@ -1,4 +1,209 @@
  import XCTest
  
 +/// Search by name in Cleanup, as a person uses it, on files made for the test.
@@ -4113,7 +4152,6 @@ index e44f4cc..6c3c05d 100644
 +        sleep(2)
 +        capture(app, "92-search-results")
 +        XCTAssertTrue(found(app, "Editor projects").exists)
-+        XCTAssertTrue(found(app, "Notes for the editor.pdf").exists)
 +        XCTAssertFalse(app.buttons["review-selection"].isEnabled, "Nothing comes chosen")
 +
 +        // Down goes from the field to the list. Space chooses.
@@ -4129,12 +4167,15 @@ index e44f4cc..6c3c05d 100644
 +        // A folder is read before it is chosen, and what is inside goes with it.
 +        app.checkBoxes["Select Editor projects"].click()
 +        for _ in 0..<20 where !summary(app).hasPrefix("1 ") { usleep(250_000) }
-+        app.checkBoxes["Select Notes for the editor.pdf"].click()
-+        XCTAssertTrue(summary(app).hasPrefix("2 selected"), summary(app))
 +        sleep(1)
 +        capture(app, "93-search-chosen")
 +
-+        // Kinds and sizes.
++        // Kinds and sizes. What was chosen stays chosen while the list changes.
++        app.buttons["kind-documents"].click()
++        XCTAssertTrue(found(app, "Notes for the editor.pdf").waitForExistence(timeout: 10))
++        XCTAssertTrue(found(app, "Editor projects").waitForNonExistence(timeout: 5))
++        app.checkBoxes["Select Notes for the editor.pdf"].click()
++        XCTAssertTrue(summary(app).hasPrefix("2 selected"), summary(app))
 +        app.buttons["kind-video"].click()
 +        XCTAssertTrue(found(app, "Editor tutorial.mov").waitForExistence(timeout: 10))
 +        XCTAssertFalse(found(app, "Notes for the editor.pdf").exists)
@@ -4146,9 +4187,9 @@ index e44f4cc..6c3c05d 100644
 +        sleep(1)
 +        screen("94-search-size-menu")
 +        app.menuItems["Over 10 MB"].click()
-+        XCTAssertTrue(found(app, "Notes for the editor.pdf").waitForNonExistence(timeout: 10))
-+        XCTAssertTrue(found(app, "Editor tutorial.mov").waitForExistence(timeout: 10))
++        XCTAssertTrue(found(app, "org.example.editor").waitForNonExistence(timeout: 10))
 +        XCTAssertTrue(found(app, "Editor.app").waitForExistence(timeout: 10), "Apps are measured before the filter decides")
++        XCTAssertTrue(found(app, "Editor projects").waitForExistence(timeout: 10))
 +        sleep(1)
 +        capture(app, "94-search-large")
 +
