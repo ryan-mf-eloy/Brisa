@@ -1,0 +1,1 @@
+build && tests BrisaTests BrisaUITests/NavigationTests BrisaUITests/HealthFlowTests BrisaUITests/AssistantFlowTests BrisaUITests/SecurityFlowTests BrisaUITests/CleanupFlowTests
