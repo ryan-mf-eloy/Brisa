@@ -52,16 +52,16 @@ final class SeekTests: XCTestCase {
     // MARK: Words
 
     func testWordsInAnyOrderWithoutAccentsOrCase() async throws {
-        try make("Documents/Relatório de Férias 2024.pdf")
-        try make("Documents/ferias.txt")
-        try make("Documents/Relatório.pdf")
-        for text in ["férias relatório", "RELATORIO ferias", " 2024  relat ", "“férias” *rio*"] {
+        try make("Documents/Résumé für Zoë 2024.pdf")
+        try make("Documents/zoe.txt")
+        try make("Documents/Résumé.pdf")
+        for text in ["zoë résumé", "RESUME zoe", " 2024  resu ", "“zoë” *umé*"] {
             let found = try await search(text)
-            XCTAssertEqual(names(found), ["Relatório de Férias 2024.pdf"], text)
+            XCTAssertEqual(names(found), ["Résumé für Zoë 2024.pdf"], text)
         }
-        let decomposed = try await search("relatório".decomposedStringWithCanonicalMapping)
+        let decomposed = try await search("résumé".decomposedStringWithCanonicalMapping)
         XCTAssertEqual(decomposed.total, 2)
-        let nothing = try await search("relatorio 2025")
+        let nothing = try await search("resume 2025")
         XCTAssertTrue(nothing.parts.isEmpty && nothing.total == 0 && nothing.waiting.isEmpty)
     }
 
