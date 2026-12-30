@@ -13,11 +13,10 @@ jobs:
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 12
     steps:
-      - name: Password of this disposable machine
+      - name: An administrator for this disposable machine
         run: |
-          sw_vers; id -un
-          sudo dscl . -passwd "/Users/$(id -un)" brisa-test || sudo sysadminctl -resetPasswordFor "$(id -un)" -newPassword brisa-test
-          dscl . -authonly "$(id -un)" brisa-test && echo "password set"
+          sw_vers; sudo sysadminctl -addUser brisatest -password brisa-test -admin 2>&1 | tail -2
+          dscl . -authonly brisatest brisa-test && echo "ready"
       - name: Probe
         run: |
           mkdir -p Probe.app/Contents/MacOS shots
@@ -130,7 +129,7 @@ jobs:
             for i in $(seq 1 40); do grep -q "^GO" log.txt && break; sleep 0.5; done
             ./hand $(grep "^GO" log.txt | cut -d' ' -f2-); sleep 2
             screencapture -x "shots/$1-$2-1-asked.png"
-            osascript -e 'tell application "System Events" to keystroke "brisa-test"' -e 'delay 0.3' -e 'tell application "System Events" to key code 36'; sleep 4
+            osascript -e 'tell application "System Events" to key code 48 using shift down' -e 'delay 0.3' -e 'tell application "System Events" to keystroke "brisatest"' -e 'tell application "System Events" to key code 48' -e 'delay 0.3' -e 'tell application "System Events" to keystroke "brisa-test"' -e 'delay 0.3' -e 'tell application "System Events" to key code 36'; sleep 4
             screencapture -x "shots/$1-$2-2-added.png"; rows
             sleep 6; screencapture -x "shots/$1-$2-3-later.png"
             sleep 12; grep -vE "^ " log.txt | cut -c1-200 | uniq; killall "System Settings" Probe; sleep 2
@@ -144,11 +143,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        machine: [macos-15-intel, macos-15]
+        machine: [macos-15-intel, macos-26-intel]
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 22
     steps:
       - uses: actions/checkout@v4
+      - name: An administrator for this disposable machine
+        run: |
+          sw_vers; sudo sysadminctl -addUser brisatest -password brisa-test -admin 2>&1 | tail -2
+          dscl . -authonly brisatest brisa-test && echo "ready"
       - run: |
           xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' -derivedDataPath DerivedData build-for-testing | grep -E 'error:|\*\* '
       - name: beside
@@ -158,14 +161,15 @@ jobs:
           mkdir -p beside
           ( for i in $(seq 1 50); do screencapture -x "beside/$(printf %02d $i).png"; date +%T >> beside/top.txt; top -l 1 -n 6 -o cpu -stats pid,command,cpu,mem | tail -7 >> beside/top.txt; sleep 4; done ) &
           LOOP=$!
-          xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' -derivedDataPath DerivedData \
+          TEST_RUNNER_BRISA_ADMIN=brisatest:brisa-test xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' -derivedDataPath DerivedData \
             -resultBundlePath beside.xcresult -only-testing:BrisaUITests/CleanupFlowTests/testGuideStaysBesideSystemSettings test-without-building > beside/test.log 2>&1 &
           TEST=$!
           for i in $(seq 1 45); do kill -0 $TEST 2>/dev/null || break; sleep 5; done
           kill $TEST $LOOP 2>/dev/null || true
           grep -E "error: -|Test Case|Executed" beside/test.log | head -20
           xcrun xcresulttool export attachments --path beside.xcresult --output-path beside/screenshots || true
-          cp ~/Library/Logs/DiagnosticReports/* /Library/Logs/DiagnosticReports/* beside/ 2>/dev/null || true
+          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service, client, auth_value, length(csreq) from access where client like '%brisa%'"
+          cp ~/Library/Logs/DiagnosticReports/Brisa* beside/ 2>/dev/null || true
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: 'beside-${{ matrix.machine }}', path: beside }
@@ -176,14 +180,15 @@ jobs:
           mkdir -p dragged
           ( for i in $(seq 1 50); do screencapture -x "dragged/$(printf %02d $i).png"; date +%T >> dragged/top.txt; top -l 1 -n 6 -o cpu -stats pid,command,cpu,mem | tail -7 >> dragged/top.txt; sleep 4; done ) &
           LOOP=$!
-          xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' -derivedDataPath DerivedData \
+          TEST_RUNNER_BRISA_ADMIN=brisatest:brisa-test xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' -derivedDataPath DerivedData \
             -resultBundlePath dragged.xcresult -only-testing:BrisaUITests/CleanupFlowTests/testAppIsDraggedIntoTheListOfMacOS test-without-building > dragged/test.log 2>&1 &
           TEST=$!
           for i in $(seq 1 45); do kill -0 $TEST 2>/dev/null || break; sleep 5; done
           kill $TEST $LOOP 2>/dev/null || true
           grep -E "error: -|Test Case|Executed" dragged/test.log | head -20
           xcrun xcresulttool export attachments --path dragged.xcresult --output-path dragged/screenshots || true
-          cp ~/Library/Logs/DiagnosticReports/* /Library/Logs/DiagnosticReports/* dragged/ 2>/dev/null || true
+          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service, client, auth_value, length(csreq) from access where client like '%brisa%'"
+          cp ~/Library/Logs/DiagnosticReports/Brisa* dragged/ 2>/dev/null || true
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: 'dragged-${{ matrix.machine }}', path: dragged }

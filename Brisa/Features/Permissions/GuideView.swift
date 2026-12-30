@@ -169,7 +169,8 @@ struct GuideLayer: View {
                 let from = point(place.card, x: 47, y: 92, in: place)
                 let to = point(place.row, x: 28, y: 22, in: place)
                 if guide.phase == .showing {
-                    trail(from, to)
+                    // Cut at the edge of the card, so that the dots do not cross its words.
+                    trail(from, to).frame(height: max(0, place.card.minY - place.layer.minY), alignment: .top).clipped()
                     row(place)
                     traveler.modifier(Flight(part: still ? 1 : travel, from: from, to: to))
                 } else if guide.phase == .dragging {

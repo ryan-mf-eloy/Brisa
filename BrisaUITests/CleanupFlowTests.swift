@@ -433,7 +433,7 @@ final class CleanupFlowTests: XCTestCase {
         defer { settings.terminate() }
         for index in 0..<6 { screen("85-guide-\(index)") }
         XCTAssertGreaterThan(tile.frame.midX, settings.windows.firstMatch.frame.midX, "Under the list, not under the sidebar")
-        app.buttons["guide-close"].click()
+        spot(app.buttons["guide-close"], in: settings).click()
         XCTAssertTrue(tile.waitForNonExistence(timeout: 5))
         XCTAssertTrue(settings.windows.firstMatch.exists, "Closing the guide leaves the settings open")
     }
@@ -442,26 +442,38 @@ final class CleanupFlowTests: XCTestCase {
     func testAppIsDraggedIntoTheListOfMacOS() throws {
         let (app, settings, tile) = try guide()
         defer { settings.terminate() }
-        let start = tile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let origin = settings.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
         let list = origin.withOffset(CGVector(dx: settings.windows.firstMatch.frame.width - 250, dy: 152))
-        start.click(forDuration: 0.4, thenDragTo: list, withVelocity: 400, thenHoldForDuration: 0.6)
+        spot(tile, in: settings).click(forDuration: 0.4, thenDragTo: list, withVelocity: 400, thenHoldForDuration: 0.6)
         sleep(3)
         screen("86-guide-dropped")
         // macOS asks for the password in a window of its own, and the card leaves it free.
-        let cancel = settings.buttons["Cancel"].firstMatch
-        if cancel.waitForExistence(timeout: 3) {
-            XCTAssertFalse(tile.exists)
-            cancel.click()
-            sleep(2)
-            screen("88-guide-after-password")
-        }
+        XCTAssertFalse(tile.exists)
         let title = app.staticTexts["guide-title"]
-        XCTAssertTrue(title.waitForExistence(timeout: 5))
-        XCTAssertEqual(title.value as? String ?? title.label, "Leave the switch on", "macOS took the app")
-        app.buttons["guide-back"].click()
+        var expected = "Leave the switch on"
+        if let words = ProcessInfo.processInfo.environment["BRISA_ADMIN"]?.split(separator: ":"), words.count == 2 {
+            // An administrator made for the test, on a machine that is thrown away.
+            settings.typeKey(.tab, modifierFlags: .shift)
+            settings.typeText(String(words[0]) + "\t" + String(words[1]) + "\r")
+            expected = "Brisa can remove apps"
+        } else {
+            settings.typeKey(.escape, modifierFlags: [])
+        }
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        sleep(3)
+        screen("88-guide-after-password")
+        XCTAssertEqual(title.value as? String ?? title.label, expected)
+        spot(app.buttons["guide-back"], in: settings).click()
         XCTAssertTrue(app.buttons["permissions-done"].waitForExistence(timeout: 5))
         capture(app, "87-permissions-after")
+    }
+
+    /// The middle of something in the card, reached through System Settings. A click on an element of Brisa would bring
+    /// Brisa to the front first, and a person does not do that.
+    private func spot(_ element: XCUIElement, in settings: XCUIApplication) -> XCUICoordinate {
+        let window = settings.windows.firstMatch
+        let offset = CGVector(dx: element.frame.midX - window.frame.minX, dy: element.frame.midY - window.frame.minY)
+        return window.coordinate(withNormalizedOffset: .zero).withOffset(offset)
     }
 
     /// Opens App Management from the sheet of permissions.
