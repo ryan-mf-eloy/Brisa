@@ -1,17 +1,6 @@
-sw_vers; sysctl -n machdep.cpu.brand_string hw.model; csrutil status
-for a in "Google Chrome" "Microsoft Edge" Firefox Safari; do echo "$a $(defaults read "/Applications/$a.app/Contents/Info" CFBundleShortVersionString)"; done
-env | grep -i -E 'driver' ; which chromedriver geckodriver msedgedriver safaridriver
-networksetup -listallnetworkservices; networksetup -listlocations
-scutil --dns | head -60; echo "== proxy"; scutil --proxy; echo "== nwi"; scutil --nwi; 
-sudo pfctl -s info | head -3; sudo pfctl -sr; sudo pfctl -s Anchors; cat /etc/pf.conf | grep -v '^#'
-cat /etc/hosts; ls -la /etc/resolver 2>&1
-plutil -p /Library/Preferences/SystemConfiguration/preferences.plist > out/preferences.txt; head -c 6000 out/preferences.txt
-echo "== scutil prefs"; printf 'help\nlist\nquit\n' | scutil --prefs 2>&1 | head -60
-ls /usr/sbin/httpd /usr/bin/python3 /usr/bin/perl /usr/bin/ruby /usr/bin/nc
-dig +short youtube.com A; dig +short youtube.com AAAA; dig +short youtube.com TYPE65; dig +short www.youtube.com TYPE65; dig +short www.google.com TYPE65
-python3 -m venv /tmp/v && /tmp/v/bin/pip -q install selenium 2>&1 | tail -1
-sudo safaridriver --enable
-mkdir -p /tmp/py; cat > /tmp/py/lib.py <<'LIB'
+python3 -m venv /tmp/v && /tmp/v/bin/pip -q install selenium 2>&1 | grep -v notice
+sudo safaridriver --enable; mkdir -p /tmp/py
+cat > /tmp/py/lib.py <<'LIB'
 # Drives the real browsers of the machine.
 import json, os, subprocess, sys, tempfile, time, threading
 from selenium import webdriver
@@ -88,53 +77,120 @@ def quit(d):
     except Exception: pass
 
 LIB
-cat > /tmp/py/apply.sh <<'APPLY'
-set -e
-H=/etc/hosts
-cp -p $H /tmp/hosts.saved
-python3 - >> $H <<'P'
-site="youtube.com"
-names=[site]+[u+site for u in ["www.","m.","mobile.","web.","app.","login."]]+["youtu.be","music.youtube.com","youtubei.googleapis.com","youtube-nocookie.com","www.youtube-nocookie.com"]
-print("# Brisa blocked sites, begin\n# site youtube.com")
-for n in names: print("0.0.0.0 "+n); print(":: "+n)
-print("# Brisa blocked sites, end")
+cat > /tmp/py/tool.swift <<'TOOL'
+import Foundation
+import SystemConfiguration
+import CFNetwork
+// tool set UUID JSON | tool get UUID | tool proxies | tool url URL...
+let a = CommandLine.arguments
+switch a[1] {
+case "set", "get":
+    let p = SCPreferencesCreate(nil, "probe" as CFString, nil)!
+    let path = "/NetworkServices/\(a[2])/Proxies" as CFString
+    if a[1] == "get" { print((SCPreferencesPathGetValue(p, path) as NSDictionary?) ?? [:]); break }
+    let o = try! JSONSerialization.jsonObject(with: Data(a[3].utf8)) as! NSDictionary
+    print("set", SCPreferencesPathSetValue(p, path, o), SCPreferencesCommitChanges(p), SCPreferencesApplyChanges(p))
+case "proxies": print(CFNetworkCopySystemProxySettings()!.takeRetainedValue())
+case "url":
+    for u in a.dropFirst(2) {
+        let c = URLSessionConfiguration.ephemeral; c.timeoutIntervalForRequest = 8
+        let s = DispatchSemaphore(value: 0); let t = Date()
+        URLSession(configuration: c).dataTask(with: URL(string: u)!) { _, r, e in
+            let e = e as NSError?
+            print("  URLSession", u, (r as? HTTPURLResponse)?.statusCode ?? 0, e.map { "\($0.domain) \($0.code) under \(($0.userInfo[NSUnderlyingErrorKey] as? NSError)?.code ?? 0)" } ?? "", String(format: "%.1fs", Date().timeIntervalSince(t))); s.signal()
+        }.resume(); s.wait()
+    }
+default: break
+}
+
+TOOL
+swiftc -O /tmp/py/tool.swift -o /tmp/py/tool 2>&1 | grep error
+sudo mkdir -p /Library/Brisa; 
+pac() { cat > /tmp/py/$1.pac <<P
+function FindProxyForURL(url, host) {
+  var names = ["youtube.com", "youtu.be", "youtube-nocookie.com", "youtubekids.com", "youtubei.googleapis.com", "ytimg.com", "googlevideo.com"];
+  host = host.toLowerCase();
+  for (var i = 0; i < names.length; i++) {
+    var n = names[i];
+    if (host == n || (host.length > n.length && host.substring(host.length - n.length - 1) == "." + n)) return "PROXY 127.0.0.1:$2";
+  }
+  return "DIRECT";
+}
 P
-dscacheutil -flushcache; killall -HUP mDNSResponder || true
-APPLY
-cat > /tmp/py/a.py <<'A'
+sudo cp /tmp/py/$1.pac /Library/Brisa/$1.pac; sudo chmod 644 /Library/Brisa/*.pac; }
+pac closed 9; pac served 47113
+sudo tee /Library/Brisa/serve.sh > /dev/null <<'S'
+IFS= read -r line
+while IFS= read -r -t 5 rest; do [ -z "$(printf %s "$rest" | tr -d '\r')" ] && break; done
+case "$line" in
+"GET /closed.pac"*) F=/Library/Brisa/closed.pac;;
+"GET /served.pac"*) F=/Library/Brisa/served.pac;;
+*) printf 'HTTP/1.1 403 Blocked by Brisa\r\nContent-Type: text/plain\r\nContent-Length: 17\r\nConnection: close\r\n\r\nBlocked by Brisa\n'; exit 0;;
+esac
+printf 'HTTP/1.1 200 OK\r\nContent-Type: application/x-ns-proxy-autoconfig\r\nContent-Length: %d\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n' "$(wc -c < "$F")"
+cat "$F"
+S
+sudo tee /Library/LaunchDaemons/org.brisa.probe.plist > /dev/null <<'S'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>org.brisa.probe</string>
+<key>ProgramArguments</key><array><string>/bin/sh</string><string>/Library/Brisa/serve.sh</string></array>
+<key>UserName</key><string>nobody</string>
+<key>inetdCompatibility</key><dict><key>Wait</key><false/></dict>
+<key>Sockets</key><dict><key>Listeners</key><dict><key>SockNodeName</key><string>127.0.0.1</string><key>SockServiceName</key><string>47113</string></dict></dict>
+</dict></plist>
+S
+sudo launchctl bootstrap system /Library/LaunchDaemons/org.brisa.probe.plist; echo "bootstrap $?"
+curl -si http://127.0.0.1:47113/closed.pac | head -8; time (for i in $(seq 1 40); do curl -s -o /dev/null -w '%{http_code} ' http://127.0.0.1:47113/closed.pac; done); echo; curl -s -x 127.0.0.1:47113 -o /dev/null -w '%{http_code} %{http_connect}\n' https://www.youtube.com; curl -s -x 127.0.0.1:47113 http://www.youtube.com
+sudo launchctl print system/org.brisa.probe | grep -E 'state|runs|pid|last exit' | head
+ID=$(plutil -convert json -o - /Library/Preferences/SystemConfiguration/preferences.plist | python3 -c "import json,sys;print(list(json.load(sys.stdin)['NetworkServices'])[0])"); echo "service $ID"
+/tmp/py/tool get $ID
+cat > /tmp/py/b.py <<'A'
 from lib import *
-names = ["chrome", "chrome+doh", "chrome+off", "edge", "edge+doh", "firefox", "firefox+doh", "safari"]
-before = {}
-for n in names:
-    try:
-        before[n] = d = start(n); 
-        r = visit(d, SITES[0]); show("before " + n, r); print("   ", n, proto(d), fetch(d))
-    except Exception as e: print("cannot start", n, str(e)[:300])
-time.sleep(6)
-for n, d in before.items(): print("   after 6 s", n, fetch(d))
-shot("a0-before")
-print(sh("sudo sh /tmp/py/apply.sh")); t0 = time.time()
-print(sh("dscacheutil -q host -a name www.youtube.com; dscacheutil -q host -a name studio.youtube.com; curl -m 6 -sS -o /dev/null -w '%{http_code} %{remote_ip}' https://www.youtube.com"))
-print("== the tab that was already open")
-for wait in (0, 20, 45, 90):
-    time.sleep(max(0, wait - (time.time() - t0)))
-    for n, d in before.items(): print("   %3d s" % (time.time() - t0), n, fetch(d), flush=True)
-for n, d in before.items():
-    for u in SITES[:7]: show("was open " + n, visit(d, u))
-    show("was open " + n, visit(d, OTHER[0]))
-shot("a1-was-open")
-for d in before.values(): quit(d)
-print("== opened after")
-for n in names:
-    try: d = start(n)
-    except Exception as e: print("cannot start", n, str(e)[:200]); continue
-    for u in SITES + OTHER: show("new " + n, visit(d, u))
-    # A page of another site with a video inside
-    try:
-        d.get("https://example.com/"); d.execute_script("document.body.innerHTML='<iframe id=v width=560 height=315 src=\"https://www.youtube.com/embed/jNQXAC9IVRw\"></iframe>'"); time.sleep(5)
-        d.switch_to.frame(d.find_element(By.ID, "v")); print("   embed", n, d.execute_script("return [location.href, document.title, document.body.innerText.slice(0,60)]"))
-    except Exception as e: print("   embed", n, "ERR", str(e).split("\n")[0][:100])
-    shot("a2-" + n); quit(d)
-print(sh("sudo cp -p /tmp/hosts.saved /etc/hosts; sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder"))
+import base64
+ID = sys.argv[1]
+base = {"ExceptionsList": ["*.local", "169.254/16"], "FTPPassive": 1}
+def put(d): print("   ", sh("sudo /tmp/py/tool set %s '%s'" % (ID, json.dumps(d))))
+closed = open("/tmp/py/closed.pac").read()
+variants = {
+  "http-closed": {"ProxyAutoConfigEnable": 1, "ProxyAutoConfigURLString": "http://127.0.0.1:47113/closed.pac"},
+  "http-served": {"ProxyAutoConfigEnable": 1, "ProxyAutoConfigURLString": "http://127.0.0.1:47113/served.pac"},
+  "file": {"ProxyAutoConfigEnable": 1, "ProxyAutoConfigURLString": "file:///Library/Brisa/closed.pac"},
+  "data": {"ProxyAutoConfigEnable": 1, "ProxyAutoConfigURLString": "data:application/x-ns-proxy-autoconfig;base64," + base64.b64encode(closed.encode()).decode()},
+  "script": {"ProxyAutoConfigEnable": 1, "ProxyAutoConfigJavaScript": closed},
+}
+U = [SITES[0], SITES[6], SITES[4], SITES[8], SITES[9]] + OTHER
+for v, d in variants.items():
+    print("==== variant", v, flush=True)
+    live = {}
+    for n in ("chrome", "firefox", "safari"):
+        try: live[n] = start(n); r = visit(live[n], SITES[0]); print("   before", n, r["open"], proto(live[n]))
+        except Exception as e: print("cannot start", n, str(e)[:200])
+    put({**base, **d}); t0 = time.time(); time.sleep(1)
+    print(sh("/tmp/py/tool url https://www.youtube.com/ http://www.youtube.com/ https://studio.youtube.com/ https://example.com/; curl -m 6 -s -o /dev/null -w 'curl %{http_code}' https://www.youtube.com/"))
+    for w in (0, 6, 15):
+        time.sleep(max(0, w - (time.time() - t0)))
+        print("   %3d s" % (time.time() - t0), {n: fetch(x) for n, x in live.items()}, flush=True)
+    for n, x in live.items():
+        for u in U[:3] + U[-2:-1]: show("was open " + n, visit(x, u))
+        if v == "http-closed": shot("b-open-" + n)
+        quit(x)
+    for n in ("chrome", "chrome+doh", "firefox", "firefox+doh", "safari") if v.startswith("http") else ("chrome", "firefox", "safari"):
+        try: x = start(n)
+        except Exception as e: print("cannot start", n, str(e)[:200]); continue
+        for u in U: show("new " + n, visit(x, u))
+        if v == "http-closed": shot("b-new-" + n)
+        quit(x)
+    put(base); time.sleep(1)
+    print(sh("/tmp/py/tool url https://www.youtube.com/"), sh("/tmp/py/tool get " + ID).replace("\n", " "))
+print("==== resolver per domain")
+print(sh("""sudo mkdir -p /etc/resolver; printf 'nameserver 127.0.0.1\nport 9\ntimeout 1\n' | sudo tee /etc/resolver/youtube.com > /dev/null; sleep 2; scutil --dns | grep -A6 youtube; 
+time dscacheutil -q host -a name studio.youtube.com; curl -m 9 -sS -o /dev/null -w 'curl %{http_code} %{time_total}' https://studio.youtube.com/ ; /tmp/py/tool url https://studio.youtube.com/"""))
+for n in ("chrome", "chrome+doh", "firefox", "safari"):
+    x = start(n); 
+    for u in (SITES[0], SITES[6], OTHER[0]): show("resolver " + n, visit(x, u))
+    quit(x)
+print(sh("sudo rm -rf /etc/resolver"))
 A
-cd "$GITHUB_WORKSPACE"; PYTHONPATH=/tmp/py PYTHONUNBUFFERED=1 /tmp/v/bin/python /tmp/py/a.py
+cd "$GITHUB_WORKSPACE"; PYTHONPATH=/tmp/py PYTHONUNBUFFERED=1 /tmp/v/bin/python /tmp/py/b.py $ID
