@@ -24,10 +24,10 @@ index 74eee08..6b0b292 100644
  
      /// The number in the menu bar is a setting, so it follows the settings.
 diff --git a/Brisa/Features/Security/SecurityParts.swift b/Brisa/Features/Security/SecurityParts.swift
-index e73a2a8..b21142c 100644
+index e73a2a8..eb450a2 100644
 --- a/Brisa/Features/Security/SecurityParts.swift
 +++ b/Brisa/Features/Security/SecurityParts.swift
-@@ -1,2 +1,563 @@
+@@ -1,2 +1,582 @@
  import BrisaCore
  import SwiftUI
 +
@@ -100,18 +100,7 @@ index e73a2a8..b21142c 100644
 +            Button {
 +                open = expanded ? nil : item.id
 +            } label: {
-+                HStack(spacing: 12) {
-+                    Image(systemName: finding.level.symbol).font(.system(size: 15)).foregroundStyle(finding.level.color).frame(width: 20)
-+                        .accessibilityLabel(finding.level.word)
-+                    VStack(alignment: .leading, spacing: 4) {
-+                        HStack(spacing: 8) {
-+                            Text(finding.name).font(Face.text(14, .bold)).layoutPriority(1)
-+                            Text(finding.reason).secondaryText(12)
-+                        }
-+                        Text(Fmt.path(finding.path, home: guardian.home)).secondaryText(12).truncationMode(.middle)
-+                    }.lineLimit(1)
-+                    Spacer(minLength: 8)
-+                }.contentShape(Rectangle())
++                label.contentShape(Rectangle())
 +            }.buttonStyle(.plain).help(finding.path).accessibilityLabel("\(finding.level.word), \(finding.name), \(finding.reason)")
 +                .accessibilityIdentifier("case-\(finding.name)")
 +            if !expanded && movable && finding.level != .notice {
@@ -121,6 +110,20 @@ index e73a2a8..b21142c 100644
 +            Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(Ink.muted)
 +                .rotationEffect(.degrees(expanded ? 180 : 0)).frame(width: 16).allowsHitTesting(false).accessibilityHidden(true)
 +        }.padding(.horizontal, 12).frame(height: 56).rowSurface()
++    }
++
++    private var label: some View {
++        HStack(spacing: 12) {
++            Image(systemName: finding.level.symbol).font(.system(size: 15)).foregroundStyle(finding.level.color).frame(width: 20)
++            VStack(alignment: .leading, spacing: 4) {
++                HStack(spacing: 8) {
++                    Text(finding.name).font(Face.text(14, .bold)).layoutPriority(1)
++                    Text(finding.reason).secondaryText(12)
++                }
++                Text(Fmt.path(finding.path, home: guardian.home)).secondaryText(12).truncationMode(.middle)
++            }.lineLimit(1)
++            Spacer(minLength: 8)
++        }
 +    }
 +
 +    private var details: some View {
@@ -474,6 +477,14 @@ index e73a2a8..b21142c 100644
 +        }.padding(14).frame(maxWidth: .infinity, alignment: .leading).card()
 +    }
 +
++    /// Where it was, since when it is here, and the site it came from.
++    private func origin(_ item: Kept) -> String {
++        let folder = Fmt.path((item.original as NSString).deletingLastPathComponent, home: guardian.home)
++        let text = "From \(folder), \(Fmt.date(item.date))"
++        guard let site = item.origin.first else { return text }
++        return text + ". " + site
++    }
++
 +    private func row(_ item: Kept) -> some View {
 +        HStack(spacing: 12) {
 +            Image(systemName: "lock.fill").font(.system(size: 13)).foregroundStyle(item.finding.level.color).frame(width: 20)
@@ -482,8 +493,7 @@ index e73a2a8..b21142c 100644
 +                    Text(item.name).font(Face.text(14, .bold)).layoutPriority(1)
 +                    Text(item.finding.name).secondaryText(12)
 +                }
-+                Text("From " + Fmt.path((item.original as NSString).deletingLastPathComponent, home: guardian.home) + ", " + Fmt.date(item.date) + (item.origin.first.map { ". " + $0 } ?? ""))
-+                    .secondaryText(12).truncationMode(.middle)
++                Text(origin(item)).secondaryText(12).truncationMode(.middle)
 +            }.lineLimit(1)
 +            Spacer(minLength: 8)
 +            Text(Fmt.bytes(item.bytes)).secondaryText(12).monospacedDigit().fixedSize()
@@ -549,8 +559,17 @@ index e73a2a8..b21142c 100644
 +        return ("Nothing found", Ink.mint)
 +    }
 +
++    private func moment(_ record: ScanRecord) -> String {
++        let text = "\(Fmt.date(record.date)), \(Fmt.time(record.date).prefix(5))"
++        return record.kind == .live ? text + ", as it arrived" : text
++    }
++    private func files(_ record: ScanRecord) -> String {
++        record.count.seen == 1 ? "1 file" : "\(Fmt.count(record.count.seen)) files"
++    }
++
 +    private func row(_ record: ScanRecord) -> some View {
 +        let (word, color) = result(record)
++        let calm = color == Ink.mint || color == Ink.muted
 +        let expanded = open == record.id
 +        return VStack(alignment: .leading, spacing: 0) {
 +            Button {
@@ -560,12 +579,12 @@ index e73a2a8..b21142c 100644
 +                    Circle().fill(color).frame(width: 8, height: 8)
 +                    VStack(alignment: .leading, spacing: 3) {
 +                        Text(title(record)).font(Face.text(13, .bold)).truncationMode(.middle)
-+                        Text("\(Fmt.date(record.date)), \(Fmt.time(record.date).prefix(5))" + (record.kind == .live ? ", as it arrived" : "")).secondaryText(12)
++                        Text(moment(record)).secondaryText(12)
 +                    }.lineLimit(1)
 +                    Spacer(minLength: 8)
 +                    if record.count.unread > 0 { Text("\(Fmt.count(record.count.unread)) not read").secondaryText(12).fixedSize() }
-+                    Text(record.count.seen == 1 ? "1 file" : "\(Fmt.count(record.count.seen)) files").secondaryText(12).monospacedDigit().fixedSize()
-+                    Text(word).font(Face.text(13, .bold)).foregroundStyle(color == Ink.mint || color == Ink.muted ? Ink.muted : color).frame(width: 104, alignment: .trailing)
++                    Text(files(record)).secondaryText(12).monospacedDigit().fixedSize()
++                    Text(word).font(Face.text(13, .bold)).foregroundStyle(calm ? Ink.muted : color).frame(width: 104, alignment: .trailing)
 +                }.contentShape(Rectangle())
 +            }.buttonStyle(.plain).padding(.horizontal, 10).frame(height: 48).rowSurface()
 +            if expanded { details(record).transition(.opacity) }
