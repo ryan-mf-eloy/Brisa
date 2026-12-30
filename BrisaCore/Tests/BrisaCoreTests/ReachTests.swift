@@ -136,6 +136,38 @@ final class ReachTests: XCTestCase {
 
     // MARK: Chat
 
+    /// Every company says what its key means before the person makes one, and where to get it.
+    func testEachCompanySaysWhatItsKeyMeans() throws {
+        for item in ChatProvider.allCases {
+            XCTAssertTrue(item.terms.hasPrefix(item == .plan ? "Your ChatGPT plan" : item.rawValue), item.terms)
+            XCTAssertEqual(item.keyPage == nil, !item.usesKey)
+        }
+        XCTAssertEqual(ChatProvider.claude.creditPage?.host, "claude.ai")
+        XCTAssertNil(ChatProvider.gemini.creditPage)
+    }
+
+    /// Only Claude takes a substitute, and only a refusal of it asks again.
+    func testASubstituteIsLeftOutWhenItIsRefused() throws {
+        let refusal = Data(#"{"error":{"message":"fallbacks: not supported for this model"}}"#.utf8)
+        XCTAssertTrue(Chat.refusesSubstitute(.claude, status: 400, data: refusal))
+        XCTAssertFalse(Chat.refusesSubstitute(.claude, status: 200, data: refusal))
+        XCTAssertFalse(Chat.refusesSubstitute(.openai, status: 400, data: refusal))
+        XCTAssertFalse(Chat.refusesSubstitute(.claude, status: 400, data: Data(#"{"error":{"message":"max_tokens"}}"#.utf8)))
+        let plain = try Chat.request(.claude, key: "k", model: "claude-family-5-9", instructions: "", messages: [], substitute: false)
+        XCTAssertNil(plain.headers["anthropic-beta"])
+        XCTAssertFalse(String(decoding: plain.body, as: UTF8.self).contains("fallbacks"))
+    }
+
+    func testBrisaAnswersItsOwnHello() async throws {
+        let bridge = Bridge(version: "1", tools: [.init("one", title: "One", about: "One") { _ in "1" }, .init("two", title: "Two", about: "Two") { _ in "2" }])
+        var lines = [String]()
+        for line in Bridge.hello.split(separator: "\n") { if let answer = await bridge.answer(String(line)) { lines.append(answer) } }
+        XCTAssertEqual(lines.count, 2, "The notice has no answer")
+        XCTAssertEqual(Bridge.tools(in: lines.joined(separator: "\n")), ["one", "two"])
+        XCTAssertEqual(Bridge.tools(in: Bridge.hello), [], "An echo is not an answer")
+        XCTAssertEqual(Bridge.tools(in: ""), [])
+    }
+
     func testRequestsOfEachProvider() throws {
         let messages = [ChatMessage(mine: true, text: "Hot?"), ChatMessage(mine: false, text: "No."), ChatMessage(mine: true, text: "Sure?")]
         func body(_ provider: ChatProvider, _ model: String) throws -> (Chat.Request, [String: Any]) {

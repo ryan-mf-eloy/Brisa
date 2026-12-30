@@ -82,6 +82,9 @@ struct Vault: Sendable {
     /// Providers that were asked for their models and did not answer yet.
     private(set) var listing = Set<ChatProvider>()
     private(set) var connecting: ChatProvider?
+    /// What the last check of each one said.
+    private(set) var proofs = [ChatProvider: Proof]()
+    private(set) var checking = false
     /// Answers written for a picture. The screen says so.
     let scripted: Bool
     let history: Conversations
@@ -112,7 +115,11 @@ struct Vault: Sendable {
         self.vault = vault ?? (home != nil ? .memory() : .keychain)
         let store = store ?? (isolated ? nil : .standard)
         self.store = store
-        self.transport = transport ?? Self.send
+        #if DEBUG
+            self.transport = transport ?? (script ? Self.rehearsal : Self.send)
+        #else
+            self.transport = transport ?? Self.send
+        #endif
         let place = isolated ? home : NSHomeDirectory()
         self.history = history ?? Conversations(folder: vault == nil ? place.map(Conversations.place) : nil, settings: store)
         provider = store?.string(forKey: Setup.provider).flatMap(ChatProvider.init(rawValue:))
@@ -135,6 +142,8 @@ struct Vault: Sendable {
     var answers: Bool { provider.map(ready.contains) == true }
     /// Nobody was chosen, or the one that was is gone. Codex takes a moment to say whether it is there.
     var silent: Bool { !answers && (provider != .plan || looked) }
+    /// Not even another one is connected.
+    var nobody: Bool { silent && ready.isEmpty }
 
     private static let send: Transport = { request in
         let session = URLSession(configuration: .ephemeral)
@@ -230,10 +239,9 @@ struct Vault: Sendable {
         store?.set(item.rawValue, forKey: Setup.provider)
     }
 
-    /// The key is tried before it is kept, by asking which models it can use. That costs nothing.
-    func connect(_ item: ChatProvider, key: String) async -> Bool {
+    /// The key is tried before it is kept, by asking which models it can use. That costs nothing. Returns what went wrong.
+    func connect(_ item: ChatProvider, key: String) async -> String? {
         connecting = item
-        problem = nil
         defer { connecting = nil }
         do {
             let (status, data) = try await transport(Chat.catalog(item, key: key))
@@ -245,12 +253,46 @@ struct Vault: Sendable {
             let new = !ready.contains(item)
             ready.insert(item)
             store?.set(true, forKey: "chatKey-" + item.rawValue)
+            proofs[item] = nil
             // A new key for one that was already connected does not change who answers.
             if new || !answers { use(item) }
-            return true
+            return nil
         } catch {
-            problem = (error as? Chat.Failure)?.text ?? "The key could not be tried."
-            return false
+            guard let failure = error as? Chat.Failure else { return "The key could not be tried." }
+            return failure.cause == .key ? "\(item.rawValue) did not accept this key. Copy it again, whole." : failure.text
+        }
+    }
+
+    /// Asks each one that is connected again whether it is still good: the sign-in of the plan, or the key and its list of
+    /// models. No question goes, so it costs nothing.
+    func check() async {
+        guard !checking else { return }
+        checking = true
+        defer { checking = false }
+        for item in ChatProvider.allCases where ready.contains(item) {
+            let words = await test(item)
+            guard !Task.isCancelled else { return }
+            if ready.contains(item) { proofs[item] = Proof(problem: words) }
+        }
+    }
+
+    private func test(_ item: ChatProvider) async -> String? {
+        guard !scripted else { return nil }
+        guard item != .plan else {
+            await look()
+            guard signedIn else { return Chat.Failure.signedOut.text }
+            await loadModels(.plan, again: true)
+            return nil
+        }
+        guard let key = vault.read(item.rawValue) else { return "The key is no longer in the Keychain. Add it again." }
+        do {
+            let (status, data) = try await transport(Chat.catalog(item, key: key))
+            let list = try Chat.models(item, status: status, data: data)
+            offer(list.all, first: list.first, for: item)
+            return nil
+        } catch {
+            guard let failure = error as? Chat.Failure else { return "It did not answer. Try again." }
+            return failure.cause == .key ? "\(item.rawValue) does not accept the key any more. Change it." : failure.text
         }
     }
 
@@ -265,6 +307,7 @@ struct Vault: Sendable {
         }
         ready.remove(item)
         models[item] = nil
+        proofs[item] = nil
         guard provider == item else { return }
         provider = nil
         store?.removeObject(forKey: Setup.provider)
@@ -299,8 +342,8 @@ struct Vault: Sendable {
     }
 
     /// Asks the provider which models the account may use. It costs nothing.
-    func loadModels(_ item: ChatProvider) async {
-        guard !scripted, ready.contains(item), models[item] == nil else { return }
+    func loadModels(_ item: ChatProvider, again: Bool = false) async {
+        guard !scripted, ready.contains(item), again || models[item] == nil else { return }
         listing.insert(item)
         defer { listing.remove(item) }
         if item == .plan {
@@ -385,7 +428,7 @@ struct Vault: Sendable {
         if error is CancellationError { return nil }
         guard let failure = error as? Chat.Failure else { return "The question did not go. Try again." }
         switch failure.cause {
-        case .other: return failure.text
+        case .other, .key: return failure.text
         case .signedOut:
             ready.remove(.plan)
             signedIn = false
@@ -412,9 +455,15 @@ struct Vault: Sendable {
                 throw Chat.Failure("The key is no longer in the Keychain. Add it again in Connections.")
             }
             guard let model else { throw Chat.Failure("The models of \(provider.rawValue) did not arrive. Check the internet and try again.") }
-            let request = try Chat.request(
-                provider, key: key, model: model.id, effort: effort(provider), instructions: instructions, messages: messages)
-            let (status, data) = try await transport(request)
+            var status = 0
+            var data = Data()
+            for substitute in [true, false] {
+                (status, data) = try await transport(
+                    Chat.request(
+                        provider, key: key, model: model.id, effort: effort(provider), instructions: instructions,
+                        messages: messages, substitute: substitute))
+                guard Chat.refusesSubstitute(provider, status: status, data: data) else { break }
+            }
             return (try Chat.answer(provider, status: status, data: data), author)
         }
         guard let codex else { throw Chat.Failure("Codex was not found on this Mac.") }
@@ -498,17 +547,32 @@ struct Vault: Sendable {
         codex = "/test/codex"
         signedIn = true
         looked = true
+        // As many as a real plan has, so that the list does not fit.
+        let old = (1...7).map { ChatModel(id: "example-old-\($0)", name: "Example Old \($0)", about: "One from before.", levels: ChatEffort.allCases, usual: .low) }
         models = [
             .plan: [
                 ChatModel(id: "example-large", name: "Example Large", about: "The most capable one.", levels: ChatEffort.allCases, usual: .low),
                 ChatModel(id: "example-small", name: "Example Small", about: "Fast, for everyday questions.", levels: ChatEffort.allCases, usual: .medium),
-            ],
+            ] + old,
             .claude: [
                 ChatModel(id: "sample-one", name: "Sample One", levels: ChatEffort.allCases, usual: .low), ChatModel(id: "sample-two", name: "Sample Two"),
             ],
         ]
         chosen = [.plan: "example-large", .claude: "sample-one"]
     }
+
+    #if DEBUG
+        /// Two companies that take only one key, so that a picture can show both answers.
+        private static let rehearsal: Transport = { request in
+            guard request.headers.values.contains(where: { $0.hasSuffix("test-key") }) else { return (401, Data("{}".utf8)) }
+            return (
+                200,
+                Data(
+                    #"{"data":[{"id":"gpt-trial-one"},{"id":"gpt-trial-two"},{"name":"models/gemini-trial-two","displayName":"Trial Two"},{"name":"models/gemini-trial-one","displayName":"Trial One"}]}"#
+                        .utf8)
+            )
+        }
+    #endif
 
     private func rehearsed(_ provider: ChatProvider) async -> (String, ChatAuthor) {
         try? await Task.sleep(for: .seconds(1))
@@ -518,6 +582,13 @@ struct Vault: Sendable {
             : "This one was also written for a test, by **another provider**, with everything said before.\n[[health]]"
         return (text, ChatAuthor(provider, model: model?.id ?? "", name: model?.short(provider) ?? ""))
     }
+}
+
+/// The result of a check, with its time. Without a problem, it works.
+struct Proof: Sendable, Equatable {
+    var date = Date()
+    var problem: String?
+    var text: String { problem ?? "Works. Checked at " + date.formatted(date: .omitted, time: .shortened) }
 }
 
 /// Connects assistants to Brisa by writing in their settings, one click each, and takes it out the same way.
@@ -533,6 +604,8 @@ struct Vault: Sendable {
     private(set) var problem: String?
     /// The last one that changed, to say what to do next.
     private(set) var changed: Connector?
+    /// Whether Brisa answered as the assistants open it. All of them open it the same way.
+    private(set) var proof: Proof?
     let program: String
     private let home: String
     private let isolated: Bool
@@ -563,10 +636,26 @@ struct Vault: Sendable {
         }
     }
 
+    /// Opens Brisa as an assistant does, with the few settings that one passes on, and asks what it offers.
+    func check() async {
+        refresh()
+        guard list.contains(where: { $0.state == .on }) else {
+            proof = nil
+            return
+        }
+        let passed: Set = ["HOME", "PATH", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "BRISA_TEST_HOME"]
+        let answer = await Command.run(
+            program, ["mcp"], input: Bridge.hello, environment: ProcessInfo.processInfo.environment.filter { passed.contains($0.key) })
+        guard !Task.isCancelled else { return }
+        changed = nil
+        proof = Proof(problem: Bridge.tools(in: answer.out).isEmpty ? "Brisa did not answer. Quit it, open it again and check once more." : nil)
+    }
+
     func set(_ item: Connector, _ on: Bool) async {
         guard busy == nil else { return }
         problem = nil
         changed = nil
+        proof = nil
         guard !on || !movable else {
             problem = "Move Brisa to Applications and open it from there. Then connect."
             return

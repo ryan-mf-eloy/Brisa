@@ -71,7 +71,9 @@ What changed since `main` at `3981b11`, keeping the architecture, the identity a
 ## Assistant
 
 - **Chat** answers inside Brisa, with the readings of the moment. It uses the ChatGPT plan, through Codex, or a key of Claude, OpenAI or Gemini, kept in the Keychain. Suggestions become buttons that open the right place, and only the person acts.
-- **Provider and model** change in the field of the chat, also in the middle of a conversation. The list of models comes from the account of the person.
+- **Provider and model** change in the field of the chat, also in the middle of a conversation. The list of models comes from the account of the person. The four providers are always there. Before, only the ones already connected were, and with the ChatGPT plan alone there was nobody to change to and no word about why. Now one that is missing says what it needs and is connected in the same place.
+- **When who answered is gone**, as after Codex signs out, the chat asks the person to choose another one that is connected. Before, it hid the choice.
+- **Check all**, in Connections, opens Brisa as the assistants do, asks Codex for its sign-in and each company for its models, and says what works.
 - **History** keeps the conversations on this Mac, with search, rename and delete. It can be turned off, and never has the readings or the keys.
 - **Ask elsewhere** prepares a question with the chosen readings, shows the whole text and opens Claude, ChatGPT or Gemini with the account the person already has.
 - **Connections** is one list, with the plans, the keys and the apps of Claude, ChatGPT and Gemini. One click adds Brisa to the Claude app, Claude Code, ChatGPT and Codex, Antigravity or Gemini CLI, as an MCP tool that only reads, and takes it out the same way.

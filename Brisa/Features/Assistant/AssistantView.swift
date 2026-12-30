@@ -120,27 +120,33 @@ struct AssistantView: View {
 }
 
 /// Who answers and with which model, from the field of the chat. It changes both, also in the middle of a conversation.
+/// Every company is there: one that is not connected yet shows what is missing, and is connected without leaving the chat.
 struct AnswerPicker: View {
     @Environment(Talk.self) private var talk
     @Environment(Router.self) private var router
-    @State private var open = false
+    @Binding var open: Bool
+    /// The company on show, when it is not the one that answers.
+    @State private var looking: ChatProvider?
 
     private var title: String {
-        guard let provider = talk.provider else { return "" }
+        guard let provider = talk.provider, !talk.silent else { return "Choose who answers" }
         let model = talk.model(provider)?.short(provider) ?? ""
         return provider.rawValue + (model.isEmpty ? "" : " · " + model)
     }
+    private var seen: ChatProvider { looking ?? talk.provider ?? ChatProvider.allCases.first { !talk.ready.contains($0) } ?? .plan }
 
     var body: some View {
         Button {
+            // Whoever went to the browser for a key comes back to the same company.
+            if looking.map(talk.ready.contains) == true { looking = nil }
             open.toggle()
         } label: {
             HStack(spacing: 8) {
-                if let assistant = talk.provider?.assistant { AssistantLogo(assistant: assistant, size: 22) }
+                if !talk.silent, let assistant = talk.provider?.assistant { AssistantLogo(assistant: assistant, size: 22) }
                 Text(title)
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
             }
-        }.buttonStyle(ActionStyle(quiet: true)).help(talk.provider.flatMap { talk.chosen[$0] } ?? "")
+        }.buttonStyle(ActionStyle(quiet: !talk.silent)).help(talk.provider.flatMap { talk.chosen[$0] } ?? "")
             .accessibilityLabel("Who answers").accessibilityValue(title).accessibilityIdentifier("chat-who")
             .popover(isPresented: $open, arrowEdge: .top) { panel }
             // Codex says a moment later that it is there.
@@ -159,33 +165,58 @@ struct AnswerPicker: View {
                     router.assistantPane = .connections
                 }.buttonStyle(LinkStyle()).accessibilityIdentifier("chat-connections")
             }
-            FlowRow(spacing: 8) {
-                ForEach(ChatProvider.allCases.filter(talk.ready.contains)) { item in who(item) }
+            HStack(spacing: 6) { ForEach(ChatProvider.allCases) { item in who(item) } }
+            if talk.ready.contains(seen) {
+                models(seen)
+                if let model = talk.model(seen), !model.levels.isEmpty { thinking(seen, model) }
+            } else if seen.usesKey {
+                // Connected, it answers at once, and its models take the place of the field.
+                KeyForm(item: seen).id(seen)
+            } else {
+                Text(seen.terms).secondaryText(12)
+                HStack(spacing: 8) {
+                    Text(talk.planStatus).font(Face.text(13)).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    PlanButtons()
+                }
             }
-            if let provider = talk.provider {
-                models(provider)
-                if let model = talk.model(provider), !model.levels.isEmpty { thinking(provider, model) }
-            }
-        }.padding(18).frame(width: 330).foregroundStyle(Ink.text).background(Ink.panel)
+        }.padding(18).frame(width: 384).foregroundStyle(Ink.text).background(Ink.panel)
     }
 
     private func who(_ item: ChatProvider) -> some View {
-        let active = talk.provider == item
-        return Button { talk.use(item) } label: {
-            HStack(spacing: 8) {
-                AssistantLogo(assistant: item.assistant, size: 22)
-                Text(item.rawValue).font(Face.text(13, .bold)).foregroundStyle(active ? Ink.text : Ink.muted)
-            }.padding(.leading, 6).padding(.trailing, 13).frame(height: 34).background(active ? Ink.raised : Ink.track, in: Capsule())
-                .contentShape(Capsule())
-        }.buttonStyle(.plain).accessibilityLabel(item.rawValue).accessibilityAddTraits(active ? .isSelected : [])
-            .accessibilityIdentifier("who-\(item)")
+        let ready = talk.ready.contains(item)
+        let answering = ready && talk.provider == item
+        return Button {
+            looking = item
+            talk.use(item)
+        } label: {
+            VStack(spacing: 4) {
+                AssistantLogo(assistant: item.assistant, size: 30).opacity(ready ? 1 : 0.6)
+                Text(item.rawValue).font(Face.text(11, .bold)).foregroundStyle(seen == item ? Ink.text : Ink.muted).lineLimit(1)
+            }.frame(maxWidth: .infinity).frame(height: 66)
+                .background(seen == item ? Ink.raised : Ink.track, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(alignment: .topTrailing) {
+                    if answering || !ready {
+                        Image(systemName: answering ? "checkmark.circle.fill" : "plus.circle").font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(answering ? Ink.pink : Ink.muted).padding(7)
+                    }
+                }.contentShape(Rectangle())
+        }.buttonStyle(.plain).help(answering ? "Answers now" : ready ? "Connected" : "Not connected yet").accessibilityLabel(item.rawValue)
+            .accessibilityValue(answering ? "answers now" : ready ? "connected" : "not connected")
+            .accessibilityAddTraits(seen == item ? .isSelected : []).accessibilityIdentifier("who-\(item)")
     }
 
     @ViewBuilder private func models(_ item: ChatProvider) -> some View {
         if let list = talk.models[item] {
-            ScrollView {
-                VStack(spacing: 2) { ForEach(list) { model in row(model, item) } }
-            }.frame(height: min(264, CGFloat(list.count) * 50)).padding(.horizontal, -8)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 2) { ForEach(list) { model in row(model, item).id(model.id) } }
+                }.frame(height: min(264, CGFloat(list.count) * 50)).padding(.horizontal, -8)
+                    .onAppear {
+                        // A long list opens where the one of now is.
+                        if let id = talk.chosen[item] { DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center) } }
+                    }
+            }.id(item)
         } else if talk.listing.contains(item) {
             HStack(spacing: 10) {
                 ProgressView().controlSize(.small)
@@ -206,7 +237,11 @@ struct AnswerPicker: View {
     /// The exact name is always one look away: under the name, or when the pointer rests on it.
     private func row(_ model: ChatModel, _ item: ChatProvider) -> some View {
         let active = talk.chosen[item] == model.id
-        return Button { talk.choose(model.id, for: item) } label: {
+        return Button {
+            talk.choose(model.id, for: item)
+            // As in a menu: the field behind it says at once who answers now.
+            open = false
+        } label: {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.short(item)).font(Face.text(13, .bold))

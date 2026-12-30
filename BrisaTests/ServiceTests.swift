@@ -303,11 +303,11 @@ final class ServiceTests: XCTestCase {
         }
         XCTAssertFalse(talk.answers)
         let refused = await talk.connect(.openai, key: "bad")
-        XCTAssertFalse(refused)
-        XCTAssertNotNil(talk.problem)
+        XCTAssertEqual(refused, "OpenAI did not accept this key. Copy it again, whole.")
+        XCTAssertNil(talk.problem, "It is said beside the field, not in the conversation")
         XCTAssertNil(vault.read("OpenAI"), "A key that does not work is not kept")
         let accepted = await talk.connect(.openai, key: "good")
-        XCTAssertTrue(accepted)
+        XCTAssertNil(accepted)
         XCTAssertEqual(vault.read("OpenAI"), "good")
         XCTAssertEqual(talk.chosen[.openai], "gpt-9")
         talk.ask("Hot?") { "CPU: 50 °C" }

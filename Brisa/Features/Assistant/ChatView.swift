@@ -17,6 +17,7 @@ struct ChatView: View {
     @Environment(Router.self) private var router
     @Environment(\.still) private var still
     @State private var showsReadings = false
+    @State private var choosing = false
     @State private var ending: ProcessRow?
     @State private var copied: UUID?
     /// What happened to the text that was copied for another app.
@@ -66,9 +67,13 @@ struct ChatView: View {
             Spacer(minLength: 0)
             WindRest(symbol: "sparkles", tint: Ink.pink).frame(width: 230, height: 116).entrance()
             Text("Ask about this Mac").font(Face.display(30)).padding(.top, 22).entrance(1)
-            Text(talk.silent ? "Connect an assistant to talk here, or ask in the app you already use." : "Each question goes with the readings of the moment.")
+            Text(
+                talk.nobody
+                    ? "Connect an assistant to talk here, or ask in the app you already use."
+                    : talk.silent ? "The one that answered is not connected now." : "Each question goes with the readings of the moment."
+            )
                 .secondaryText(14).multilineTextAlignment(.center).padding(.top, 4).entrance(1)
-            if talk.silent {
+            if talk.nobody {
                 Button("Connect an assistant") { router.assistantPane = .connections }.buttonStyle(ActionStyle(primary: true))
                     .accessibilityIdentifier("chat-connect").padding(.top, 20).entrance(2)
             }
@@ -219,7 +224,9 @@ struct ChatView: View {
     private func ask(_ text: String) {
         guard !talk.silent else {
             told = nil
-            router.assistantPane = .connections
+            talk.draft = text
+            // A question never goes to a company that the person did not choose.
+            if talk.nobody { router.assistantPane = .connections } else { choosing = true }
             return
         }
         talk.ask(text) {
@@ -290,17 +297,17 @@ struct ChatView: View {
                     }.padding(.vertical, 8)
                 if !talk.silent {
                     send
-                } else if !talk.messages.isEmpty {
+                } else if talk.nobody && !talk.messages.isEmpty {
                     // Whoever answered this conversation is gone, and the welcome with its button is not here.
                     Button("Connect") { router.assistantPane = .connections }.buttonStyle(ActionStyle(primary: true))
                         .accessibilityLabel("Connect an assistant").accessibilityIdentifier("chat-connect")
                 }
             }
             HStack(spacing: 2) {
-                if talk.silent { destinations } else { AnswerPicker() }
+                if talk.nobody { destinations } else { AnswerPicker(open: $choosing) }
                 Button("What goes") { showsReadings.toggle() }.buttonStyle(ActionStyle(quiet: true))
                     .accessibilityIdentifier("chat-readings").popover(isPresented: $showsReadings, arrowEdge: .top) { shared }
-                if !talk.silent { elsewhere }
+                if !talk.nobody { elsewhere }
                 Spacer(minLength: 0)
                 if talk.scripted { Chip("Test data", symbol: "testtube.2", tint: Ink.gold) }
             }.padding(.horizontal, -8)
@@ -319,7 +326,7 @@ struct ChatView: View {
     }
 
     private var after: String {
-        if talk.silent { return "The text is copied, and leaves only when you paste it." }
+        if talk.nobody { return "The text is copied, and leaves only when you paste it." }
         return talk.history.keeps ? "The conversation itself is kept only on this Mac." : "The conversation is not kept."
     }
 

@@ -103,6 +103,19 @@ public enum ChatProvider: String, Codable, CaseIterable, Sendable, Identifiable 
         case .gemini: "flash"
         }
     }
+    /// What a key means at this company, said before the person makes one.
+    public var terms: String {
+        switch self {
+        case .plan: "Your ChatGPT plan answers through Codex, from OpenAI."
+        case .claude:
+            "Claude answers here with a key. A Claude plan cannot, because Anthropic does not let other apps use it, but Max, Ultra and Team include monthly credits for keys."
+        case .openai: "OpenAI answers here with a key, billed by use and apart from the ChatGPT plan."
+        case .gemini:
+            "Gemini answers here with a key from AI Studio, which is free to start. Without billing, Google may use what you send to improve its products."
+        }
+    }
+    /// Where the credits that come with a plan are turned on.
+    public var creditPage: URL? { self == .claude ? URL(string: "https://claude.ai/settings/billing") : nil }
     public var keyPage: URL? {
         switch self {
         case .plan: nil
@@ -175,7 +188,7 @@ public enum Chat {
         public let body: Data
     }
     public struct Failure: Error, Sendable, Equatable {
-        public enum Cause: Sendable { case other, signedOut, model }
+        public enum Cause: Sendable { case other, signedOut, model, key }
         public let text: String
         public let cause: Cause
         public init(_ text: String, cause: Cause = .other) {
@@ -268,7 +281,7 @@ public enum Chat {
 
     public static func request(
         _ provider: ChatProvider, key: String, model: String, effort: ChatEffort? = nil, instructions: String,
-        messages: [ChatMessage]
+        messages: [ChatMessage], substitute: Bool = true
     ) throws -> Request {
         var headers = try headers(provider, key)
         headers["content-type"] = "application/json"
@@ -286,7 +299,7 @@ public enum Chat {
             // Since the fifth generation another model may answer what the first one declines. The small ones have no
             // such replacement.
             let parts = model.split(separator: "-")
-            if parts.count > 2, let generation = Int(parts[2]), generation >= 5, parts[1] != "haiku" {
+            if substitute, parts.count > 2, let generation = Int(parts[2]), generation >= 5, parts[1] != "haiku" {
                 headers["anthropic-beta"] = "server-side-fallback-2026-07-01"
                 body["fallbacks"] = "default"
             }
@@ -301,6 +314,12 @@ public enum Chat {
             body["messages"] = [["role": "system", "content": instructions]] + turns
         }
         return Request(url: URL(string: address)!, headers: headers, body: try JSONSerialization.data(withJSONObject: body, options: .sortedKeys))
+    }
+
+    /// Not every model takes a substitute. The same question goes again without it, instead of failing for that.
+    public static func refusesSubstitute(_ provider: ChatProvider, status: Int, data: Data) -> Bool {
+        guard provider == .claude, status == 400 else { return false }
+        return String(decoding: data, as: UTF8.self).contains("fallback")
     }
 
     public static func answer(_ provider: ChatProvider, status: Int, data: Data) throws -> String {
@@ -333,7 +352,7 @@ public enum Chat {
         // Each company has its own number for the same problems, so the words decide first.
         let words = detail.lowercased()
         let code = (object["error"] as? [String: Any])?["code"] as? String
-        let refused = Failure("\(provider.rawValue) did not accept the key. Change it in Connections.")
+        let refused = Failure("\(provider.rawValue) did not accept the key. Change it in Connections.", cause: .key)
         if status == 400 && words.contains("api key") { return refused }
         if code == "model_not_found" || status == 404 || missingModel(words) {
             return Failure("\(provider.rawValue) does not offer this model to your key now. Choose another one.", cause: .model)

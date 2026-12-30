@@ -51,7 +51,7 @@ Links are not followed. The path components, volume, identity, type, size, dates
 The assistant uses the plan the person already pays for. Each company says how that may happen, and the design follows the strictest answer:
 
 - [Google](https://geminicli.com/docs/resources/tos-privacy/) treats other software that uses the sign-in of Gemini CLI as a violation that may suspend the account.
-- [Anthropic](https://code.claude.com/docs/en/legal-and-compliance) does not let other products route requests through the plan of their users without approval.
+- [Anthropic](https://code.claude.com/docs/en/legal-and-compliance) does not let other products route requests through the plan of their users without approval. Its Max, Ultra and Team plans include [monthly credits](https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans) for keys, which work here.
 - [OpenAI](https://learn.chatgpt.com/docs/non-interactive-mode) lets other programs run Codex with the saved sign-in, and recommends API keys for automation.
 
-So the chat uses the ChatGPT plan only through Codex, which keeps its own sign-in, and asks for a key for Claude, OpenAI and Gemini. Outside the chat Brisa hands over a text that the person pastes, or it is a tool that the assistant opens. In both cases the request starts in the product of the company, with the account of the person.
+So the chat uses the ChatGPT plan only through Codex, which keeps its own sign-in, and asks for a key for Claude, OpenAI and Gemini. A Claude app or a Claude Code that is connected reads this Mac and does not change this: Brisa never runs `claude` or `gemini` to answer in the chat. Outside the chat Brisa hands over a text that the person pastes, or it is a tool that the assistant opens. In both cases the request starts in the product of the company, with the account of the person.

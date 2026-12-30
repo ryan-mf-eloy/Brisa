@@ -284,7 +284,16 @@ While something is blocked, one item of the system stays, to close it again afte
 - **History.** Your conversations stay beside the chat, only on this Mac. Search, continue, rename or delete them, or turn the history off. The readings and the keys are never kept in it.
 - **What goes** shows everything that leaves with a question.
 
-With Codex installed, **Sign in** opens the browser once and the chat uses your ChatGPT plan. Anthropic and Google do not let other apps use their plans, so in the chat they need a key, which is billed apart. Keys stay in the Keychain of macOS.
+With Codex installed, **Sign in** opens the browser once and the chat uses your ChatGPT plan. Anthropic and Google do not let other apps use their plans, so in the chat they need a key. Keys stay in the Keychain of macOS.
+
+| To answer in the chat | What it needs | Cost |
+|---|---|---|
+| **ChatGPT plan** | [Codex](https://openai.com/codex/), signed in once | Your plan |
+| **Claude** | A [key](https://platform.claude.com/settings/keys) | By use. Max, Ultra and Team plans include [monthly credits](https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans) for keys |
+| **OpenAI** | A [key](https://platform.openai.com/settings/organization/api-keys) | By use |
+| **Gemini** | A [key](https://aistudio.google.com/apikey) of AI Studio | Free to start. Without billing, Google may use what you send to improve its products |
+
+The four are in the field of the chat, under the name of who answers. One that is not connected yet is connected right there, and the conversation goes on with it. The Claude app, Claude Code and the other apps of the list are something else: you ask there, with your plan, and they read this Mac through Brisa. **Check all**, in Connections, tests everything that is connected without sending a question.
 
 Letting an assistant read this Mac is one click for the Claude app, Claude Code, ChatGPT and Codex, Antigravity and Gemini CLI. Brisa enters their settings as a local, read-only [MCP](https://modelcontextprotocol.io) tool, keeps a copy of the old file and leaves with **Disconnect**:
 

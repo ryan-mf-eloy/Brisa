@@ -70,6 +70,23 @@ public struct Bridge: Sendable {
         }
     }
 
+    /// What an assistant says when it opens Brisa, to test the way without an assistant.
+    public static let hello = [
+        #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"\#(versions[0])","capabilities":{},"clientInfo":{"name":"brisa","version":"1"}}}"#,
+        #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#, #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+    ].joined(separator: "\n") + "\n"
+
+    /// The names of the tools in the answer to `hello`. Empty when Brisa did not answer as an assistant expects.
+    public static func tools(in lines: String) -> [String] {
+        for line in lines.split(separator: "\n") {
+            guard let message = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+                (message["id"] as? NSNumber)?.intValue == 2, let result = message["result"] as? [String: Any]
+            else { continue }
+            return (result["tools"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+        }
+        return []
+    }
+
     private static func content(_ text: String, _ failed: Bool) -> [String: Any] {
         ["content": [["type": "text", "text": text]], "isError": failed]
     }
