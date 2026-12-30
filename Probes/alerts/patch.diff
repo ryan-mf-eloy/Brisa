@@ -137,10 +137,10 @@ index 257ec24..ae3157e 100644
 +    }
  }
 diff --git a/Brisa/Features/Alerts/AlertsView.swift b/Brisa/Features/Alerts/AlertsView.swift
-index fcf56cf..9a01d4d 100644
+index fcf56cf..1ff307f 100644
 --- a/Brisa/Features/Alerts/AlertsView.swift
 +++ b/Brisa/Features/Alerts/AlertsView.swift
-@@ -1,7 +1,312 @@
+@@ -1,7 +1,314 @@
  import BrisaCore
  import SwiftUI
  
@@ -414,7 +414,9 @@ index fcf56cf..9a01d4d 100644
 +                alerts.open(note)
 +            } label: {
 +                HStack(alignment: .top, spacing: 12) {
-+                    TileIcon(symbol: note.kind.symbol, size: 38).foregroundStyle(note.level.color)
++                    Image(systemName: note.kind.symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(note.level.color)
++                        .frame(width: 38, height: 38)
++                        .background(Ink.raised.opacity(0.7), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
 +                    VStack(alignment: .leading, spacing: 4) {
 +                        Text(note.title).font(Face.text(14, .bold)).lineLimit(1)
 +                        Text(note.text).secondaryText(12).lineLimit(3).fixedSize(horizontal: false, vertical: true)
@@ -1052,10 +1054,10 @@ index 886f173..720abfb 100644
 +    }
 +#endif
 diff --git a/Brisa/Services/Alerts.swift b/Brisa/Services/Alerts.swift
-index d49f836..60817da 100644
+index d49f836..27e3082 100644
 --- a/Brisa/Services/Alerts.swift
 +++ b/Brisa/Services/Alerts.swift
-@@ -1,16 +1,369 @@
+@@ -1,16 +1,373 @@
  import AppKit
  import BrisaCore
  import Observation
@@ -1108,6 +1110,8 @@ index d49f836..60817da 100644
 +    @ObservationIgnored private var fading: Task<Void, Never>?
 +    /// Hours made up for a test, instead of this Mac.
 +    @ObservationIgnored private let story: Bool
++    /// Seconds until the last part of the story, which happens while somebody looks.
++    @ObservationIgnored var suspense = 4.0
 +
 +    init(file: AlertFile?, store: UserDefaults?, herald: Herald?, watch: AlertWatch?, story: Bool = false) {
 +        self.file = file
@@ -1130,6 +1134,8 @@ index d49f836..60817da 100644
 +                    file: AlertFile(URL(fileURLWithPath: home).appendingPathComponent("Brisa/alerts.json")), store: nil,
 +                    herald: wish.contains("macos") ? Herald() : nil, watch: wish.contains("real") ? AlertWatch() : nil,
 +                    story: wish.contains("story"))
++                // Time to close the window first, when the test wants a notification of macOS.
++                if wish.contains("macos") { suspense = 15 }
 +                return
 +            }
 +        #endif
@@ -1296,7 +1302,7 @@ index d49f836..60817da 100644
 +                }
 +            }
 +            Task {
-+                try? await Task.sleep(for: .seconds(4))
++                try? await Task.sleep(for: .seconds(suspense))
 +                let fact = AlertFact.sample
 +                publish(AlertNote(
 +                    kind: fact.kind, level: fact.level, title: fact.title, text: fact.text, key: fact.key, sample: true))
@@ -1467,7 +1473,7 @@ index d22870a..627ed53 100644
      private nonisolated static func readsFolders() async -> Bool {
 diff --git a/BrisaCore/Sources/BrisaCore/AlertRules.swift b/BrisaCore/Sources/BrisaCore/AlertRules.swift
 new file mode 100644
-index 0000000..e7e445d
+index 0000000..da3a97e
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/AlertRules.swift
 @@ -0,0 +1,517 @@
@@ -1750,7 +1756,7 @@ index 0000000..e7e445d
 +        guard let first = all.first, sum > 0 else { return nil }
 +        if first.value >= sum * 0.4 {
 +            return first.stoppable
-+                ? "\(first.name) is using most of the processor. Stop it if you are not waiting for it."
++                ? "\(first.name) is using most of the processor. Stop it if you do not need it."
 +                : "macOS is doing work of its own (\(first.name)). It usually ends by itself."
 +        }
 +        let names = all.prefix(2).map(\.name)
@@ -1786,7 +1792,7 @@ index 0000000..e7e445d
 +                .begins(
 +                    AlertFact(
 +                        key: key, kind: .processor, level: .warning, title: "\(name) is working hard",
-+                        text: "It has kept the processor busy for \(minutes). Stop it if you are not waiting for it.")))
++                        text: "It has kept the processor busy for \(minutes). Stop it if you do not need it.")))
 +        }
 +    }
 +
@@ -2233,7 +2239,7 @@ index 0000000..50ce5cf
 +}
 diff --git a/BrisaCore/Tests/BrisaCoreTests/AlertTests.swift b/BrisaCore/Tests/BrisaCoreTests/AlertTests.swift
 new file mode 100644
-index 0000000..ec438a5
+index 0000000..7ec2417
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/AlertTests.swift
 @@ -0,0 +1,513 @@
@@ -2349,7 +2355,7 @@ index 0000000..ec438a5
 +        let tabs = (0..<5).map { Program(id: "\($0)", name: "Browser", cores: 0.5, bytes: 1) }
 +        XCTAssertEqual(
 +            AlertRules.behind(tabs + [program("Editor", 1.5)]),
-+            "Browser is using most of the processor. Stop it if you are not waiting for it.")
++            "Browser is using most of the processor. Stop it if you do not need it.")
 +        XCTAssertNil(AlertRules.behind([]))
 +    }
 +
@@ -2751,10 +2757,10 @@ index 0000000..ec438a5
 +    }
 +}
 diff --git a/BrisaTests/AlertTests.swift b/BrisaTests/AlertTests.swift
-index 783985c..b24f34d 100644
+index 783985c..b2a4b38 100644
 --- a/BrisaTests/AlertTests.swift
 +++ b/BrisaTests/AlertTests.swift
-@@ -1,4 +1,378 @@
+@@ -1,4 +1,387 @@
 +import AppKit
 +import BrisaCore
 +import Network
@@ -2846,6 +2852,15 @@ index 783985c..b24f34d 100644
 +            print("Alerts: \(name), \(String(format: "%.1f", (spent() - start) / 20 * 1000)) ms of processor for each look")
 +        }
 +        XCTAssertEqual(watch.looks, 40)
++        let orders: [(String, AlertSource.Order)] = [
++            ("processor and memory", .init(load: true)), ("programs", .init(programs: true)), ("space", .init(space: true)),
++            ("network", .init(network: true)), ("connections", .init(wires: true)),
++        ]
++        for (name, order) in orders {
++            let start = spent()
++            for _ in 0..<20 { _ = AlertSource.mac.read(order) }
++            print("Alerts: \(name), \(String(format: "%.2f", (spent() - start) / 20 * 1000)) ms")
++        }
 +        print("Alerts said: \(said)")
 +    }
 +
@@ -3135,10 +3150,10 @@ index 783985c..b24f34d 100644
 +    func stop() { listener.cancel() }
 +}
 diff --git a/BrisaUITests/AlertsFlowTests.swift b/BrisaUITests/AlertsFlowTests.swift
-index d9c84e7..ee70c6f 100644
+index d9c84e7..9efc1ea 100644
 --- a/BrisaUITests/AlertsFlowTests.swift
 +++ b/BrisaUITests/AlertsFlowTests.swift
-@@ -1,4 +1,148 @@
+@@ -1,4 +1,152 @@
  import XCTest
  
 +/// What the person sees of the alerts. No test machine is hot, full and offline on request, so these walks use hours made
@@ -3184,6 +3199,9 @@ index d9c84e7..ee70c6f 100644
 +        bell.click()
 +        app.buttons["alerts-read"].click()
 +        XCTAssertEqual(bell.label, "Alerts")
++        sleep(1)
++        screen("a1-alert-list-read")
++        XCTAssertTrue(app.buttons["alerts-clear"].waitForExistence(timeout: 10), app.debugDescription)
 +        app.buttons["alerts-clear"].click()
 +        XCTAssertTrue(app.staticTexts["All quiet"].waitForExistence(timeout: 5))
 +        sleep(1)
@@ -3278,8 +3296,9 @@ index d9c84e7..ee70c6f 100644
 +        again.typeKey("w", modifierFlags: .command)
 +        let title = NSPredicate(format: "label CONTAINS 'memory is almost' OR title CONTAINS 'memory is almost' OR value CONTAINS 'memory is almost'")
 +        let news = center.descendants(matching: .any).matching(title).firstMatch
-+        XCTAssertTrue(news.waitForExistence(timeout: 20))
++        let came = news.waitForExistence(timeout: 30)
 +        screen("b5-notification")
++        XCTAssertTrue(came, center.debugDescription)
 +        print("CENTER 5\n" + center.debugDescription)
 +        news.click()
 +        XCTAssertTrue(again.staticTexts["Processes"].waitForExistence(timeout: 10), "The click opens the right place, with the window closed")
