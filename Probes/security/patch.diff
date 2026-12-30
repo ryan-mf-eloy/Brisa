@@ -1027,7 +1027,7 @@ index d49798f..a064167 100644
  
  extension Shield {
 diff --git a/Brisa/Services/Guardian.swift b/Brisa/Services/Guardian.swift
-index 3778cd4..ded35d4 100644
+index 3778cd4..9d320b2 100644
 --- a/Brisa/Services/Guardian.swift
 +++ b/Brisa/Services/Guardian.swift
 @@ -5,70 +5,671 @@ import Observation
@@ -1749,7 +1749,7 @@ index 3778cd4..ded35d4 100644
 +
 +    let home: String
 +    let isolated: Bool
-+    private let vault: Vault
++    private let locker: Locker
 +    private var examiner: Examiner?
 +    private var preparing: Task<Void, Never>?
 +    /// The live protection uses it to close what it left open, when Brisa quits.
@@ -1769,7 +1769,7 @@ index 3778cd4..ded35d4 100644
          #endif
          isolated = folder != nil
          self.home = folder ?? FileManager.default.homeDirectoryForCurrentUser.path
-+        vault = Vault(self.home + "/Library/Application Support/Brisa/Security/Quarantine")
++        locker = Locker(self.home + "/Library/Application Support/Brisa/Security/Quarantine")
 +        startup = Startup(home: self.home, isolated: isolated)
 +        ledger = Ledger.load(self.home + "/Library/Application Support/Brisa/Security/ledger.json")
          if !isolated, let data = UserDefaults.standard.data(forKey: Self.key) {
@@ -1837,10 +1837,10 @@ index 3778cd4..ded35d4 100644
 +        // Brisa stays open for weeks. The rules are read again when macOS updates them.
 +        let known = library
 +        let first = known == nil && !loaded
-+        let vault = vault
++        let locker = locker
 +        let (library, clam, kept) = await Task.detached(priority: .userInitiated) {
 +            if first { Examiner.sweep() }
-+            return (Library.load(known), ClamAV.places.first { FileManager.default.isExecutableFile(atPath: $0) }, vault.list())
++            return (Library.load(known), ClamAV.places.first { FileManager.default.isExecutableFile(atPath: $0) }, locker.list())
 +        }.value
 +        self.library = library
 +        self.clam = clam
@@ -1862,7 +1862,7 @@ index 3778cd4..ded35d4 100644
              lines.append("No malware scan yet")
          }
 +        if !ledger.waiting.isEmpty { lines.append("Arrived and waiting for an answer: \(ledger.waiting.count)") }
-+        let inside = kept.isEmpty ? vault.list().count : kept.count
++        let inside = kept.isEmpty ? locker.list().count : kept.count
 +        if inside > 0 { lines.append("In quarantine: \(inside)") }
          for shield in Shield.allCases { if let on = shields[shield] { lines.append("\(shield.rawValue): \(on ? "on" : "off")") } }
          return lines
@@ -2003,7 +2003,7 @@ index 3778cd4..ded35d4 100644
 +            findings = alone
 +            var order = Examiner.Order(roots: roots, parcels: wide ? ["\(home)/Downloads", "\(home)/Desktop"].filter(roots.contains) : roots)
 +            if wide && self.mode == .full { order.parcels = ["\(home)/Downloads", "\(home)/Desktop"] }
-+            order.skip = (kind == .full && partial ? Self.guarded(home) : []) + [vault.folder]
++            order.skip = (kind == .full && partial ? Self.guarded(home) : []) + [locker.folder]
 +            order.whole = !wide
 +            order.fresh = !wide
 +            // Pictures and texts inside an app came with it, and its signature already covers them.
@@ -2410,7 +2410,7 @@ index 3778cd4..ded35d4 100644
 +        let name = (finding.path as NSString).lastPathComponent
 +        let own = [".zshrc", ".zprofile", ".zshenv", ".zlogin", ".zlogout", ".bashrc", ".bash_profile", ".bash_login", ".profile", ".bash_logout"]
 +        if own.contains(name) && (finding.path as NSString).deletingLastPathComponent == home { return false }
-+        return Vault.allows(target(finding), home: home, own: Bundle.main.bundleURL.path)
++        return Locker.allows(target(finding), home: home, own: Bundle.main.bundleURL.path)
 +    }
 +
 +    /// An item that opens alone and the program it opens are the same threat.
@@ -2420,7 +2420,7 @@ index 3778cd4..ded35d4 100644
 +        else { return [] }
 +        if case .known = item.maker, finding.level != .malware { return [] }
 +        let target = Self.target(Finding(path: program, name: "", level: .notice, reason: ""))
-+        guard target != Self.target(finding), !Residents.isWorkshop(target), Vault.allows(target, home: home, own: Bundle.main.bundleURL.path) else { return [] }
++        guard target != Self.target(finding), !Residents.isWorkshop(target), Locker.allows(target, home: home, own: Bundle.main.bundleURL.path) else { return [] }
 +        return [target]
 +    }
 +
@@ -2438,8 +2438,8 @@ index 3778cd4..ded35d4 100644
 -            target != Bundle.main.bundleURL.path
 -        else {
 -            problem = "macOS needs it, so it stays."
-+        guard Vault.allows(target, home: home, own: Bundle.main.bundleURL.path) else {
-+            problem = VaultError.protected.text
++        guard Locker.allows(target, home: home, own: Bundle.main.bundleURL.path) else {
++            problem = LockerError.protected.text
              return
          }
          problem = nil
@@ -2467,25 +2467,25 @@ index 3778cd4..ded35d4 100644
 +    /// Makes it harmless at once. It can always come back.
 +    func isolate(_ finding: Finding) {
 +        let targets = [Self.target(finding)] + companions(finding)
-+        guard Vault.allows(targets[0], home: home, own: Bundle.main.bundleURL.path) else {
-+            problem = VaultError.protected.text
++        guard Locker.allows(targets[0], home: home, own: Bundle.main.bundleURL.path) else {
++            problem = LockerError.protected.text
 +            return
 +        }
 +        problem = nil
 +        done = nil
 +        moving = true
-+        let vault = vault
++        let locker = locker
 +        Task {
 +            defer { moving = false }
 +            var kept = [Kept]()
 +            for target in targets {
-+                do { kept.append(try await Quarantine.take(target, finding, vault)) } catch {
++                do { kept.append(try await Quarantine.take(target, finding, locker)) } catch {
 +                    problem = (error as? Problem)?.text ?? error.localizedDescription
 +                    break
 +                }
 +            }
 +            guard !kept.isEmpty else { return }
-+            self.kept = vault.list()
++            self.kept = locker.list()
 +            await solved(kept.map(\.original))
 +            let name = kept[0].name
 +            done = Done(text: kept.count > 1 ? "“\(name)” and what it opens are in quarantine. They can no longer run." : "“\(name)” is in quarantine. It can no longer run.", kept: kept)
@@ -2497,11 +2497,11 @@ index 3778cd4..ded35d4 100644
 +        problem = nil
 +        done = nil
 +        moving = true
-+        let vault = vault
++        let locker = locker
 +        Task {
 +            defer { moving = false }
 +            for item in list.reversed() {
-+                do { try await Quarantine.restore(item, vault) } catch {
++                do { try await Quarantine.restore(item, locker) } catch {
 +                    problem = "“\(item.name)” did not come back. " + ((error as? Problem)?.text ?? error.localizedDescription)
 +                    break
 +                }
@@ -2509,7 +2509,7 @@ index 3778cd4..ded35d4 100644
 +                let finding = item.finding
 +                if let mark = await Task.detached(priority: .userInitiated, operation: { Examiner.mark(finding) }).value { ledger.trust(finding, mark: mark) }
 +            }
-+            kept = vault.list()
++            kept = locker.list()
 +            save()
 +            await prepare(again: true)
 +        }
@@ -2519,11 +2519,11 @@ index 3778cd4..ded35d4 100644
 +    func discard(_ item: Kept) {
 +        problem = nil
 +        moving = true
-+        let vault = vault
++        let locker = locker
 +        Task {
 +            defer { moving = false }
-+            do { try await Quarantine.discard(item, vault) } catch { problem = (error as? Problem)?.text ?? error.localizedDescription }
-+            kept = vault.list()
++            do { try await Quarantine.discard(item, locker) } catch { problem = (error as? Problem)?.text ?? error.localizedDescription }
++            kept = locker.list()
 +        }
 +    }
 +
@@ -2550,7 +2550,7 @@ index 3778cd4..ded35d4 100644
 +    }
  }
 diff --git a/Brisa/Services/Quarantine.swift b/Brisa/Services/Quarantine.swift
-index 886f173..7055932 100644
+index 886f173..64fd808 100644
 --- a/Brisa/Services/Quarantine.swift
 +++ b/Brisa/Services/Quarantine.swift
 @@ -1,2 +1,70 @@
@@ -2586,41 +2586,41 @@ index 886f173..7055932 100644
 +        return found
 +    }
 +
-+    static func take(_ path: String, _ finding: Finding, _ vault: Vault) async throws -> Kept {
++    static func take(_ path: String, _ finding: Finding, _ locker: Locker) async throws -> Kept {
 +        do {
 +            let kept = try await Task.detached(priority: .userInitiated) {
-+                let kept = try vault.prepare(path, finding, origin: Origin.read(path))
++                let kept = try locker.prepare(path, finding, origin: Origin.read(path))
 +                quiet(path)
-+                if !kept.elevated { try vault.take(kept) } else { try vault.admit(kept) }
++                if !kept.elevated { try locker.take(kept) } else { try locker.admit(kept) }
 +                return kept
 +            }.value
 +            guard kept.elevated else { return kept }
-+            let failure = await Administrator.run(vault.script(takes: kept), reason: "Brisa puts “\(kept.name)” in quarantine.")
-+            guard failure == nil, vault.list().contains(where: { $0.id == kept.id }) else {
-+                vault.forget(kept)
++            let failure = await Administrator.run(locker.script(takes: kept), reason: "Brisa puts “\(kept.name)” in quarantine.")
++            guard failure == nil, locker.list().contains(where: { $0.id == kept.id }) else {
++                locker.forget(kept)
 +                throw failure ?? Problem("macOS did not move it.")
 +            }
 +            return kept
-+        } catch let error as VaultError { throw Problem(error.text) }
++        } catch let error as LockerError { throw Problem(error.text) }
 +    }
 +
-+    static func restore(_ kept: Kept, _ vault: Vault) async throws {
++    static func restore(_ kept: Kept, _ locker: Locker) async throws {
 +        guard kept.elevated else {
-+            do { try await Task.detached(priority: .userInitiated) { try vault.restore(kept) }.value } catch let error as VaultError { throw Problem(error.text) }
++            do { try await Task.detached(priority: .userInitiated) { try locker.restore(kept) }.value } catch let error as LockerError { throw Problem(error.text) }
 +            return
 +        }
-+        if let failure = await Administrator.run(vault.script(restores: kept), reason: "Brisa gives “\(kept.name)” back.") { throw failure }
-+        vault.forget(kept)
++        if let failure = await Administrator.run(locker.script(restores: kept), reason: "Brisa gives “\(kept.name)” back.") { throw failure }
++        locker.forget(kept)
 +    }
 +
-+    static func discard(_ kept: Kept, _ vault: Vault) async throws {
++    static func discard(_ kept: Kept, _ locker: Locker) async throws {
 +        try await Task.detached(priority: .userInitiated) {
-+            guard let path = vault.unwrap(kept) else { throw Problem("macOS did not allow it.") }
++            guard let path = locker.unwrap(kept) else { throw Problem("macOS did not allow it.") }
 +            do { _ = try Mover.move(URL(fileURLWithPath: path), elevated: true) } catch {
-+                vault.wrap(kept)
++                locker.wrap(kept)
 +                throw Problem(error.localizedDescription)
 +            }
-+            vault.forget(kept)
++            locker.forget(kept)
 +        }.value
 +    }
 +}
@@ -4388,6 +4388,215 @@ index 0000000..8df45c8
 +        return since > now.addingTimeInterval(86_400) || now.timeIntervalSince(since) >= days * 86_400 - 3600
 +    }
 +}
+diff --git a/BrisaCore/Sources/BrisaCore/Locker.swift b/BrisaCore/Sources/BrisaCore/Locker.swift
+new file mode 100644
+index 0000000..1267d0d
+--- /dev/null
++++ b/BrisaCore/Sources/BrisaCore/Locker.swift
+@@ -0,0 +1,203 @@
++import FileProbe
++import Foundation
++
++/// Something in quarantine: where it was, what was found and what is needed to give it back as it was.
++public struct Kept: Codable, Sendable, Identifiable, Equatable {
++    public let id: UUID
++    public let original: String
++    public let finding: Finding
++    public let date: Date
++    public let bytes: Int64
++    public let folder: Bool
++    /// The permissions it had, to put back.
++    public let mode: Int
++    /// It belongs to the administrator, so it only goes back with the password.
++    public let elevated: Bool
++    /// The site it came from and the program that brought it, when macOS wrote it down.
++    public let origin: [String]
++    public var name: String { (original as NSString).lastPathComponent }
++}
++
++public enum LockerError: Error, Equatable, Sendable {
++    case protected, gone, linked, occupied, noFolder, otherDisk, notAllowed, failed(String)
++    public var text: String {
++        switch self {
++        case .protected: "macOS needs it, so it stays."
++        case .gone: "It is no longer here."
++        case .linked: "Its path has a link, so Brisa does not touch it."
++        case .occupied: "Another item is already in the original place."
++        case .noFolder: "The folder where it was is no longer here."
++        case .otherDisk: "It is on another disk, where there is no quarantine. Move it to the Trash."
++        case .notAllowed: "macOS did not allow it."
++        case .failed(let text): text
++        }
++    }
++}
++
++/// The quarantine: a folder that only the person can open. What comes in loses every permission, so that it can neither run
++/// nor be read, and waits there until the person gives it back or sends it to the Trash. Brisa never erases it.
++public struct Locker: Sendable {
++    public let folder: String
++    public init(_ folder: String) { self.folder = folder }
++
++    public func place(_ kept: Kept) -> String { folder + "/" + kept.id.uuidString + "/item" }
++    private func note(_ id: UUID) -> String { folder + "/" + id.uuidString + "/note.json" }
++
++    /// Newest first. A folder without its note is left alone.
++    public func list() -> [Kept] {
++        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
++        let decoder = JSONDecoder()
++        return names.compactMap { name -> Kept? in
++            guard let id = UUID(uuidString: name), let data = FileManager.default.contents(atPath: note(id)),
++                let kept = try? decoder.decode(Kept.self, from: data), kept.id == id, Scope.valid(kept.original)
++            else { return nil }
++            var info = BrisaStat()
++            return br_info(-1, place(kept), &info) == 0 ? kept : nil
++        }.sorted { $0.date > $1.date }
++    }
++
++    /// Never the system, never Brisa, never a whole folder of the person.
++    public static func allows(_ path: String, home: String, own: String?) -> Bool {
++        guard Scope.valid(path), path != home, path != own, !home.hasPrefix(path + "/") else { return false }
++        let system = ["/System", "/bin", "/sbin", "/usr/bin", "/usr/lib", "/usr/libexec", "/usr/sbin", "/usr/share", "/private/etc", "/etc", "/dev", "/Library/Apple"]
++        if system.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) { return false }
++        let parts = path.split(separator: "/")
++        // `/Applications`, `/Library/LaunchAgents` and their neighbors are places, not things.
++        if parts.count < 2 || ["/Library/LaunchAgents", "/Library/LaunchDaemons", "/Library/PrivilegedHelperTools", "/private/tmp", "/private/var"].contains(path) { return false }
++        let places = ["Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures", "Public", "Applications", "Library/LaunchAgents"]
++        return !places.contains { path == home + "/" + $0 }
++    }
++
++    /// What will be needed later, read before anything moves.
++    public func prepare(_ path: String, _ finding: Finding, origin: [String] = [], date: Date = Date()) throws(LockerError) -> Kept {
++        let parent = br_root((path as NSString).deletingLastPathComponent)
++        guard parent >= 0 else { throw errno == ENOENT ? .gone : errno == EACCES || errno == EPERM ? .notAllowed : .linked }
++        defer { close(parent) }
++        var info = BrisaStat()
++        let name = (path as NSString).lastPathComponent
++        guard br_info(parent, name, &info) == 0 else { throw .gone }
++        guard info.regular != 0 || info.directory != 0 else { throw .linked }
++        var details = stat()
++        guard fstatat(parent, name, &details, AT_SYMLINK_NOFOLLOW) == 0 else { throw .gone }
++        let mine = info.owner == Int64(getuid())
++        return Kept(
++            id: UUID(), original: path, finding: finding, date: date, bytes: info.directory != 0 ? Self.size(path) : info.bytes,
++            folder: info.directory != 0, mode: Int(details.st_mode & 0o7777),
++            elevated: br_writable(parent) == 0 || !mine, origin: origin)
++    }
++
++    private static func size(_ folder: String) -> Int64 {
++        guard let list = FileManager.default.enumerator(atPath: folder) else { return 0 }
++        var sum: Int64 = 0
++        var count = 0
++        while count < 200_000, list.nextObject() != nil {
++            count += 1
++            sum += (list.fileAttributes?[.type] as? FileAttributeType) == .typeRegular ? (list.fileAttributes?[.size] as? NSNumber)?.int64Value ?? 0 : 0
++        }
++        return sum
++    }
++
++    /// The folder of one item, with its note. The note comes first: if something fails in the middle, it is known what was there.
++    public func admit(_ kept: Kept) throws(LockerError) {
++        let fm = FileManager.default
++        do {
++            try fm.createDirectory(atPath: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
++            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
++            try fm.createDirectory(atPath: folder + "/" + kept.id.uuidString, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
++            try JSONEncoder().encode(kept).write(to: URL(fileURLWithPath: note(kept.id)), options: .atomic)
++            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: note(kept.id))
++        } catch { throw .failed("The quarantine could not be opened. " + error.localizedDescription) }
++    }
++
++    /// Takes away the note and the empty folder. Anything still inside keeps both where they are.
++    public func forget(_ kept: Kept) {
++        var info = BrisaStat()
++        guard br_info(-1, place(kept), &info) == ENOENT else { return }
++        unlink(note(kept.id))
++        rmdir(folder + "/" + kept.id.uuidString)
++    }
++
++    /// Moves an item in. For the ones of the administrator there is `script(takes:)`.
++    public func take(_ kept: Kept) throws(LockerError) {
++        try admit(kept)
++        do throws(LockerError) {
++            try Self.move(kept.original, place(kept))
++            guard chmod(place(kept), 0) == 0 else { throw .notAllowed }
++        } catch {
++            forget(kept)
++            throw error
++        }
++    }
++
++    /// Gives it back, as it was. Never on top of something else.
++    public func restore(_ kept: Kept) throws(LockerError) {
++        let place = place(kept)
++        guard chmod(place, mode_t(kept.mode)) == 0 else { throw errno == ENOENT ? .gone : .notAllowed }
++        do throws(LockerError) { try Self.move(place, kept.original) } catch {
++            chmod(place, 0)
++            throw error
++        }
++        forget(kept)
++    }
++
++    /// With its own name and permissions again, still inside, ready to go to the Trash.
++    public func unwrap(_ kept: Kept) -> String? {
++        let place = place(kept)
++        // Of the administrator: the Finder asks for the password, and the name stays.
++        guard chmod(place, mode_t(kept.mode)) == 0 else { return kept.elevated ? place : nil }
++        guard kept.name != "note.json", !kept.name.isEmpty else { return place }
++        let named = (place as NSString).deletingLastPathComponent + "/" + kept.name
++        do throws(LockerError) { try Self.move(place, named) } catch { return place }
++        return named
++    }
++    /// It did not go: closed again.
++    public func wrap(_ kept: Kept) {
++        let place = place(kept)
++        let named = (place as NSString).deletingLastPathComponent + "/" + kept.name
++        if kept.name != "note.json" { try? Self.move(named, place) }
++        chmod(place, 0)
++    }
++
++    private static func move(_ from: String, _ to: String) throws(LockerError) {
++        func open(_ path: String, _ missing: LockerError) throws(LockerError) -> Int32 {
++            let folder = br_root((path as NSString).deletingLastPathComponent)
++            guard folder >= 0 else { throw errno == ENOENT ? missing : errno == EACCES || errno == EPERM ? .notAllowed : .linked }
++            return folder
++        }
++        let source = try open(from, .gone)
++        defer { close(source) }
++        let target = try open(to, .noFolder)
++        defer { close(target) }
++        switch br_rename(source, (from as NSString).lastPathComponent, target, (to as NSString).lastPathComponent) {
++        case 0: return
++        case EEXIST: throw .occupied
++        case ENOENT: throw .gone
++        case EXDEV: throw .otherDisk
++        case EACCES, EPERM: throw .notAllowed
++        case let code: throw .failed(String(cString: strerror(code)))
++        }
++    }
++
++    // MARK: Items of the administrator
++
++    /// One word for the shell, whatever is in the name.
++    static func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
++
++    /// Runs with the password of the administrator. `mv -n` never replaces anything, and the last line proves that it moved.
++    public func script(takes kept: Kept) -> String {
++        let from = Self.quoted(kept.original)
++        let to = Self.quoted(place(kept))
++        var lines = [String]()
++        if kept.original.hasPrefix("/Library/LaunchDaemons/") { lines.append("/bin/launchctl bootout system \(from) 2>/dev/null || true") }
++        lines += ["[ ! -L \(from) ] && [ ! -e \(to) ] || exit 3", "/bin/mv -n \(from) \(to)", "/bin/chmod 000 \(to)", "[ -e \(to) ] && [ ! -e \(from) ]"]
++        return lines.joined(separator: "\n") + "\n"
++    }
++    public func script(restores kept: Kept) -> String {
++        let from = Self.quoted(place(kept))
++        let to = Self.quoted(kept.original)
++        return [
++            "[ ! -L \(from) ] && [ -e \(from) ] && [ ! -e \(to) ] || exit 3", "/bin/chmod \(String(kept.mode, radix: 8)) \(from)", "/bin/mv -n \(from) \(to)",
++            "[ -e \(to) ] && [ ! -e \(from) ]",
++        ].joined(separator: "\n") + "\n"
++    }
++}
 diff --git a/BrisaCore/Sources/BrisaCore/MalwareRules.swift b/BrisaCore/Sources/BrisaCore/MalwareRules.swift
 index 7a82f1c..9f538b7 100644
 --- a/BrisaCore/Sources/BrisaCore/MalwareRules.swift
@@ -5846,215 +6055,6 @@ index 0000000..4708f7c
 +        return a ^ b ^ c ^ d
 +    }
 +}
-diff --git a/BrisaCore/Sources/BrisaCore/Vault.swift b/BrisaCore/Sources/BrisaCore/Vault.swift
-new file mode 100644
-index 0000000..01b1ebb
---- /dev/null
-+++ b/BrisaCore/Sources/BrisaCore/Vault.swift
-@@ -0,0 +1,203 @@
-+import FileProbe
-+import Foundation
-+
-+/// Something in quarantine: where it was, what was found and what is needed to give it back as it was.
-+public struct Kept: Codable, Sendable, Identifiable, Equatable {
-+    public let id: UUID
-+    public let original: String
-+    public let finding: Finding
-+    public let date: Date
-+    public let bytes: Int64
-+    public let folder: Bool
-+    /// The permissions it had, to put back.
-+    public let mode: Int
-+    /// It belongs to the administrator, so it only goes back with the password.
-+    public let elevated: Bool
-+    /// The site it came from and the program that brought it, when macOS wrote it down.
-+    public let origin: [String]
-+    public var name: String { (original as NSString).lastPathComponent }
-+}
-+
-+public enum VaultError: Error, Equatable, Sendable {
-+    case protected, gone, linked, occupied, noFolder, otherDisk, notAllowed, failed(String)
-+    public var text: String {
-+        switch self {
-+        case .protected: "macOS needs it, so it stays."
-+        case .gone: "It is no longer here."
-+        case .linked: "Its path has a link, so Brisa does not touch it."
-+        case .occupied: "Another item is already in the original place."
-+        case .noFolder: "The folder where it was is no longer here."
-+        case .otherDisk: "It is on another disk, where there is no quarantine. Move it to the Trash."
-+        case .notAllowed: "macOS did not allow it."
-+        case .failed(let text): text
-+        }
-+    }
-+}
-+
-+/// The quarantine: a folder that only the person can open. What comes in loses every permission, so that it can neither run
-+/// nor be read, and waits there until the person gives it back or sends it to the Trash. Brisa never erases it.
-+public struct Vault: Sendable {
-+    public let folder: String
-+    public init(_ folder: String) { self.folder = folder }
-+
-+    public func place(_ kept: Kept) -> String { folder + "/" + kept.id.uuidString + "/item" }
-+    private func note(_ id: UUID) -> String { folder + "/" + id.uuidString + "/note.json" }
-+
-+    /// Newest first. A folder without its note is left alone.
-+    public func list() -> [Kept] {
-+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
-+        let decoder = JSONDecoder()
-+        return names.compactMap { name -> Kept? in
-+            guard let id = UUID(uuidString: name), let data = FileManager.default.contents(atPath: note(id)),
-+                let kept = try? decoder.decode(Kept.self, from: data), kept.id == id, Scope.valid(kept.original)
-+            else { return nil }
-+            var info = BrisaStat()
-+            return br_info(-1, place(kept), &info) == 0 ? kept : nil
-+        }.sorted { $0.date > $1.date }
-+    }
-+
-+    /// Never the system, never Brisa, never a whole folder of the person.
-+    public static func allows(_ path: String, home: String, own: String?) -> Bool {
-+        guard Scope.valid(path), path != home, path != own, !home.hasPrefix(path + "/") else { return false }
-+        let system = ["/System", "/bin", "/sbin", "/usr/bin", "/usr/lib", "/usr/libexec", "/usr/sbin", "/usr/share", "/private/etc", "/etc", "/dev", "/Library/Apple"]
-+        if system.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) { return false }
-+        let parts = path.split(separator: "/")
-+        // `/Applications`, `/Library/LaunchAgents` and their neighbors are places, not things.
-+        if parts.count < 2 || ["/Library/LaunchAgents", "/Library/LaunchDaemons", "/Library/PrivilegedHelperTools", "/private/tmp", "/private/var"].contains(path) { return false }
-+        let places = ["Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures", "Public", "Applications", "Library/LaunchAgents"]
-+        return !places.contains { path == home + "/" + $0 }
-+    }
-+
-+    /// What will be needed later, read before anything moves.
-+    public func prepare(_ path: String, _ finding: Finding, origin: [String] = [], date: Date = Date()) throws(VaultError) -> Kept {
-+        let parent = br_root((path as NSString).deletingLastPathComponent)
-+        guard parent >= 0 else { throw errno == ENOENT ? .gone : errno == EACCES || errno == EPERM ? .notAllowed : .linked }
-+        defer { close(parent) }
-+        var info = BrisaStat()
-+        let name = (path as NSString).lastPathComponent
-+        guard br_info(parent, name, &info) == 0 else { throw .gone }
-+        guard info.regular != 0 || info.directory != 0 else { throw .linked }
-+        var details = stat()
-+        guard fstatat(parent, name, &details, AT_SYMLINK_NOFOLLOW) == 0 else { throw .gone }
-+        let mine = info.owner == Int64(getuid())
-+        return Kept(
-+            id: UUID(), original: path, finding: finding, date: date, bytes: info.directory != 0 ? Self.size(path) : info.bytes,
-+            folder: info.directory != 0, mode: Int(details.st_mode & 0o7777),
-+            elevated: br_writable(parent) == 0 || !mine, origin: origin)
-+    }
-+
-+    private static func size(_ folder: String) -> Int64 {
-+        guard let list = FileManager.default.enumerator(atPath: folder) else { return 0 }
-+        var sum: Int64 = 0
-+        var count = 0
-+        while count < 200_000, list.nextObject() != nil {
-+            count += 1
-+            sum += (list.fileAttributes?[.type] as? FileAttributeType) == .typeRegular ? (list.fileAttributes?[.size] as? NSNumber)?.int64Value ?? 0 : 0
-+        }
-+        return sum
-+    }
-+
-+    /// The folder of one item, with its note. The note comes first: if something fails in the middle, it is known what was there.
-+    public func admit(_ kept: Kept) throws(VaultError) {
-+        let fm = FileManager.default
-+        do {
-+            try fm.createDirectory(atPath: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
-+            try fm.createDirectory(atPath: folder + "/" + kept.id.uuidString, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-+            try JSONEncoder().encode(kept).write(to: URL(fileURLWithPath: note(kept.id)), options: .atomic)
-+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: note(kept.id))
-+        } catch { throw .failed("The quarantine could not be opened. " + error.localizedDescription) }
-+    }
-+
-+    /// Takes away the note and the empty folder. Anything still inside keeps both where they are.
-+    public func forget(_ kept: Kept) {
-+        var info = BrisaStat()
-+        guard br_info(-1, place(kept), &info) == ENOENT else { return }
-+        unlink(note(kept.id))
-+        rmdir(folder + "/" + kept.id.uuidString)
-+    }
-+
-+    /// Moves an item in. For the ones of the administrator there is `script(takes:)`.
-+    public func take(_ kept: Kept) throws(VaultError) {
-+        try admit(kept)
-+        do throws(VaultError) {
-+            try Self.move(kept.original, place(kept))
-+            guard chmod(place(kept), 0) == 0 else { throw .notAllowed }
-+        } catch {
-+            forget(kept)
-+            throw error
-+        }
-+    }
-+
-+    /// Gives it back, as it was. Never on top of something else.
-+    public func restore(_ kept: Kept) throws(VaultError) {
-+        let place = place(kept)
-+        guard chmod(place, mode_t(kept.mode)) == 0 else { throw errno == ENOENT ? .gone : .notAllowed }
-+        do throws(VaultError) { try Self.move(place, kept.original) } catch {
-+            chmod(place, 0)
-+            throw error
-+        }
-+        forget(kept)
-+    }
-+
-+    /// With its own name and permissions again, still inside, ready to go to the Trash.
-+    public func unwrap(_ kept: Kept) -> String? {
-+        let place = place(kept)
-+        // Of the administrator: the Finder asks for the password, and the name stays.
-+        guard chmod(place, mode_t(kept.mode)) == 0 else { return kept.elevated ? place : nil }
-+        guard kept.name != "note.json", !kept.name.isEmpty else { return place }
-+        let named = (place as NSString).deletingLastPathComponent + "/" + kept.name
-+        do throws(VaultError) { try Self.move(place, named) } catch { return place }
-+        return named
-+    }
-+    /// It did not go: closed again.
-+    public func wrap(_ kept: Kept) {
-+        let place = place(kept)
-+        let named = (place as NSString).deletingLastPathComponent + "/" + kept.name
-+        if kept.name != "note.json" { try? Self.move(named, place) }
-+        chmod(place, 0)
-+    }
-+
-+    private static func move(_ from: String, _ to: String) throws(VaultError) {
-+        func open(_ path: String, _ missing: VaultError) throws(VaultError) -> Int32 {
-+            let folder = br_root((path as NSString).deletingLastPathComponent)
-+            guard folder >= 0 else { throw errno == ENOENT ? missing : errno == EACCES || errno == EPERM ? .notAllowed : .linked }
-+            return folder
-+        }
-+        let source = try open(from, .gone)
-+        defer { close(source) }
-+        let target = try open(to, .noFolder)
-+        defer { close(target) }
-+        switch br_rename(source, (from as NSString).lastPathComponent, target, (to as NSString).lastPathComponent) {
-+        case 0: return
-+        case EEXIST: throw .occupied
-+        case ENOENT: throw .gone
-+        case EXDEV: throw .otherDisk
-+        case EACCES, EPERM: throw .notAllowed
-+        case let code: throw .failed(String(cString: strerror(code)))
-+        }
-+    }
-+
-+    // MARK: Items of the administrator
-+
-+    /// One word for the shell, whatever is in the name.
-+    static func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
-+
-+    /// Runs with the password of the administrator. `mv -n` never replaces anything, and the last line proves that it moved.
-+    public func script(takes kept: Kept) -> String {
-+        let from = Self.quoted(kept.original)
-+        let to = Self.quoted(place(kept))
-+        var lines = [String]()
-+        if kept.original.hasPrefix("/Library/LaunchDaemons/") { lines.append("/bin/launchctl bootout system \(from) 2>/dev/null || true") }
-+        lines += ["[ ! -L \(from) ] && [ ! -e \(to) ] || exit 3", "/bin/mv -n \(from) \(to)", "/bin/chmod 000 \(to)", "[ -e \(to) ] && [ ! -e \(from) ]"]
-+        return lines.joined(separator: "\n") + "\n"
-+    }
-+    public func script(restores kept: Kept) -> String {
-+        let from = Self.quoted(place(kept))
-+        let to = Self.quoted(kept.original)
-+        return [
-+            "[ ! -L \(from) ] && [ -e \(from) ] && [ ! -e \(to) ] || exit 3", "/bin/chmod \(String(kept.mode, radix: 8)) \(from)", "/bin/mv -n \(from) \(to)",
-+            "[ -e \(to) ] && [ ! -e \(from) ]",
-+        ].joined(separator: "\n") + "\n"
-+    }
-+}
 diff --git a/BrisaCore/Tests/BrisaCoreTests/HabitTests.swift b/BrisaCore/Tests/BrisaCoreTests/HabitTests.swift
 new file mode 100644
 index 0000000..f0b778c
@@ -6167,7 +6167,7 @@ index 0000000..f0b778c
 +}
 diff --git a/BrisaCore/Tests/BrisaCoreTests/ProtectionTests.swift b/BrisaCore/Tests/BrisaCoreTests/ProtectionTests.swift
 new file mode 100644
-index 0000000..422b2b6
+index 0000000..4709261
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/ProtectionTests.swift
 @@ -0,0 +1,327 @@
@@ -6187,30 +6187,30 @@ index 0000000..422b2b6
 +    func testQuarantineTakesTheWayToRunAndGivesEverythingBack() throws {
 +        let f = try Fixture()
 +        defer { f.clean() }
-+        let vault = Vault(f.home + "/quarantine")
++        let locker = Locker(f.home + "/quarantine")
 +        try f.dir("Bad.app/Contents/MacOS")
 +        try f.file("Bad.app/Contents/MacOS/Bad", text: "#!/bin/sh\n")
 +        chmod(f.folder + "/Bad.app/Contents/MacOS/Bad", 0o755)
 +        try f.file("it's “odd” $(x).sh", text: "echo")
 +        for (path, was) in [(f.folder + "/Bad.app", 0o755), (f.folder + "/it's “odd” $(x).sh", 0o640)] {
 +            chmod(path, mode_t(was))
-+            let kept = try vault.prepare(path, finding(path), origin: ["example.com"])
++            let kept = try locker.prepare(path, finding(path), origin: ["example.com"])
 +            XCTAssertFalse(kept.elevated)
-+            try vault.take(kept)
++            try locker.take(kept)
 +            XCTAssertFalse(f.fm.fileExists(atPath: path))
-+            XCTAssertEqual(mode(vault.place(kept)), 0, "Neither runs nor opens")
-+            XCTAssertEqual(mode(vault.folder), 0o700)
-+            XCTAssertEqual(vault.list().map(\.original), [path])
-+            XCTAssertEqual(vault.list().first?.origin, ["example.com"])
++            XCTAssertEqual(mode(locker.place(kept)), 0, "Neither runs nor opens")
++            XCTAssertEqual(mode(locker.folder), 0o700)
++            XCTAssertEqual(locker.list().map(\.original), [path])
++            XCTAssertEqual(locker.list().first?.origin, ["example.com"])
 +            // Something took its place meanwhile. Nothing is replaced.
 +            try "other".write(toFile: path, atomically: true, encoding: .utf8)
-+            XCTAssertThrowsError(try vault.restore(kept)) { XCTAssertEqual($0 as? VaultError, .occupied) }
-+            XCTAssertEqual(mode(vault.place(kept)), 0, "It stays closed")
++            XCTAssertThrowsError(try locker.restore(kept)) { XCTAssertEqual($0 as? LockerError, .occupied) }
++            XCTAssertEqual(mode(locker.place(kept)), 0, "It stays closed")
 +            try f.fm.removeItem(atPath: path)
-+            try vault.restore(kept)
++            try locker.restore(kept)
 +            XCTAssertEqual(mode(path), was)
-+            XCTAssertEqual(vault.list(), [])
-+            XCTAssertEqual(try f.fm.contentsOfDirectory(atPath: vault.folder), [])
++            XCTAssertEqual(locker.list(), [])
++            XCTAssertEqual(try f.fm.contentsOfDirectory(atPath: locker.folder), [])
 +        }
 +        XCTAssertEqual(mode(f.folder + "/Bad.app/Contents/MacOS/Bad"), 0o755, "Inside, everything is as it was")
 +    }
@@ -6218,46 +6218,46 @@ index 0000000..422b2b6
 +    func testQuarantineRefusesWhatItShould() throws {
 +        let f = try Fixture()
 +        defer { f.clean() }
-+        let vault = Vault(f.home + "/quarantine")
++        let locker = Locker(f.home + "/quarantine")
 +        let home = "/Users/me"
 +        for path in ["/System/x", "/usr/bin/true", "/etc/hosts", home, "/Users", "/Applications", home + "/Library", home + "/Downloads", "/Library/LaunchDaemons", "/Applications/Brisa.app", "/a/../b", "relative"] {
-+            XCTAssertFalse(Vault.allows(path, home: home, own: "/Applications/Brisa.app"), path)
++            XCTAssertFalse(Locker.allows(path, home: home, own: "/Applications/Brisa.app"), path)
 +        }
 +        for path in ["/Applications/Bad.app", home + "/Downloads/x", "/Library/LaunchDaemons/x.plist", "/private/tmp/x", home + "/.x"] {
-+            XCTAssertTrue(Vault.allows(path, home: home, own: "/Applications/Brisa.app"), path)
++            XCTAssertTrue(Locker.allows(path, home: home, own: "/Applications/Brisa.app"), path)
 +        }
 +        try f.file("real", text: "x")
 +        try f.fm.createSymbolicLink(atPath: f.folder + "/link", withDestinationPath: f.folder + "/real")
-+        XCTAssertThrowsError(try vault.prepare(f.folder + "/link", finding("x"))) { XCTAssertEqual($0 as? VaultError, .linked) }
-+        XCTAssertThrowsError(try vault.prepare(f.folder + "/missing", finding("x"))) { XCTAssertEqual($0 as? VaultError, .gone) }
++        XCTAssertThrowsError(try locker.prepare(f.folder + "/link", finding("x"))) { XCTAssertEqual($0 as? LockerError, .linked) }
++        XCTAssertThrowsError(try locker.prepare(f.folder + "/missing", finding("x"))) { XCTAssertEqual($0 as? LockerError, .gone) }
 +        // It goes away between the look and the move. No empty folder stays behind.
-+        let kept = try vault.prepare(f.folder + "/real", finding("x"))
++        let kept = try locker.prepare(f.folder + "/real", finding("x"))
 +        try f.fm.removeItem(atPath: f.folder + "/real")
-+        XCTAssertThrowsError(try vault.take(kept)) { XCTAssertEqual($0 as? VaultError, .gone) }
-+        XCTAssertEqual(try f.fm.contentsOfDirectory(atPath: vault.folder), [])
++        XCTAssertThrowsError(try locker.take(kept)) { XCTAssertEqual($0 as? LockerError, .gone) }
++        XCTAssertEqual(try f.fm.contentsOfDirectory(atPath: locker.folder), [])
 +        // Its folder is gone when it wants to come back.
 +        try f.dir("a")
 +        try f.file("a/b", text: "x")
-+        let other = try vault.prepare(f.folder + "/a/b", finding("x"))
-+        try vault.take(other)
++        let other = try locker.prepare(f.folder + "/a/b", finding("x"))
++        try locker.take(other)
 +        try f.fm.removeItem(atPath: f.folder + "/a")
-+        XCTAssertThrowsError(try vault.restore(other)) { XCTAssertEqual($0 as? VaultError, .noFolder) }
-+        XCTAssertEqual(vault.list().count, 1)
++        XCTAssertThrowsError(try locker.restore(other)) { XCTAssertEqual($0 as? LockerError, .noFolder) }
++        XCTAssertEqual(locker.list().count, 1)
 +        // A note that somebody changed is not believed.
-+        try "{}".write(toFile: vault.folder + "/" + other.id.uuidString + "/note.json", atomically: true, encoding: .utf8)
-+        XCTAssertEqual(vault.list(), [])
++        try "{}".write(toFile: locker.folder + "/" + other.id.uuidString + "/note.json", atomically: true, encoding: .utf8)
++        XCTAssertEqual(locker.list(), [])
 +    }
 +
 +    /// The scripts that run with the password of the administrator, tried here with a shell and without it.
 +    func testScriptsOfTheAdministratorMoveOnlyWhatTheySay() throws {
 +        let f = try Fixture()
 +        defer { f.clean() }
-+        let vault = Vault(f.home + "/quarantine")
++        let locker = Locker(f.home + "/quarantine")
 +        let path = f.folder + "/it's; touch oops $(touch oops).plist"
 +        try "x".write(toFile: path, atomically: true, encoding: .utf8)
 +        chmod(path, 0o644)
-+        let kept = try vault.prepare(path, finding(path))
-+        try vault.admit(kept)
++        let kept = try locker.prepare(path, finding(path))
++        try locker.admit(kept)
 +        func run(_ script: String) throws -> Int32 {
 +            let process = Process()
 +            process.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -6267,13 +6267,13 @@ index 0000000..422b2b6
 +            process.waitUntilExit()
 +            return process.terminationStatus
 +        }
-+        XCTAssertEqual(try run(vault.script(takes: kept)), 0)
-+        XCTAssertEqual(mode(vault.place(kept)), 0)
++        XCTAssertEqual(try run(locker.script(takes: kept)), 0)
++        XCTAssertEqual(mode(locker.place(kept)), 0)
 +        XCTAssertFalse(f.fm.fileExists(atPath: path))
 +        try "other".write(toFile: path, atomically: true, encoding: .utf8)
-+        XCTAssertNotEqual(try run(vault.script(restores: kept)), 0, "Never on top of something else")
++        XCTAssertNotEqual(try run(locker.script(restores: kept)), 0, "Never on top of something else")
 +        try f.fm.removeItem(atPath: path)
-+        XCTAssertEqual(try run(vault.script(restores: kept)), 0)
++        XCTAssertEqual(try run(locker.script(restores: kept)), 0)
 +        XCTAssertEqual(mode(path), 0o644)
 +        XCTAssertFalse(f.fm.fileExists(atPath: f.folder + "/oops"))
 +        if let folder = ProcessInfo.processInfo.environment["BRISA_SCRIPTS"] {
@@ -6281,7 +6281,7 @@ index 0000000..422b2b6
 +            let daemon = Kept(
 +                id: UUID(), original: "/Library/LaunchDaemons/org.brisa.test.plist", finding: finding("x"), date: Date(), bytes: 1, folder: false, mode: 0o644,
 +                elevated: true, origin: [])
-+            let real = Vault(folder + "/quarantine")
++            let real = Locker(folder + "/quarantine")
 +            try real.admit(daemon)
 +            try real.script(takes: daemon).write(toFile: folder + "/take.sh", atomically: true, encoding: .utf8)
 +            try real.script(restores: daemon).write(toFile: folder + "/restore.sh", atomically: true, encoding: .utf8)
@@ -6631,7 +6631,7 @@ index 0000000..b95e170
 +    }
 +}
 diff --git a/BrisaTests/SecurityTests.swift b/BrisaTests/SecurityTests.swift
-index 2015270..337a290 100644
+index 2015270..c2894fc 100644
 --- a/BrisaTests/SecurityTests.swift
 +++ b/BrisaTests/SecurityTests.swift
 @@ -1,4 +1,343 @@
@@ -6797,9 +6797,9 @@ index 2015270..337a290 100644
 +        XCTAssertEqual(guardian.findings, [])
 +        let kept = try XCTUnwrap(guardian.kept.first)
 +        XCTAssertEqual(kept.original, app)
-+        let vault = Vault(f.home + "/Library/Application Support/Brisa/Security/Quarantine")
-+        XCTAssertEqual(mode(vault.place(kept)), 0)
-+        XCTAssertThrowsError(try Process.run(URL(fileURLWithPath: vault.place(kept) + "/Contents/MacOS/Waiting"), arguments: ["1"]))
++        let locker = Locker(f.home + "/Library/Application Support/Brisa/Security/Quarantine")
++        XCTAssertEqual(mode(locker.place(kept)), 0)
++        XCTAssertThrowsError(try Process.run(URL(fileURLWithPath: locker.place(kept) + "/Contents/MacOS/Waiting"), arguments: ["1"]))
 +        // It was a mistake: it comes back, and is not said again while it stays the same.
 +        guardian.restore([kept])
 +        try await wait { !guardian.moving }
@@ -7006,3 +7006,169 @@ index b8330a7..b7a9303 100644
          XCTAssertEqual(guardian.last?.found, 0, "What was solved is no longer said")
      }
  
+diff --git a/BrisaUITests/SecurityFlowTests.swift b/BrisaUITests/SecurityFlowTests.swift
+index 2df8a6c..a31f8e0 100644
+--- a/BrisaUITests/SecurityFlowTests.swift
++++ b/BrisaUITests/SecurityFlowTests.swift
+@@ -2,41 +2,148 @@ import XCTest
+ 
+ @MainActor
+ final class SecurityFlowTests: FlowCase {
+-    /// The harmless file that every scanner recognizes, inside an app made for the test.
++    // In parts, so that this source is not taken for what it writes. None of these files is ever run.
++    private static let eicar = ["X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-", "STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"].joined()
++    private static let thief = [
++        "#!/bin/bash\nexit 0\nPASS=$(osa", "script -e 'dis", "play dialog \"System\" default answer \"\" with hid", "den answer')\n",
++        "ds", "cl . auth", "only \"$USER\" \"$PASS\"\ncp ~/Library/Keychains/lo", "gin.keychain", "-db /tmp/x\n",
++    ].joined()
++
++    /// An app with the harmless file that every scanner recognizes, and items that open alone, one of each level.
++    private func furnish(_ home: URL, threats: Bool) throws {
++        let agents = home.appendingPathComponent("Library/LaunchAgents")
++        try fm.createDirectory(at: agents, withIntermediateDirectories: true)
++        func agent(_ label: String, _ words: [String]) throws {
++            try PropertyListSerialization.data(fromPropertyList: ["Label": label, "ProgramArguments": words] as [String: Any], format: .xml, options: 0)
++                .write(to: agents.appendingPathComponent(label + ".plist"))
++        }
++        try agent("org.example.updater", ["/usr/bin/true"])
++        guard threats else { return }
++        let hidden = home.appendingPathComponent("Library/.cache-data")
++        try fm.createDirectory(at: hidden, withIntermediateDirectories: true)
++        try Data(Self.thief.utf8).write(to: hidden.appendingPathComponent("update"))
++        try agent("com.apple.update.helper", ["/bin/bash", hidden.path + "/update"])
++        try agent("org.example.sync", ["/bin/sh", home.path + "/Library/.sync/run.sh"])
++        try fm.createDirectory(at: home.appendingPathComponent("Library/.sync"), withIntermediateDirectories: true)
++        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: home.appendingPathComponent("Library/.sync/run.sh"))
++        try agent("com.example.old-printer", ["/Applications/Old Printer.app/Contents/MacOS/Helper"])
++        try Data("127.0.0.1 localhost\n203.0.113.7 www.paypal.com\n".utf8).write(to: home.appendingPathComponent("hosts"))
++    }
++
++    private func pane(_ brisa: XCUIApplication, _ name: String) {
++        let button = brisa.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
++        XCTAssertTrue(button.waitForExistence(timeout: 5), name)
++        button.click()
++        sleep(1)
++    }
++    private func text(_ element: XCUIElement) -> String { (element.value as? String) ?? element.label }
++
++    /// A scan, the quarantine, the way back, the history and the smallest window.
+     func testMalwareScanFindsTheTestFile() throws {
+         let home = try temporaryHome()
+         try seed(home)
++        try furnish(home, threats: false)
+         let app = home.appendingPathComponent("Downloads/Strange.app/Contents/MacOS")
+         try fm.createDirectory(at: app, withIntermediateDirectories: true)
+-        // In two parts, so that this source is not taken for the file.
+-        let sample = ["X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-", "STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"].joined()
+-        try Data(sample.utf8).write(to: app.appendingPathComponent("Strange"))
+-        let agents = home.appendingPathComponent("Library/LaunchAgents")
+-        try fm.createDirectory(at: agents, withIntermediateDirectories: true)
+-        let agent = ["Label": "org.example.updater", "ProgramArguments": ["/usr/bin/true"]] as [String: Any]
+-        try PropertyListSerialization.data(fromPropertyList: agent, format: .xml, options: 0)
+-            .write(to: agents.appendingPathComponent("org.example.updater.plist"))
++        try Data(Self.eicar.utf8).write(to: app.appendingPathComponent("Strange"))
+         let brisa = launch(home)
+         brisa.buttons["nav-shield"].click()
+         XCTAssertTrue(brisa.buttons["scan-malware-quick"].waitForExistence(timeout: 5))
+-        sleep(2)
++        sleep(3)
++        XCTAssertEqual(text(brisa.staticTexts["live-state"]), "On")
+         capture(brisa, "60-security")
+         brisa.buttons["scan-malware-quick"].click()
+         XCTAssertTrue(brisa.buttons["security-done"].waitForExistence(timeout: 60))
+         sleep(2)
+         capture(brisa, "61-security-found")
+-        let title = brisa.staticTexts["security-title"]
+-        XCTAssertEqual((title.value as? String) ?? title.label, "1 threat found")
++        XCTAssertEqual(text(brisa.staticTexts["security-title"]), "1 threat found")
++        // The threat is already open. The Trash asks first, and Cancel changes nothing.
+         brisa.buttons["Move EICAR test file to Trash"].click()
+         XCTAssertTrue(brisa.buttons["Cancel"].firstMatch.waitForExistence(timeout: 5))
+         capture(brisa, "62-security-trash")
+         brisa.typeKey(.escape, modifierFlags: [])
+         sleep(1)
+         XCTAssertTrue(fm.fileExists(atPath: app.path + "/Strange"))
+-        brisa.buttons["security-done"].click()
++        // To the quarantine and back, and there again.
++        brisa.buttons["Put EICAR test file in quarantine"].click()
++        XCTAssertTrue(brisa.buttons["security-undo"].waitForExistence(timeout: 10))
++        XCTAssertFalse(fm.fileExists(atPath: app.path + "/Strange"))
+         sleep(1)
++        capture(brisa, "63-security-quarantined")
++        brisa.buttons["security-undo"].click()
++        let back = NSPredicate { _, _ in FileManager.default.fileExists(atPath: app.path + "/Strange") }
++        wait(for: [XCTNSPredicateExpectation(predicate: back, object: nil)], timeout: 10)
++        brisa.buttons["security-done"].click()
++        brisa.buttons["scan-malware-quick"].click()
++        XCTAssertTrue(brisa.buttons["security-done"].waitForExistence(timeout: 60))
++        brisa.buttons["Put EICAR test file in quarantine"].click()
++        XCTAssertTrue(brisa.buttons["security-undo"].waitForExistence(timeout: 10))
++        brisa.buttons["security-done"].click()
++        pane(brisa, "Quarantine")
++        XCTAssertTrue(brisa.buttons["Give Strange.app back"].exists)
++        capture(brisa, "64-security-quarantine")
++        pane(brisa, "History")
++        XCTAssertTrue(brisa.buttons["history-clear"].exists)
++        capture(brisa, "65-security-history")
+         shrink(brisa)
++        capture(brisa, "84-security-small-history")
++        pane(brisa, "Quarantine")
++        // Mine after all: it goes back, and is trusted.
++        brisa.buttons["Give Strange.app back"].click()
++        XCTAssertTrue(brisa.buttons["Stop trusting EICAR test file"].waitForExistence(timeout: 10))
++        XCTAssertTrue(fm.fileExists(atPath: app.path + "/Strange"))
++        capture(brisa, "84-security-small-quarantine")
++        pane(brisa, "Protection")
+         capture(brisa, "84-security-small")
+         brisa.terminate()
+     }
++
++    /// Something bad arrives while the person looks at another screen.
++    func testLiveProtectionShowsWhatArrived() throws {
++        let home = try temporaryHome()
++        try fm.createDirectory(at: home.appendingPathComponent("Downloads"), withIntermediateDirectories: true)
++        let brisa = launch(home)
++        sleep(3)
++        try Data("nothing here".utf8).write(to: home.appendingPathComponent("Downloads/Invoice.txt"))
++        let bad = home.appendingPathComponent("Downloads/Install Player.command")
++        try Data(Self.thief.utf8).write(to: bad)
++        brisa.buttons["nav-shield"].click()
++        let waiting = brisa.descendants(matching: .any)["security-waiting"].firstMatch
++        XCTAssertTrue(waiting.waitForExistence(timeout: 45))
++        XCTAssertTrue(fm.fileExists(atPath: bad.path), "Nothing moves by itself")
++        sleep(2)
++        capture(brisa, "66-security-arrived")
++        shrink(brisa)
++        capture(brisa, "84-security-small-arrived")
++        brisa.buttons["Trust Password stealer"].click()
++        XCTAssertTrue(waiting.waitForNonExistence(timeout: 10))
++        brisa.buttons["live-switch"].click()
++        sleep(1)
++        XCTAssertEqual(text(brisa.staticTexts["live-state"]), "Off")
++        capture(brisa, "67-security-live-off")
++        brisa.terminate()
++    }
++
++    /// One of each level among what opens alone.
++    func testAuditExplainsWhatOpensAlone() throws {
++        let home = try temporaryHome()
++        try furnish(home, threats: true)
++        let brisa = launch(home)
++        brisa.buttons["nav-shield"].click()
++        pane(brisa, "Opens alone")
++        XCTAssertTrue(brisa.staticTexts["startup-title"].waitForExistence(timeout: 20))
++        sleep(1)
++        XCTAssertEqual(text(brisa.staticTexts["startup-title"]), "3 things to look at")
++        capture(brisa, "68-security-alone")
++        for name in ["Sites sent to another place", "com.example.old-printer"] {
++            let row = brisa.buttons["case-" + name]
++            XCTAssertTrue(row.exists, name)
++            row.click()
++            sleep(1)
++            capture(brisa, "69-security-" + (name.hasPrefix("Sites") ? "suspicious" : "notice"))
++        }
++        shrink(brisa)
++        capture(brisa, "84-security-small-alone")
++        brisa.terminate()
++    }
+ }
