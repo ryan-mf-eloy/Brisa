@@ -124,6 +124,20 @@ final class TalkTests: XCTestCase {
         XCTAssertEqual(talk.provider, .openai)
     }
 
+    /// As when the key is taken out with Keychain Access. The other company does not receive the question by surprise.
+    func testAMissingKeyDoesNotSendTheQuestionToSomebodyElse() async throws {
+        let desk = Desk()
+        let talk = await connected(nil, desk)
+        _ = vault.write("Claude", nil)
+        try await ask(talk, "Hot?")
+        XCTAssertNil(talk.provider)
+        XCTAssertTrue(talk.silent)
+        XCTAssertEqual(talk.draft, "Hot?")
+        XCTAssertTrue(talk.problem?.contains("no longer in the Keychain") == true, talk.problem ?? "")
+        let last = await desk.last
+        XCTAssertNil(last, "Nothing was asked")
+    }
+
     // MARK: History
 
     func testAConversationComesBackWithItsActions() async throws {

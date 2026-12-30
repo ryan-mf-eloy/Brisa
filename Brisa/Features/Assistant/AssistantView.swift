@@ -2,14 +2,6 @@ import BrisaCore
 import SwiftUI
 
 extension Topic {
-    var title: String {
-        switch self {
-        case .slow: "Slow Mac"
-        case .heat: "Heat"
-        case .cleanup: "Cleanup"
-        case .network: "Connection"
-        }
-    }
     var symbol: String {
         switch self {
         case .slow: "cpu"

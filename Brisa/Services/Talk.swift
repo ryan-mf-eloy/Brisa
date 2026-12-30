@@ -249,8 +249,8 @@ struct Vault: Sendable {
     }
 
     /// Takes the key out of the Keychain, or leaves the plan alone. When it was answering, another one that is ready takes
-    /// its place.
-    func forget(_ item: ChatProvider) {
+    /// its place, but only after a click of the person: a question never goes to a company that was not expected.
+    func forget(_ item: ChatProvider, next: Bool = true) {
         if item.usesKey {
             _ = vault.write(item.rawValue, nil)
             store?.removeObject(forKey: "chatKey-" + item.rawValue)
@@ -262,7 +262,7 @@ struct Vault: Sendable {
         guard provider == item else { return }
         provider = nil
         store?.removeObject(forKey: Setup.provider)
-        if let other = ChatProvider.allCases.first(where: ready.contains) { use(other) }
+        if next, let other = ChatProvider.allCases.first(where: ready.contains) { use(other) }
     }
 
     // MARK: Models
@@ -399,7 +399,7 @@ struct Vault: Sendable {
         let author = ChatAuthor(provider, model: model?.id ?? "", name: model?.short(provider) ?? "")
         guard provider == .plan else {
             guard let key = vault.read(provider.rawValue) else {
-                forget(provider)
+                forget(provider, next: false)
                 throw Chat.Failure("The key is no longer in the Keychain. Add it again in Connections.")
             }
             guard let model else { throw Chat.Failure("The models of \(provider.rawValue) did not arrive. Check the internet and try again.") }
