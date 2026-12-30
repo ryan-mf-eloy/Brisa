@@ -4102,10 +4102,10 @@ index 4be3fd4..ab1772e 100644
 +    }
 +}
 diff --git a/BrisaUITests/FindFlowTests.swift b/BrisaUITests/FindFlowTests.swift
-index e44f4cc..70b351f 100644
+index e44f4cc..054937d 100644
 --- a/BrisaUITests/FindFlowTests.swift
 +++ b/BrisaUITests/FindFlowTests.swift
-@@ -1,4 +1,209 @@
+@@ -1,4 +1,210 @@
  import XCTest
  
 +/// Search by name in Cleanup, as a person uses it, on files made for the test.
@@ -4201,6 +4201,7 @@ index e44f4cc..70b351f 100644
 +        sleep(1)
 +        screen("94-search-size-menu")
 +        app.menuItems["Over 10 MB"].click()
++        XCTAssertTrue(app.menuButtons["Size"].firstMatch.wait(for: \.value, toEqual: "Over 10 MB", timeout: 5))
 +        XCTAssertTrue(found(app, "org.example.editor").waitForNonExistence(timeout: 10))
 +        XCTAssertTrue(found(app, "Editor.app").waitForExistence(timeout: 10), "Apps are measured before the filter decides")
 +        XCTAssertTrue(found(app, "Editor projects").waitForExistence(timeout: 10))
