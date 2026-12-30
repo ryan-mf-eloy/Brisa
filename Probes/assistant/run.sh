@@ -11,5 +11,5 @@ json.dump({'auth_mode':'chatgpt','OPENAI_API_KEY':None,'tokens':{'id_token':jwt,
 P
 codex login status
 export TEST_RUNNER_CODEX_HOME="$CODEX_HOME" TEST_RUNNER_BRISA_CODEX="$(which codex)"
-tests BrisaTests/TalkTests BrisaTests/ServiceTests BrisaTests/MacIntegrationTests/testAssistantReadsWithoutAddressesOrNames BrisaUITests/AssistantFlowTests
+tests BrisaTests/TalkTests BrisaTests/ServiceTests/testOneClickWritesAndTakesOut BrisaTests/ServiceTests/testChatKeepsTheKeyApartAndSendsTheReadings BrisaUITests/AssistantFlowTests
 grep -E "Models of Codex|Codex said" out/tests.log

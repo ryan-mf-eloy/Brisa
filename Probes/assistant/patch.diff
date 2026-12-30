@@ -95,7 +95,7 @@ index edf9e63..3aa504e 100644
          .onAppear { take() }
          .onChange(of: router.finding) { _, _ in take() }
 diff --git a/Brisa/Features/Assistant/AssistantView.swift b/Brisa/Features/Assistant/AssistantView.swift
-index 9ad4a38..3f582f4 100644
+index 9ad4a38..45e4425 100644
 --- a/Brisa/Features/Assistant/AssistantView.swift
 +++ b/Brisa/Features/Assistant/AssistantView.swift
 @@ -47,205 +47,195 @@ struct AskButton: View {
@@ -134,7 +134,7 @@ index 9ad4a38..3f582f4 100644
 -            case .connect: ConnectView()
 +            case .chat:
 +                HStack(alignment: .top, spacing: 20) {
-+                    if hasHistory && showsHistory { HistoryView().frame(width: 224).transition(.opacity) }
++                    if hasHistory && showsHistory { HistoryView().frame(width: 236).transition(.opacity) }
 +                    ChatView()
 +                }.animation(still ? nil : Motion.flow, value: hasHistory && showsHistory)
 +            case .connections: ConnectionsView()
@@ -450,7 +450,7 @@ index 9ad4a38..3f582f4 100644
  }
  
 diff --git a/Brisa/Features/Assistant/ChatView.swift b/Brisa/Features/Assistant/ChatView.swift
-index b50c43f..262fbd0 100644
+index b50c43f..013fec1 100644
 --- a/Brisa/Features/Assistant/ChatView.swift
 +++ b/Brisa/Features/Assistant/ChatView.swift
 @@ -1,7 +1,8 @@
@@ -488,7 +488,7 @@ index b50c43f..262fbd0 100644
 -        return Briefing.readings(
 -            ReadingKind.allCases.filter(talk.subjects.contains).map { (subject: $0, lines: reader.lines($0)) },
 -            home: NSHomeDirectory(), user: NSUserName())
-+            blocker: blocker, health: health, alerts: alerts)
++            blocker: blocker, health: { health.summary }, alerts: { alerts.notes })
      }
  
      var body: some View {
@@ -730,7 +730,7 @@ index b50c43f..262fbd0 100644
      // MARK: Field
  
      private var field: some View {
-@@ -210,49 +288,28 @@ struct ChatView: View {
+@@ -210,49 +288,33 @@ struct ChatView: View {
                          // The system draws its own placeholder too dark for this background.
                          if talk.draft.isEmpty { Text("Ask about this Mac").secondaryText(15).accessibilityHidden(true) }
                      }.padding(.vertical, 8)
@@ -789,10 +789,15 @@ index b50c43f..262fbd0 100644
 +                .foregroundStyle(Ink.background).frame(width: 34, height: 34).background(Ink.pink, in: Circle())
 +        }.buttonStyle(.plain).disabled(!talk.busy && talk.draft.isEmpty).opacity(talk.busy || !talk.draft.isEmpty ? 1 : 0.4)
 +            .accessibilityLabel(talk.busy ? "Stop" : "Send").accessibilityIdentifier("chat-send")
++    }
++
++    private var after: String {
++        if talk.silent { return "The text is copied, and leaves only when you paste it." }
++        return talk.history.keeps ? "The conversation itself is kept only on this Mac." : "The conversation is not kept."
      }
  
      /// Everything the provider receives besides the words of the person, exactly as it goes.
-@@ -264,20 +321,24 @@ struct ChatView: View {
+@@ -264,19 +326,21 @@ struct ChatView: View {
                      let on = talk.subjects.contains(subject)
                      Button {
                          if on { talk.subjects.remove(subject) } else { talk.subjects.insert(subject) }
@@ -815,15 +820,11 @@ index b50c43f..262fbd0 100644
 +                    .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("briefing")
              }.frame(height: 220)
 -            Text("File names, addresses and your name never go. The conversation ends when you quit Brisa.").secondaryText(12)
--                .fixedSize(horizontal: false, vertical: true)
-+            Text(
-+                "File names, addresses and your name never go. "
-+                    + (talk.history.keeps ? "The conversation itself is kept only on this Mac." : "The conversation is not kept.")
-+            ).secondaryText(12).fixedSize(horizontal: false, vertical: true)
++            Text("File names, addresses and your name never go. " + after).secondaryText(12)
+                 .fixedSize(horizontal: false, vertical: true)
          }.padding(18).frame(width: 420).foregroundStyle(Ink.text).background(Ink.panel)
      }
- }
-@@ -288,6 +349,7 @@ extension ChatAction {
+@@ -288,6 +352,7 @@ extension ChatAction {
          case .processes: "See processes"
          case .stop(let name): "Quit \(name)…"
          case .temperature: "See temperature"
@@ -831,7 +832,7 @@ index b50c43f..262fbd0 100644
          case .storage: "See storage"
          case .cleanup: "Find what can go"
          case .network: "See the network"
-@@ -301,6 +363,7 @@ extension ChatAction {
+@@ -301,6 +366,7 @@ extension ChatAction {
          case .processes: "cpu"
          case .stop: "xmark.circle"
          case .temperature: "thermometer.medium"
@@ -839,7 +840,7 @@ index b50c43f..262fbd0 100644
          case .storage: "internaldrive"
          case .cleanup: "trash"
          case .network: "network"
-@@ -310,114 +373,3 @@ extension ChatAction {
+@@ -310,114 +376,3 @@ extension ChatAction {
          }
      }
  }
@@ -955,10 +956,10 @@ index b50c43f..262fbd0 100644
 -    }
 -}
 diff --git a/Brisa/Features/Assistant/ConnectView.swift b/Brisa/Features/Assistant/ConnectView.swift
-index d4d699b..0057019 100644
+index d4d699b..e0b38b1 100644
 --- a/Brisa/Features/Assistant/ConnectView.swift
 +++ b/Brisa/Features/Assistant/ConnectView.swift
-@@ -1,65 +1,155 @@
+@@ -1,65 +1,158 @@
  import BrisaCore
  import SwiftUI
  
@@ -982,7 +983,7 @@ index d4d699b..0057019 100644
 +                Text(status).font(Face.text(12)).foregroundStyle(tint).lineLimit(2).fixedSize(horizontal: false, vertical: true)
 +            }.frame(maxWidth: .infinity, alignment: .leading)
 +            gives().opacity(present ? 1 : 0.5).frame(width: 158, alignment: .leading)
-+            HStack(spacing: 0) { actions() }.frame(minWidth: 112, alignment: .trailing)
++            HStack(spacing: 0) { actions() }.frame(width: 188, alignment: .trailing)
 +        }.frame(minHeight: 54)
 +    }
 +}
@@ -1090,9 +1091,12 @@ index d4d699b..0057019 100644
 +    private var form: some View {
 +        VStack(alignment: .leading, spacing: 10) {
 +            HStack(spacing: 10) {
-+                SecureField("Paste the key", text: $key).textFieldStyle(.plain).font(Face.text(14)).padding(.horizontal, 14)
-+                    .frame(height: 38).background(Ink.background, in: Capsule()).onSubmit { connect() }
-+                    .accessibilityIdentifier("chat-key-field")
++                SecureField("", text: $key, prompt: Text(verbatim: "")).textFieldStyle(.plain).font(Face.text(14))
++                    .background(alignment: .leading) {
++                        // The system draws its own placeholder too dark for this background.
++                        if key.isEmpty { Text("Paste the key").secondaryText(14).accessibilityHidden(true) }
++                    }.padding(.horizontal, 14).frame(height: 38).background(Ink.background, in: Capsule())
++                    .onSubmit { connect() }.accessibilityLabel("Key of " + item.rawValue).accessibilityIdentifier("chat-key-field")
 +                Button(talk.connecting == item ? "Trying…" : "Connect") { connect() }.buttonStyle(ActionStyle(primary: true))
 +                    .disabled(key.isEmpty || talk.connecting != nil).accessibilityIdentifier("chat-key-connect")
 +                if let page = item.keyPage {
@@ -1162,7 +1166,7 @@ index d4d699b..0057019 100644
          switch link.state {
          case .on: return "Disconnect"
          case .moved: return "Connect again"
-@@ -67,40 +157,12 @@ struct ConnectView: View {
+@@ -67,40 +160,12 @@ struct ConnectView: View {
          }
      }
  
@@ -1206,10 +1210,10 @@ index d4d699b..0057019 100644
 -    }
  }
 diff --git a/Brisa/Features/Assistant/ConnectionsView.swift b/Brisa/Features/Assistant/ConnectionsView.swift
-index e73a2a8..5034591 100644
+index e73a2a8..af90b6e 100644
 --- a/Brisa/Features/Assistant/ConnectionsView.swift
 +++ b/Brisa/Features/Assistant/ConnectionsView.swift
-@@ -1,2 +1,111 @@
+@@ -1,2 +1,113 @@
  import BrisaCore
  import SwiftUI
 +
@@ -1265,10 +1269,12 @@ index e73a2a8..5034591 100644
 +                Text("Who answers in the chat, and which apps can ask Brisa how this Mac is.").secondaryText(14)
 +            }
 +            Spacer(minLength: 0)
-+            if talk.scripted { Chip("Test data", symbol: "testtube.2", tint: Ink.gold) }
-+            if talk.answers {
-+                Button("Go to the chat") { router.assistantPane = .chat }.buttonStyle(ActionStyle(primary: true))
-+                    .accessibilityIdentifier("go-chat")
++            HStack(spacing: 10) {
++                if talk.scripted { Chip("Test data", symbol: "testtube.2", tint: Ink.gold) }
++                if talk.answers {
++                    Button("Go to the chat") { router.assistantPane = .chat }.buttonStyle(ActionStyle(primary: true))
++                        .accessibilityIdentifier("go-chat")
++                }
 +            }
 +        }
 +    }
@@ -1322,7 +1328,7 @@ index e73a2a8..5034591 100644
 +    }
 +}
 diff --git a/Brisa/Features/Assistant/HistoryView.swift b/Brisa/Features/Assistant/HistoryView.swift
-index e73a2a8..2c56083 100644
+index e73a2a8..6f3b78a 100644
 --- a/Brisa/Features/Assistant/HistoryView.swift
 +++ b/Brisa/Features/Assistant/HistoryView.swift
 @@ -1,2 +1,182 @@
@@ -1482,7 +1488,7 @@ index e73a2a8..2c56083 100644
 +            Task { await talk.open(line.id) }
 +        } label: {
 +            VStack(alignment: .leading, spacing: 6) {
-+                Text(line.title).font(Face.text(13, .medium)).lineLimit(1).padding(.trailing, 18)
++                Text(line.title).font(Face.text(13, .medium)).lineLimit(1)
 +                HStack(spacing: 4) {
 +                    ForEach(line.authors) { AssistantLogo(assistant: $0.assistant, size: 18) }
 +                    Text(moment).secondaryText(11).padding(.leading, line.authors.isEmpty ? 0 : 3)
@@ -1492,13 +1498,13 @@ index e73a2a8..2c56083 100644
 +        }.buttonStyle(.plain).accessibilityLabel(line.title)
 +            .accessibilityValue((line.authors.map(\.rawValue) + [moment]).joined(separator: ", "))
 +            .accessibilityAddTraits(talk.current.id == line.id ? .isSelected : []).accessibilityIdentifier("conversation")
-+            .overlay(alignment: .topTrailing) { more }.contextMenu { choices }.onHover { hovering = $0 }
++            .overlay(alignment: .bottomTrailing) { more }.contextMenu { choices }.onHover { hovering = $0 }
 +    }
 +
 +    private var more: some View {
 +        Menu { choices } label: {
 +            Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.muted)
-+                .frame(width: 26, height: 30).contentShape(Rectangle())
++                .frame(width: 32, height: 34).contentShape(Rectangle())
 +        }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize().opacity(hovering ? 1 : 0)
 +            .accessibilityLabel("Options of “\(line.title)”").accessibilityIdentifier("conversation-options")
 +    }
@@ -1509,15 +1515,15 @@ index e73a2a8..2c56083 100644
 +    }
 +}
 diff --git a/Brisa/Services/Assistant.swift b/Brisa/Services/Assistant.swift
-index 14cdd12..06c42b1 100644
+index 14cdd12..8192c85 100644
 --- a/Brisa/Services/Assistant.swift
 +++ b/Brisa/Services/Assistant.swift
 @@ -27,6 +27,20 @@ enum Machine {
      var guardian: Guardian?
      var speed: SpeedTest?
      var blocker: Blocker?
-+    var health: Health?
-+    var alerts: Alerts?
++    var health: @MainActor () -> [String] = { [] }
++    var alerts: @MainActor () -> [AlertNote] = { [] }
 +
 +    /// All the readings the person lets go, as the assistant receives them.
 +    func text(_ subjects: Set<ReadingKind>) -> String {
@@ -1537,7 +1543,7 @@ index 14cdd12..06c42b1 100644
          case .load: return load
          case .processes: return processes(byCPU: true, limit: 8) + processes(byCPU: false, limit: 8)
          case .temperature: return temperature
-+        case .health: return health?.summary ?? []
++        case .health: return health()
          case .storage:
              guard let disk = monitor.disk else { return [] }
              var lines = ["\(Fmt.bytes(disk.free)) free of \(Fmt.bytes(disk.total)) on the startup disk"]
@@ -1545,24 +1551,25 @@ index 14cdd12..06c42b1 100644
          case .cleanup: return cleanup
          case .network: return connection
          case .security: return guardian?.summary ?? []
-+        case .alerts: return Briefing.alerts(alerts?.notes ?? [])
++        case .alerts: return Briefing.alerts(alerts())
          }
      }
  
-@@ -174,8 +190,11 @@ enum BridgeHost {
+@@ -174,8 +190,12 @@ enum BridgeHost {
          let heat = HeatMonitor()
          let network = NetworkMonitor()
          let guardian = Guardian()
 +        let health = Health()
-+        // Alerts only read what Brisa left on this Mac. They do not start here, because this one may not warn anybody.
++        // Only what Brisa left on this Mac. The alerts do not start here, because this one may not warn anybody.
++        let alerts = Alerts()
          let reader = Reader(
 -            monitor: monitor, heat: heat, network: network, guardian: guardian, speed: SpeedTest(), blocker: Blocker())
 +            monitor: monitor, heat: heat, network: network, guardian: guardian, speed: SpeedTest(), blocker: Blocker(),
-+            health: health, alerts: Alerts())
++            health: { health.summary }, alerts: { alerts.notes })
          // CPU and traffic are differences between two readings.
          @Sendable func fresh(processes: Bool = false) async {
              for pass in 0..<2 {
-@@ -186,8 +205,11 @@ enum BridgeHost {
+@@ -186,8 +206,11 @@ enum BridgeHost {
          }
          @Sendable func text(_ subjects: [ReadingKind]) async -> String {
              await MainActor.run {
@@ -1576,7 +1583,7 @@ index 14cdd12..06c42b1 100644
              }
          }
          let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1"
-@@ -219,6 +241,17 @@ enum BridgeHost {
+@@ -219,6 +242,17 @@ enum BridgeHost {
                      await heat.update()
                      return await text([.temperature])
                  },
@@ -1594,7 +1601,7 @@ index 14cdd12..06c42b1 100644
                  .init(
                      "network", title: "Network",
                      about: "How this Mac is connected, the Wi-Fi signal and whether a VPN is on. Without addresses."
-@@ -235,6 +268,10 @@ enum BridgeHost {
+@@ -235,6 +269,10 @@ enum BridgeHost {
                      await guardian.readShields()
                      return await text([.security])
                  },
@@ -1746,7 +1753,7 @@ index 886f173..c2978cb 100644
 +    }
 +}
 diff --git a/Brisa/Services/Talk.swift b/Brisa/Services/Talk.swift
-index 68afc07..c1d86bb 100644
+index 68afc07..277aaed 100644
 --- a/Brisa/Services/Talk.swift
 +++ b/Brisa/Services/Talk.swift
 @@ -48,20 +48,26 @@ struct Vault: Sendable {
@@ -1802,7 +1809,7 @@ index 68afc07..c1d86bb 100644
 -    private var work: Task<Void, Never>?
 +    private let tool: String?
      private var login: Task<Void, Never>?
-+    /// Settings that this version of Codex does not know, so that it is not asked twice.
++    /// Settings that this version of Codex does not understand, so that they are not sent twice.
 +    private var strange = Set<String>()
  
 -    init(vault: Vault? = nil, store: UserDefaults? = nil, transport: Transport? = nil) {
@@ -2039,7 +2046,7 @@ index 68afc07..c1d86bb 100644
      }
  
      // MARK: Conversation
-@@ -238,71 +326,185 @@ struct Vault: Sendable {
+@@ -238,71 +326,188 @@ struct Vault: Sendable {
          let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
          guard !text.isEmpty, !busy, let provider else { return }
          guard ready.contains(provider) else {
@@ -2086,13 +2093,9 @@ index 68afc07..c1d86bb 100644
 +                words = explain(error, provider)
              }
 +            finish(id, problem: words)
-         }
-     }
- 
--    private func answer(_ provider: ChatProvider, _ instructions: String, _ messages: [ChatMessage]) async throws -> String {
--        if scripted {
--            try? await Task.sleep(for: .seconds(1))
--            return "This answer was written for a test. A real one comes from your own account, with the readings of this moment.\n[[processes]]\n[[cleanup]]\n[[speed]]"
++        }
++    }
++
 +    /// The conversation may have been left, renamed or deleted while the answer was on its way.
 +    private func finish(_ id: UUID, problem words: String?) {
 +        works[id] = nil
@@ -2105,8 +2108,12 @@ index 68afc07..c1d86bb 100644
 +        problem = words
 +        giveBack()
 +        if current.messages.isEmpty { history.delete(id) } else { history.save(current) }
-+    }
-+
+     }
+ 
+-    private func answer(_ provider: ChatProvider, _ instructions: String, _ messages: [ChatMessage]) async throws -> String {
+-        if scripted {
+-            try? await Task.sleep(for: .seconds(1))
+-            return "This answer was written for a test. A real one comes from your own account, with the readings of this moment.\n[[processes]]\n[[cleanup]]\n[[speed]]"
 +    /// A question without an answer goes back to the field, so that nothing has to be typed again.
 +    private func giveBack() {
 +        if let question = current.takeBack(), draft.isEmpty { draft = question }
@@ -2126,7 +2133,7 @@ index 68afc07..c1d86bb 100644
 +            models[provider] = nil
 +            Task { await loadModels(provider) }
 +            return model(provider).map { Chat.Failure.missing($0.name).text } ?? failure.text
-+        }
+         }
 +    }
 +
 +    private func answer(
@@ -2168,16 +2175,15 @@ index 68afc07..c1d86bb 100644
 +                codex, Chat.codexArguments(model: model?.id, effort: effort(provider), without: strange),
 +                input: Chat.transcript(instructions, messages), folder: folder, environment: Self.surroundings(codex))
 +            try Task.checkCancellation()
-+            // It stops at once, before asking anybody. What this version does not know is left out, one at a time.
-+            if result.status != 0, let name = Chat.codexUnknown(result.error), strange.insert(name).inserted { continue }
++            // It stops at once, before asking anybody. What this version does not understand is left out.
++            if result.status != 0, let names = Chat.codexStrange(result.error, without: strange) {
++                strange.formUnion(names)
++                continue
++            }
 +            return (try Chat.codexAnswer(result.out, errors: result.error), author)
 +        }
-     }
- 
--    func stop() { work?.cancel() }
--    func clear() {
--        work?.cancel()
--        messages = []
++    }
++
 +    func stop() { works[current.id]?.cancel() }
 +
 +    // MARK: Other conversations
@@ -2196,8 +2202,12 @@ index 68afc07..c1d86bb 100644
 +        guard let found else { return }
 +        show(found)
 +        if waiting[id] == nil { giveBack() }
-+    }
-+
+     }
+ 
+-    func stop() { work?.cancel() }
+-    func clear() {
+-        work?.cancel()
+-        messages = []
 +    private func show(_ item: Conversation) {
 +        drafts[current.id] = draft
 +        current = item
@@ -2329,7 +2339,7 @@ index e172afe..0a6e58a 100644
      static func redact(_ line: String, home: String, user: String) -> String {
          var line = line.replacingOccurrences(of: "\n", with: " ")
 diff --git a/BrisaCore/Sources/BrisaCore/Chat.swift b/BrisaCore/Sources/BrisaCore/Chat.swift
-index fa69de9..7c0d3cc 100644
+index fa69de9..ecb1865 100644
 --- a/BrisaCore/Sources/BrisaCore/Chat.swift
 +++ b/BrisaCore/Sources/BrisaCore/Chat.swift
 @@ -1,26 +1,13 @@
@@ -2624,7 +2634,7 @@ index fa69de9..7c0d3cc 100644
      /// Answers come with marks of Markdown. The ones for whole lines become plain text, and bold and italics stay.
      public static func readable(_ answer: String) -> String {
          var lines = [String]()
-@@ -288,12 +386,57 @@ public enum Chat {
+@@ -288,12 +386,61 @@ public enum Chat {
  
      public static let codexPlaces = ["/opt/homebrew/bin/codex", "/usr/local/bin/codex", ".local/bin/codex", ".codex/bin/codex"]
  
@@ -2673,20 +2683,31 @@ index fa69de9..7c0d3cc 100644
 +        return list + ["-"]
 +    }
 +
-+    /// Codex stops before asking when it does not know a setting. What only makes the question shorter may be left out.
-+    /// What keeps it from acting may not.
-+    public static func codexUnknown(_ errors: String) -> String? {
-+        guard let start = errors.range(of: "unknown configuration field `"),
-+            let end = errors[start.upperBound...].firstIndex(of: "`")
-+        else { return nil }
-+        let name = String(errors[start.upperBound..<end])
-+        return codexExtras.contains { $0.key == name } ? name : nil
++    /// Codex stops before asking when it does not understand a setting, and each version knows others. What only makes the
++    /// question shorter may be left out. What keeps it from acting may not.
++    public static func codexStrange(_ errors: String, without: Set<String> = []) -> Set<String>? {
++        if let start = errors.range(of: "unknown configuration field `"), let end = errors[start.upperBound...].firstIndex(of: "`") {
++            let name = String(errors[start.upperBound..<end])
++            return codexExtras.contains { $0.key == name } && !without.contains(name) ? [name] : nil
++        }
++        guard errors.contains("Error loading config") else { return nil }
++        // Older versions keep a list of roles in this place, and do not say its name.
++        if !without.contains("agents.enabled") { return ["agents.enabled"] }
++        let all = Set(codexExtras.map(\.key))
++        return all.isSubset(of: without) ? nil : all
 +    }
 +
      /// Codex takes one text, so the conversation goes inside it.
      public static func transcript(_ instructions: String, _ messages: [ChatMessage]) -> String {
          instructions + "\n\nConversation so far. Write only the next answer.\n\n"
-@@ -320,6 +463,15 @@ public enum Chat {
+@@ -316,10 +463,21 @@ public enum Chat {
+             }
+         }
+         if let text, !text.isEmpty { return text }
+-        if errors.contains("Not logged in") || problem?.contains("401") == true {
++        // The sign-in also ends by itself after some time without use.
++        let ended = ["401", "token could not be refreshed", "sign in again"].contains { problem?.contains($0) == true }
++        if ended || errors.contains("Not logged in") {
              throw Failure.signedOut
          }
          problem = problem ?? errors.split(separator: "\n").last { $0.hasPrefix("Error: ") }.map { String($0.dropFirst(7)) }
@@ -2907,10 +2928,10 @@ index 0000000..d305d5b
 +}
 diff --git a/BrisaCore/Tests/BrisaCoreTests/ConversationTests.swift b/BrisaCore/Tests/BrisaCoreTests/ConversationTests.swift
 new file mode 100644
-index 0000000..9809df4
+index 0000000..6ac2fae
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/ConversationTests.swift
-@@ -0,0 +1,271 @@
+@@ -0,0 +1,283 @@
 +import XCTest
 +
 +@testable import BrisaCore
@@ -3138,6 +3159,11 @@ index 0000000..9809df4
 +        ] {
 +            XCTAssertThrowsError(try Chat.codexAnswer(text)) { XCTAssertEqual(($0 as? Chat.Failure)?.cause, .model) }
 +        }
++        // Read on a Mac with a sign-in that had ended.
++        let ended = "Your access token could not be refreshed. Please log out and sign in again."
++        XCTAssertThrowsError(try Chat.codexAnswer("{\"type\":\"turn.failed\",\"error\":{\"message\":\"\(ended)\"}}")) {
++            XCTAssertEqual(($0 as? Chat.Failure)?.cause, .signedOut)
++        }
 +        XCTAssertThrowsError(try Chat.codexAnswer(#"{"type":"turn.failed","error":{"message":"You’ve hit your usage limit."}}"#)) {
 +            XCTAssertEqual(($0 as? Chat.Failure)?.text, "Codex stopped. You’ve hit your usage limit.")
 +        }
@@ -3152,11 +3178,18 @@ index 0000000..9809df4
 +        XCTAssertTrue(chosen.contains("model_reasoning_effort=\"high\""))
 +        // As version 0.180 refuses a setting that it does not know.
 +        let refusal = "Error: unknown configuration field `features.apps` for -c/--config. Use a dedicated flag or set the key in config.toml."
-+        XCTAssertEqual(Chat.codexUnknown(refusal), "features.apps")
++        XCTAssertEqual(Chat.codexStrange(refusal), ["features.apps"])
++        XCTAssertNil(Chat.codexStrange(refusal, without: ["features.apps"]), "Never the same one twice")
 +        XCTAssertFalse(Chat.codexArguments(without: ["features.apps"]).contains("features.apps=false"))
-+        XCTAssertNil(Chat.codexUnknown(refusal.replacingOccurrences(of: "features.apps", with: "features.shell_tool")))
-+        XCTAssertTrue(Chat.codexArguments(without: ["features.shell_tool"]).contains("features.shell_tool=false"), "It never gets a shell")
-+        XCTAssertNil(Chat.codexUnknown("Error: other"))
++        XCTAssertNil(Chat.codexStrange(refusal.replacingOccurrences(of: "features.apps", with: "features.shell_tool")))
++        // As version 0.125 does it.
++        let older = "Error loading config.toml: invalid type: boolean `false`, expected struct AgentRoleToml"
++        XCTAssertEqual(Chat.codexStrange(older), ["agents.enabled"])
++        let bare = Set(Chat.codexExtras.map(\.key))
++        XCTAssertEqual(Chat.codexStrange(older, without: ["agents.enabled"]), bare)
++        XCTAssertNil(Chat.codexStrange(older, without: bare))
++        XCTAssertTrue(Chat.codexArguments(without: bare.union(["features.shell_tool"])).contains("features.shell_tool=false"), "It never gets a shell")
++        XCTAssertNil(Chat.codexStrange("Error: other"))
 +    }
 +
 +    // MARK: Readings
@@ -3267,10 +3300,10 @@ index b8330a7..020dfe8 100644
  
      /// The choice of what goes belongs to the conversation, not to the screen.
 diff --git a/BrisaTests/TalkTests.swift b/BrisaTests/TalkTests.swift
-index d325a7e..52fbc9f 100644
+index d325a7e..d4a332a 100644
 --- a/BrisaTests/TalkTests.swift
 +++ b/BrisaTests/TalkTests.swift
-@@ -1,4 +1,384 @@
+@@ -1,4 +1,393 @@
 +import BrisaCore
  import XCTest
  
@@ -3281,12 +3314,15 @@ index d325a7e..52fbc9f 100644
 +    private var folder = URL(fileURLWithPath: "/")
 +    private var suite = ""
 +    private var store = UserDefaults.standard
++    /// The same Keychain for every opening of the app in one test.
++    private var vault = Vault.memory()
 +
 +    override func setUp() async throws {
 +        folder = FileManager.default.temporaryDirectory.appendingPathComponent("Brisa-" + UUID().uuidString)
 +        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
 +        suite = "org.brisa.test." + UUID().uuidString
 +        store = try XCTUnwrap(UserDefaults(suiteName: suite))
++        vault = .memory()
 +    }
 +    override func tearDown() async throws {
 +        store.removePersistentDomain(forName: suite)
@@ -3301,7 +3337,7 @@ index d325a7e..52fbc9f 100644
 +
 +    /// OpenAI and Claude, with two models each. The answer says who was asked.
 +    private func talk(_ history: Conversations? = nil, _ desk: Desk = Desk()) -> Talk {
-+        Talk(vault: .memory(), store: store, history: history ?? self.history()) { try await desk.answer($0) }
++        Talk(vault: vault, store: store, history: history ?? self.history()) { try await desk.answer($0) }
 +    }
 +    private func connected(_ history: Conversations? = nil, _ desk: Desk = Desk()) async -> Talk {
 +        let talk = talk(history, desk)
@@ -3415,12 +3451,14 @@ index d325a7e..52fbc9f 100644
 +        await later.open(try XCTUnwrap(later.history.list.first).id)
 +        XCTAssertEqual(later.messages.map(\.text), ["Hot?", "From claude-opus-9"])
 +        XCTAssertEqual(later.messages.last?.actions, [.health])
-+        // It goes on where it stopped, in the same file.
-+        _ = await later.connect(.openai, key: "k")
++        // It goes on where it stopped, in the same file, with the key that was kept.
++        later.use(.openai)
 +        try await ask(later, "And now?")
 +        later.history.settle()
 +        XCTAssertEqual(files().count, 1)
-+        XCTAssertEqual(ConversationStore(place).all().list.first?.messages.count, 4)
++        let whole = try XCTUnwrap(ConversationStore(place).all().list.first)
++        XCTAssertEqual(whole.messages.map(\.text), ["Hot?", "From claude-opus-9", "And now?", "From gpt-9"])
++        XCTAssertEqual(whole.authors, [.claude, .openai])
 +    }
 +
 +    func testSearchRenameAndDelete() async throws {
@@ -3597,18 +3635,22 @@ index d325a7e..52fbc9f 100644
 +        talk.ask("Hot?") { "" }
 +        for _ in 0..<2400 where talk.busy { try await Task.sleep(for: .milliseconds(50)) }
 +        print("Codex said:", talk.problem ?? talk.messages.last?.text ?? "nothing")
++        XCTAssertEqual(talk.problem, Chat.Failure.signedOut.text, "The account of this test does not exist")
++        XCTAssertFalse(talk.signedIn)
 +        XCTAssertFalse(talk.problem?.contains("argument") == true || talk.problem?.contains("configuration") == true, talk.problem ?? "")
 +    }
 +
 +    // MARK: Privacy
 +
 +    func testReadingsBringAlertsWithoutNames() {
-+        let alerts = Alerts()
-+        alerts.raise(.threat, .urgent, "“invoice.pdf” is dangerous", "It is in /Users/someone/Downloads")
-+        let reader = Reader(monitor: Monitor(), heat: HeatMonitor(), network: NetworkMonitor(), health: Health(), alerts: alerts)
++        let note = AlertNote(kind: .threat, level: .urgent, title: "“invoice.pdf” is dangerous", text: "It is in /Users/someone/Downloads")
++        let reader = Reader(
++            monitor: Monitor(), heat: HeatMonitor(), network: NetworkMonitor(), health: { ["Battery: 91% of its first capacity"] },
++            alerts: { [note] })
 +        let text = reader.text([.alerts])
 +        XCTAssertTrue(text.contains("threat, urgent: … is dangerous"), text)
 +        XCTAssertFalse(text.contains("invoice"))
++        XCTAssertTrue(reader.text([.health]).contains("- Battery: 91%"))
 +        XCTAssertFalse(text.contains("/Users/"))
 +        XCTAssertFalse(reader.text([.machine]).contains("## Alerts"), "What the person leaves out stays out")
 +    }
@@ -3657,10 +3699,10 @@ index d325a7e..52fbc9f 100644
 +    }
 +}
 diff --git a/BrisaUITests/AssistantFlowTests.swift b/BrisaUITests/AssistantFlowTests.swift
-index 72b7dfb..0b9a41c 100644
+index 72b7dfb..473faf3 100644
 --- a/BrisaUITests/AssistantFlowTests.swift
 +++ b/BrisaUITests/AssistantFlowTests.swift
-@@ -2,84 +2,214 @@ import XCTest
+@@ -2,84 +2,211 @@ import XCTest
  
  @MainActor
  final class AssistantFlowTests: FlowCase {
@@ -3668,10 +3710,6 @@ index 72b7dfb..0b9a41c 100644
 +    private func any(_ app: XCUIApplication, _ name: String) -> XCUIElement {
 +        app.windows.firstMatch.descendants(matching: .any)[name].firstMatch
 +    }
-+    private func texts(_ app: XCUIApplication, _ words: String) -> XCUIElement {
-+        app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", words, words)).firstMatch
-+    }
-+
 +    /// Old conversations, written as Brisa writes them, in the disposable home.
 +    private func remember(_ home: URL) throws -> URL {
 +        let folder = home.appendingPathComponent("Library/Application Support/org.brisa.app/Conversations")
@@ -3794,8 +3832,9 @@ index 72b7dfb..0b9a41c 100644
 +        XCTAssertEqual(try fm.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".json") }.count, 5)
 +        app = launch(home, chat: true)
 +        app.buttons["nav-sparkles"].click()
-+        let kept = app.buttons["What is slowing down my Mac?"].firstMatch
-+        XCTAssertTrue(app.buttons.matching(identifier: "conversation").firstMatch.waitForExistence(timeout: 5))
++        // The welcome has a button with the same words.
++        let kept = app.buttons.matching(identifier: "conversation").matching(NSPredicate(format: "label == 'What is slowing down my Mac?'")).firstMatch
++        XCTAssertTrue(kept.waitForExistence(timeout: 5))
 +        XCTAssertEqual(app.buttons.matching(identifier: "conversation").count, 5)
 +        sleep(1)
 +        kept.click()
