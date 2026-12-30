@@ -1,0 +1,19 @@
+name: Probe block
+# Temporary, for the work in progress.
+on: { push: { branches: [claude/friendly-hawking-en6a9e], paths: ['Probes/block/**'] } }
+permissions: { contents: read }
+concurrency: { group: 'probe-block', cancel-in-progress: true }
+jobs:
+  probe:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          echo "PROBE BEGINS"; mkdir -p out
+          if [ -s Probes/block/patch.diff ]; then git apply --whitespace=nowarn Probes/block/patch.diff; fi
+          . Probes/lib.sh; set +e; . Probes/block/run.sh; r=$?
+          echo "PROBE ENDS $r"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: probe, path: out }

@@ -1,0 +1,2097 @@
+diff --git a/Brisa/App/Engine.swift b/Brisa/App/Engine.swift
+index 74eee08..b6a8f4e 100644
+--- a/Brisa/App/Engine.swift
++++ b/Brisa/App/Engine.swift
+@@ -44,7 +44,7 @@ enum MenuValue: String, CaseIterable, Identifiable {
+     let talk = Talk()
+     let links = Links()
+     let alerts = Alerts()
+-    let health = Health()
++    let health: Health
+     let sentinel = Sentinel()
+     let seeker = Seeker()
+ 
+@@ -66,6 +66,9 @@ enum MenuValue: String, CaseIterable, Identifiable {
+             plan: test.map {
+                 BlockPlan(hosts: $0 + "/hosts", rules: $0 + "/rules", daemon: $0 + "/daemon.plist", live: false)
+             } ?? .system)
++        health = Health(file: test.map { URL(fileURLWithPath: $0 + "/health.json") } ?? Health.place)
++        health.sensor = { [heat] in heat.reading?.typical(.battery) }
++        health.alert = { [alerts] in alerts.raise($0, $1, $2, $3) }
+         monitor.visible = false
+     }
+ 
+diff --git a/Brisa/Features/Dashboard/Dashboard.swift b/Brisa/Features/Dashboard/Dashboard.swift
+index 8dae050..87de760 100644
+--- a/Brisa/Features/Dashboard/Dashboard.swift
++++ b/Brisa/Features/Dashboard/Dashboard.swift
+@@ -7,6 +7,7 @@ struct Dashboard: View {
+     @Environment(Router.self) private var router
+     @Environment(HeatMonitor.self) private var heat
+     @Environment(Permissions.self) private var permissions
++    @Environment(Health.self) private var health
+     @AppStorage(Preference.fahrenheit) private var fahrenheit = false
+     @AppStorage(Permissions.quiet) private var quiet = false
+     @State private var pulse = 0
+@@ -46,7 +47,39 @@ struct Dashboard: View {
+                     }
+                 }.buttonStyle(ActionStyle(quiet: true)).accessibilityIdentifier("missing-permissions")
+             }
++            if health.reading?.sample == true {
++                Chip("Test data", symbol: "testtube.2", tint: Ink.gold).accessibilityIdentifier("test-data")
++            }
++            condition
+             temperature
++        }.task { await health.refresh() }
++    }
++
++    /// The first of these that is true: a part that needs attention, how much the battery still holds, or the life left in
++    /// the disk of a Mac without one. Nothing when the parts say nothing.
++    private var vital: String? {
++        if let worst = health.worst, worst > .good {
++            // A disk may take the files with it, so it speaks before the battery.
++            if health.drives.contains(where: { $0.judgement.verdict == worst }) {
++                return worst == .act ? "A disk needs attention" : "Keep an eye on a disk"
++            }
++            return worst == .act ? "Battery needs service" : "Worn battery"
++        }
++        if let capacity = health.battery?.capacity { return "Battery health \(capacity)%" }
++        return health.drives.lazy.compactMap(\.life).first.map { "Disk life \($0)%" }
++    }
++
++    @ViewBuilder private var condition: some View {
++        if let vital {
++            Button {
++                router.go(.health)
++            } label: {
++                HStack(spacing: 6) {
++                    Image(systemName: "heart").foregroundStyle(health.worst?.color ?? Ink.muted)
++                    Text(vital).monospacedDigit()
++                }
++            }.buttonStyle(ActionStyle(quiet: true)).padding(.trailing, warmth == nil ? -10 : -6)
++                .accessibilityLabel("Health, " + vital).accessibilityIdentifier("overview-health")
+         }
+     }
+ 
+diff --git a/Brisa/Features/Health/HealthCards.swift b/Brisa/Features/Health/HealthCards.swift
+index e73a2a8..402e0d9 100644
+--- a/Brisa/Features/Health/HealthCards.swift
++++ b/Brisa/Features/Health/HealthCards.swift
+@@ -1,2 +1,167 @@
+ import BrisaCore
+ import SwiftUI
++
++extension Verdict {
++    var color: Color {
++        switch self {
++        case .good: Ink.mint
++        case .watch: Ink.gold
++        case .act: Ink.coral
++        }
++    }
++    var symbol: String {
++        switch self {
++        case .good: "checkmark.circle.fill"
++        case .watch: "eye.fill"
++        case .act: "exclamationmark.triangle.fill"
++        }
++    }
++    /// Color is never the only sign.
++    var name: String {
++        switch self {
++        case .good: "Good"
++        case .watch: "Keep an eye on it"
++        case .act: "Act now"
++        }
++    }
++}
++
++enum When {
++    static func minutes(_ value: Int) -> String {
++        value < 60 ? "\(value) min" : "\(value / 60) h" + (value % 60 == 0 ? "" : " \(value % 60) min")
++    }
++    static func month(_ date: Date) -> String {
++        date.formatted(Date.FormatStyle(locale: Fmt.locale).month(.abbreviated).year())
++    }
++}
++
++/// One physical disk: what it is, how much of its life is left and what it counts about itself.
++struct DriveCard: View {
++    let drive: Drive
++    let log: HealthLog
++    /// Alone in its line.
++    let wide: Bool
++    @AppStorage(Preference.fahrenheit) private var fahrenheit = false
++
++    var body: some View {
++        let judgement = drive.judgement
++        VStack(alignment: .leading, spacing: 16) {
++            header(judgement)
++            if let life = drive.life { scale(life) }
++            advice(judgement)
++            if drive.speaks { terms }
++        }
++        .padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).card()
++        .accessibilityElement(children: .contain).accessibilityIdentifier("drive-" + drive.id)
++    }
++
++    private func header(_ judgement: Judgement) -> some View {
++        HStack(alignment: .top, spacing: 14) {
++            TileIcon(symbol: drive.inside ? "internaldrive" : "externaldrive", size: 42).foregroundStyle(Ink.mint)
++            VStack(alignment: .leading, spacing: 3) {
++                Text(drive.volumes.isEmpty ? drive.model : drive.volumes.joined(separator: ", ")).sectionTitle()
++                    .accessibilityAddTraits(.isHeader)
++                Text([drive.kind.name, Fmt.bytes(drive.size), drive.place].joined(separator: " · ")).secondaryText(12)
++                if !drive.volumes.isEmpty { Text(drive.model).secondaryText(12) }
++            }.truncationMode(.tail).help(drive.model)
++            Spacer(minLength: 8)
++            if let life = drive.life {
++                VStack(alignment: .trailing, spacing: 0) {
++                    RollingFigure(Fmt.percent(Double(life)), size: 30)
++                    Text("life left").secondaryText(11)
++                }.accessibilityElement(children: .combine).fixedSize()
++            } else {
++                Text(judgement.verdict?.name ?? "Not reported").font(Face.text(13, .bold))
++                    .foregroundStyle(judgement.verdict?.color ?? Ink.muted).fixedSize().frame(height: 22)
++            }
++        }.lineLimit(1)
++    }
++
++    /// One dot is two percent, or one in a wide card. The faint ones were still there when the record began.
++    private func scale(_ life: Int) -> some View {
++        let first = log.life(drive.key)?.first
++        return VStack(alignment: .leading, spacing: 7) {
++            DotScale(
++                value: Double(life) / 100, peak: first.map { Double($0.value) / 100 }, count: wide ? 100 : 50,
++                color: life <= 100 - Drive.late ? Ink.gold : Ink.mint)
++            if let first, first.value != life {
++                Text("\(first.value)% in " + When.month(first.date)).secondaryText(11).monospacedDigit()
++            }
++        }
++    }
++
++    private func advice(_ judgement: Judgement) -> some View {
++        HStack(alignment: .firstTextBaseline, spacing: 8) {
++            Image(systemName: judgement.verdict?.symbol ?? "info.circle").font(.system(size: 13, weight: .semibold))
++                .foregroundStyle(judgement.verdict?.color ?? Ink.muted).frame(width: 18)
++            VStack(alignment: .leading, spacing: 3) {
++                Text(judgement.reason).font(Face.text(13, .medium))
++                if let step = judgement.step { Text(step).secondaryText(13) }
++                if judgement.step != nil, judgement.verdict != nil {
++                    Button("Backup settings") { CarePane.backup.open() }.buttonStyle(LinkStyle()).padding(.top, 2)
++                        .help("Open Time Machine in System Settings")
++                }
++            }.fixedSize(horizontal: false, vertical: true)
++        }.accessibilityElement(children: .contain)
++    }
++
++    private var terms: some View {
++        LazyVGrid(
++            columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .topLeading), count: wide ? 6 : 3),
++            alignment: .leading, spacing: 14
++        ) {
++            Term(
++                name: "Written", value: drive.written.map(Fmt.bytes), note: log.pace(drive.key).map { Fmt.bytes($0) + " a day" },
++                about: "Everything written to the disk since it was new. Writing is what wears an SSD out. Reading does not. By day, it is the average of the last month in the record of Brisa.")
++            Term(
++                name: "Temperature", value: drive.celsius.map { Fmt.temperature($0, fahrenheit: fahrenheit) },
++                about: "Measured by the disk itself. Most are made to work up to \(Fmt.temperature(70, fahrenheit: fahrenheit)), and slow down by themselves before that.")
++            Term(
++                name: "Hours on", value: drive.hours.map(Fmt.count),
++                about: "Time the disk was working. The disks of Apple rest between one use and the next, so they count much less than the hours of the Mac.")
++            Term(
++                name: "Spare", value: drive.spare.map { Fmt.percent(Double($0)) },
++                about: "Extra blocks that take the place of the ones that wear out. It starts at 100%"
++                    + (drive.floor.map { ", and the maker asks for attention below \($0)%." } ?? "."))
++            Term(
++                name: "Errors", value: drive.errors.map(Fmt.count),
++                about: "Times that the disk could not give back what was stored, not even after correcting it. It should be zero.")
++            Term(
++                name: "Power cuts", value: drive.cuts.map(Fmt.count),
++                about: "Times that the disk lost power without a warning, as when a battery ends or a cable comes out. macOS calls them unsafe shutdowns. Some are normal.")
++        }
++    }
++}
++
++/// A value with its name, which opens what it means. The explanation stays out of the way until someone asks.
++private struct Term: View {
++    let name: String
++    let value: String?
++    var note: String?
++    let about: String
++    @State private var open = false
++    @State private var hovering = false
++
++    var body: some View {
++        Button {
++            open.toggle()
++        } label: {
++            VStack(alignment: .leading, spacing: 3) {
++                HStack(spacing: 4) {
++                    Text(name).secondaryText(12)
++                    Image(systemName: "info.circle").font(.system(size: 10)).foregroundStyle(Ink.muted)
++                        .opacity(hovering || open ? 1 : 0.35)
++                }
++                if let value { Figure(value, size: 18) } else { Text("Not reported").secondaryText(13).frame(height: 22) }
++                if let note { Text(note).secondaryText(11).monospacedDigit() }
++            }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
++        }
++        .buttonStyle(.plain).onHover { hovering = $0 }.help(about)
++        .accessibilityLabel(name).accessibilityValue([value ?? "Not reported", note].compactMap { $0 }.joined(separator: ", "))
++        .accessibilityHint(about)
++        .popover(isPresented: $open, arrowEdge: .bottom) {
++            Text(about).secondaryText().lineSpacing(2).fixedSize(horizontal: false, vertical: true)
++                .frame(width: 270, alignment: .leading).padding(16).background(Ink.panel)
++        }
++    }
++}
+diff --git a/Brisa/Features/Health/HealthView.swift b/Brisa/Features/Health/HealthView.swift
+index 3ddd4d3..8d0175d 100644
+--- a/Brisa/Features/Health/HealthView.swift
++++ b/Brisa/Features/Health/HealthView.swift
+@@ -1,13 +1,264 @@
++import AppKit
+ import BrisaCore
+ import SwiftUI
+ 
+-/// The battery and the disks.
++/// The battery and the disks: how much of each is left, and what macOS or the part itself says about it.
+ struct HealthView: View {
+     @Environment(Health.self) private var health
++    @Environment(Monitor.self) private var monitor
++
++    var body: some View {
++        VStack(alignment: .leading, spacing: 0) {
++            PageHeader(title: "Health") {
++                if health.reading?.sample == true {
++                    Chip("Test data", symbol: "testtube.2", tint: Ink.gold).accessibilityIdentifier("test-data")
++                }
++                if let checked = health.checked {
++                    Text("Read at " + Fmt.time(checked)).secondaryText(12).monospacedDigit()
++                }
++                InfoTip(
++                    "Brisa asks macOS, only to read, when this screen opens and a few times a day. What a part does not report is not guessed. Once a day the capacity and the wear go to a small record on this Mac, to show how they change."
++                )
++            }
++            if let reading = health.reading {
++                GeometryReader { geo in
++                    ScrollView {
++                        content(reading, geo.size)
++                    }.scrollBounceBehavior(.basedOnSize)
++                }
++            } else {
++                ProgressView("Reading the battery and the disks…").controlSize(.small)
++                    .frame(maxWidth: .infinity, maxHeight: .infinity)
++            }
++        }
++        .padding(.horizontal, 32).padding(.bottom, 28)
++        .task(id: monitor.visible) {
++            if monitor.visible { await health.watch() }
++        }
++    }
++
++    private func content(_ reading: HealthReading, _ size: CGSize) -> some View {
++        VStack(alignment: .leading, spacing: 24) {
++            if let battery = reading.battery {
++                // An ordinary laptop, with one disk and its past, fits in the first window without scrolling.
++                let least: CGFloat = battery.judgement.step == nil ? 250 : 296
++                let gauge = min(400, max(least, size.height * 0.48))
++                BatteryHero(battery: battery, size: CGSize(width: size.width, height: gauge))
++                    .frame(height: gauge).padding(.top, 14)
++            } else {
++                noBattery.padding(.top, 18)
++            }
++            cards(reading)
++        }
++    }
++
++    /// What cannot wait comes first. Disks that say a lot stay together, and so do the ones that say little, because each
++    /// line is as tall as its tallest card.
++    private func ordered(_ drives: [Drive]) -> [Drive] {
++        func urgent(_ group: [Drive]) -> [Drive] {
++            group.filter { $0.judgement.verdict == .act } + group.filter { $0.judgement.verdict != .act }
++        }
++        let (long, short) = (urgent(drives.filter(\.speaks)), urgent(drives.filter { !$0.speaks }))
++        return short.first?.judgement.verdict == .act && long.first?.judgement.verdict != .act ? short + long : long + short
++    }
++
++    private var noBattery: some View {
++        HStack(spacing: 22) {
++            WindRest(symbol: "powerplug", tint: Ink.muted).frame(width: 170, height: 84)
++            VStack(alignment: .leading, spacing: 5) {
++                Text("No battery").font(Face.display(21))
++                Text("This Mac runs on wall power.").secondaryText(14)
++            }.accessibilityElement(children: .combine).accessibilityIdentifier("no-battery")
++        }.entrance(1)
++    }
++
++    /// Two by two, in rows of the same height. One alone takes the whole line.
++    private func cards(_ reading: HealthReading) -> some View {
++        let points = reading.battery == nil ? nil : health.log.capacity
++        let drives = ordered(reading.drives)
++        let count = drives.count + (points == nil ? 0 : 1)
++        return VStack(spacing: 16) {
++            ForEach(Array(stride(from: 0, to: count, by: 2)), id: \.self) { row in
++                HStack(spacing: 16) {
++                    ForEach(row..<min(row + 2, count), id: \.self) { index in
++                        Group {
++                            if index < drives.count {
++                                DriveCard(drive: drives[index], log: health.log, wide: row + 1 == count)
++                            } else if let points {
++                                CapacityCard(points: points)
++                            }
++                        }.entrance(index + 2)
++                    }
++                }.fixedSize(horizontal: false, vertical: true)
++            }
++            if reading.drives.isEmpty {
++                Note("macOS did not list any disk.", symbol: "internaldrive").padding(20).card()
++            }
++        }
++    }
++}
++
++/// Panes of System Settings where the next step is.
++enum CarePane: String {
++    case battery = "com.apple.Battery-Settings.extension"
++    case backup = "com.apple.Time-Machine-Settings.extension"
++    func open() {
++        if let url = URL(string: "x-apple.systempreferences:" + rawValue) { NSWorkspace.shared.open(url) }
++    }
++}
++
++// MARK: Battery
++
++/// What is left of the battery, large, and the three numbers behind it as wind.
++private struct BatteryHero: View {
++    let battery: Battery
++    let size: CGSize
++    /// The gold of the battery, quieter. A see-through one would show where the pieces of the line overlap.
++    private static let quiet = Color(hex: 0x9A8459)
++    @AppStorage(Preference.fahrenheit) private var fahrenheit = false
++
++    var body: some View {
++        let large = size.height > 330
++        ZStack(alignment: .topLeading) {
++            WindGauge(tracks: tracks, lead: 226) { charge }
++            VStack(alignment: .leading, spacing: 0) {
++                RollingFigure(battery.capacity.map { Fmt.percent(Double($0)) } ?? "—", size: large ? 66 : 54)
++                    .accessibilityIdentifier("battery-capacity")
++                HStack(spacing: 2) {
++                    Text(caption).secondaryText(15).lineLimit(1)
++                    InfoTip(about)
++                }.padding(.leading, 2)
++                condition.padding(.top, large ? 14 : 8)
++                if let step = battery.judgement.step {
++                    // The condition above already says that it needs service.
++                    Text(battery.condition == .service ? step : battery.judgement.reason + " " + step).secondaryText(13).lineLimit(3)
++                        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 520, alignment: .leading)
++                        .padding(.top, 2).accessibilityIdentifier("battery-advice")
++                }
++                facts.padding(.top, 10)
++            }
++            .frame(width: max(240, size.width - size.height - 20), alignment: .leading)
++            .padding(.top, large ? 6 : 0)
++        }
++    }
++
++    private var caption: String {
++        guard battery.capacity != nil else { return "macOS does not say its capacity" }
++        return "of its capacity when new" + (battery.official ? "" : ", by the counters of the battery")
++    }
++
++    private var about: String {
++        var text = "How much the battery holds now, compared with when it was new."
++        text += battery.official
++            ? " The number comes from macOS and is the one of System Settings › Battery."
++            : " macOS did not give this number, so Brisa works it out from what the battery counts."
++        if let full = battery.full, let design = battery.design {
++            text += " The battery itself counts \(Fmt.count(full)) of \(Fmt.count(design)) mAh, which moves a little every day."
++        }
++        text += " A cycle is one full charge spent, even if it took several days."
++        if let limit = battery.limit { text += " Apple makes this battery to keep 80% after \(Fmt.count(limit)) of them." }
++        return text
++    }
++
++    private var tracks: [WindTrack] {
++        let cycles = battery.cycles.map { Fmt.count($0) + (battery.limit.map { " of " + Fmt.count($0) } ?? "") }
++        var share: Double?
++        if let cycles = battery.cycles, let limit = battery.limit { share = Double(cycles) / Double(limit) }
++        return [
++            WindTrack(id: "Cycles", value: share, text: cycles ?? "—", color: Ink.muted),
++            WindTrack(
++                id: "Charge", value: battery.charge.map { Double($0) / 100 },
++                text: battery.charge.map { Fmt.percent(Double($0)) } ?? "—", color: Self.quiet),
++            WindTrack(
++                id: "Capacity", value: battery.capacity.map { Double($0) / 100 },
++                text: battery.capacity.map { Fmt.percent(Double($0)) } ?? "—", color: Ink.gold),
++        ]
++    }
++
++    /// What the charge is doing now, in the middle of the turn.
++    private var charge: some View {
++        let symbol =
++            switch battery.flow {
++            case .charging: "bolt.fill"
++            case .full: "battery.100"
++            case .held: "powerplug"
++            default: "battery.50"
++            }
++        return VStack(spacing: 3) {
++            Image(systemName: symbol).font(.system(size: 15, weight: .semibold))
++                .foregroundStyle(battery.flow == .charging ? Ink.gold : Ink.muted).frame(height: 20)
++            if let minutes = battery.minutes {
++                Text(When.minutes(minutes)).font(Face.display(15)).monospacedDigit()
++                Text(battery.flow == .charging ? "until full" : "left").secondaryText(11)
++            } else {
++                Text(battery.flow == .held ? "Not charging" : battery.flow?.name ?? "—").font(Face.text(12, .bold))
++            }
++        }.lineLimit(1).minimumScaleFactor(0.8).accessibilityElement(children: .combine)
++    }
++
++    private var condition: some View {
++        let verdict = battery.judgement.verdict
++        return HStack(spacing: 8) {
++            Text("Condition").secondaryText(13)
++            if let verdict {
++                Image(systemName: verdict.symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(verdict.color)
++            }
++            Text(battery.condition?.name ?? "Not reported").font(Face.text(14, .bold))
++                .foregroundStyle(battery.condition == nil ? Ink.muted : verdict?.color ?? Ink.text)
++                .accessibilityIdentifier("battery-condition")
++            Button("System Settings") { CarePane.battery.open() }.buttonStyle(LinkStyle()).padding(.leading, 6)
++                .help("Open Battery in System Settings")
++        }.lineLimit(1).frame(height: 28)
++    }
++
++    /// Only what macOS gave.
++    private var facts: some View {
++        HStack(spacing: 8) {
++            if let celsius = battery.celsius {
++                Chip(Fmt.temperature(celsius, fahrenheit: fahrenheit), symbol: "thermometer.medium")
++            }
++            if battery.plugged {
++                Chip(battery.watts.map { "\($0) W adapter" } ?? "Power adapter", symbol: "powerplug")
++            }
++            if let made = battery.made {
++                Chip("Made " + When.month(made), symbol: "calendar")
++                    .help("From the label of the battery, in a format that Apple does not document.")
++            }
++        }
++    }
++}
++
++/// How the capacity changed since Brisa began to keep it.
++private struct CapacityCard: View {
++    let points: [HealthLog.Point]
++
+     var body: some View {
+-        VStack(alignment: .leading, spacing: 18) {
+-            PageHeader(title: "Health") { EmptyView() }
+-            Spacer()
+-        }.padding(.horizontal, 32).padding(.bottom, 28)
++        let first = points.first?.value ?? 0
++        let last = points.last?.value ?? 0
++        // Round limits around the values, so that one percent does not look like a fall.
++        let low = max(0, ((points.map(\.value).min() ?? 0) - 3) / 10 * 10)
++        let high = min(100, ((points.map(\.value).max() ?? 100) + 9) / 10 * 10)
++        VStack(alignment: .leading, spacing: 0) {
++            Text("Capacity since " + When.month(points.first?.date ?? Date())).font(Face.text(14, .medium))
++                .foregroundStyle(Ink.muted).frame(height: 20)
++            Figure(first == last ? "No change" : (last < first ? "−" : "+") + Fmt.percent(Double(abs(last - first))), size: 32)
++                .padding(.top, 4)
++            Text("From \(first)% to \(last)%").secondaryText(12).monospacedDigit().padding(.top, 1)
++            Spacer(minLength: 14)
++            HStack(spacing: 10) {
++                HistoryCurve(
++                    samples: points.map { CGPoint(x: Double($0.day), y: Double($0.value - low)) },
++                    top: CGFloat(max(1, high - low)), filled: false
++                ).stroke(Ink.gold, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
++                VStack(alignment: .trailing) {
++                    Text("\(high)%")
++                    Spacer(minLength: 0)
++                    Text("\(low)%")
++                }.secondaryText(11).monospacedDigit()
++            }.frame(minHeight: 70)
++        }
++        .lineLimit(1).padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).card()
++        .accessibilityElement(children: .ignore).accessibilityLabel("Capacity of the battery over time")
++        .accessibilityValue("From \(first)% to \(last)%").accessibilityIdentifier("capacity-history")
+     }
+ }
+diff --git a/Brisa/Services/Health.swift b/Brisa/Services/Health.swift
+index 67e4ca8..c203ab6 100644
+--- a/Brisa/Services/Health.swift
++++ b/Brisa/Services/Health.swift
+@@ -1,12 +1,400 @@
+ import BrisaCore
+ import Foundation
++import IOKit
++import IOKit.ps
+ import Observation
+ 
++struct HealthReading: Sendable {
++    let date: Date
++    let battery: Battery?
++    let drives: [Drive]
++    /// Invented by a test. The screen says so.
++    var sample = false
++    /// Only a test brings its own past.
++    var log: HealthLog?
++}
++
++protocol HealthProviding: Sendable {
++    /// Everything, or only what changes by the minute, which costs almost nothing.
++    func read(whole: Bool, sensor: Double?) async -> HealthReading
++}
++
++/// Asks macOS about the battery and the disks. No administrator, nothing installed and nothing written.
++actor HealthProbe: HealthProviding {
++    private var report: Data?
++    private var drives = [Drive]()
++
++    func read(whole: Bool, sensor: Double?) async -> HealthReading {
++        if whole {
++            async let report = Self.ask("/usr/sbin/system_profiler", ["-json", "-timeout", "20", "SPPowerDataType"])
++            drives = await Self.disks()
++            self.report = await report
++        }
++        let (power, adapter) = Self.power()
++        let battery = Battery.read(
++            report: report, registry: Self.registry(), power: power, adapter: adapter, sensor: sensor,
++            appleSilicon: Self.appleSilicon)
++        return HealthReading(date: Date(), battery: battery, drives: drives)
++    }
++
++    private static func disks() async -> [Drive] {
++        guard let physical = await ask("/usr/sbin/diskutil", ["list", "-plist", "physical"]) else { return [] }
++        let all = await ask("/usr/sbin/diskutil", ["list", "-plist"])
++        var found = [Drive]()
++        for id in Drive.identifiers(physical).prefix(24) {
++            guard let info = await ask("/usr/sbin/diskutil", ["info", "-plist", id]) else { continue }
++            if let drive = Drive.read(info: info, list: all) { found.append(drive) }
++        }
++        // The one with macOS first, then the others inside the Mac.
++        return found.enumerated().sorted { a, b in
++            a.element.inside == b.element.inside ? a.offset < b.offset : a.element.inside
++        }.map(\.element)
++    }
++
++    /// A disk that is failing may never answer, and the others should not wait for it.
++    private static func ask(_ program: String, _ arguments: [String]) async -> Data? {
++        await withTaskGroup(of: Data?.self) { group in
++            group.addTask {
++                let answer = await Command.run(program, arguments)
++                return answer.status == 0 ? Data(answer.out.utf8) : nil
++            }
++            group.addTask {
++                try? await Task.sleep(for: .seconds(25))
++                return nil
++            }
++            let first = await group.next() ?? nil
++            group.cancelAll()
++            return first
++        }
++    }
++
++    /// The battery inside the Mac and the power adapter. A UPS is another kind of source.
++    private static func power() -> ([String: Any]?, [String: Any]?) {
++        guard let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
++            let list = IOPSCopyPowerSourcesList(blob)?.takeRetainedValue() as? [CFTypeRef]
++        else { return (nil, nil) }
++        let sources = list.compactMap { IOPSGetPowerSourceDescription(blob, $0)?.takeUnretainedValue() as? [String: Any] }
++        let battery = sources.first { $0[kIOPSTypeKey] as? String == kIOPSInternalBatteryType }
++        return (battery, IOPSCopyExternalPowerAdapterDetails()?.takeRetainedValue() as? [String: Any])
++    }
++
++    /// The entry of the battery and the ones right below it, in the format of `ioreg -a`.
++    private static func registry() -> [String: Any]? {
++        let entry = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
++        guard entry != 0 else { return nil }
++        defer { IOObjectRelease(entry) }
++        var tree = properties(entry)
++        var below = [[String: Any]]()
++        var children = io_iterator_t()
++        if IORegistryEntryGetChildIterator(entry, kIOServicePlane, &children) == KERN_SUCCESS {
++            while case let child = IOIteratorNext(children), child != 0 {
++                below.append(properties(child))
++                IOObjectRelease(child)
++            }
++            IOObjectRelease(children)
++        }
++        tree["IORegistryEntryChildren"] = below
++        return tree
++    }
++    private static func properties(_ entry: io_registry_entry_t) -> [String: Any] {
++        var values: Unmanaged<CFMutableDictionary>?
++        guard IORegistryEntryCreateCFProperties(entry, &values, kCFAllocatorDefault, 0) == KERN_SUCCESS else { return [:] }
++        return values?.takeRetainedValue() as? [String: Any] ?? [:]
++    }
++
++    private static let appleSilicon: Bool = {
++        var value: Int32 = 0
++        var size = MemoryLayout<Int32>.size
++        return sysctlbyname("hw.optional.arm64", &value, &size, nil, 0) == 0 && value == 1
++    }()
++}
++
+ /// How the parts that wear out are doing: the battery and the disks.
+ @MainActor @Observable final class Health {
+-    /// Short lines for the assistants, without serial numbers.
+-    var summary: [String] { [] }
++    private(set) var reading: HealthReading?
++    private(set) var log = HealthLog()
++    private(set) var busy = false
++    /// When the disks and the report of the battery were read, which takes a moment and is rare.
++    private(set) var checked: Date?
++
++    private let probe: any HealthProviding
++    /// Nil keeps nothing on the disk.
++    private let file: URL?
++    private var loop: Task<Void, Never>?
++
++    /// The temperature of the battery on the Temperature screen, so that both say the same.
++    @ObservationIgnored var sensor: () -> Double? = { nil }
++    @ObservationIgnored var alert: (AlertKind, AlertLevel, String, String) -> Void = { _, _, _, _ in }
++
++    static var place: URL? {
++        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
++            .appendingPathComponent("Brisa/health.json")
++    }
++
++    init(probe: (any HealthProviding)? = nil, file: URL? = nil) {
++        #if DEBUG
++            self.probe = probe ?? SampleHealth.requested ?? HealthProbe()
++        #else
++            self.probe = probe ?? HealthProbe()
++        #endif
++        self.file = file
++        if let file, let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(HealthLog.self, from: data) {
++            log = saved
++        }
++    }
++
++    var battery: Battery? { reading?.battery }
++    var drives: [Drive] { reading?.drives ?? [] }
++    /// The most serious verdict of all the parts. Nil when none of them says anything.
++    var worst: Verdict? { ([battery?.judgement.verdict] + drives.map(\.judgement.verdict)).compactMap { $0 }.max() }
++
++    /// Called once, when the app opens. A few times a day is enough for what changes in months.
++    func start() {
++        guard loop == nil else { return }
++        loop = Task { [weak self] in
++            try? await Task.sleep(for: .seconds(40))
++            while !Task.isCancelled {
++                await self?.update()
++                try? await Task.sleep(for: .seconds(6 * 3600))
++            }
++        }
++    }
++
++    /// While the screen shows. The charge moves by the minute, and the rest is read again only when it is old.
++    func watch() async {
++        while !Task.isCancelled {
++            await update(whole: isOld)
++            try? await Task.sleep(for: .seconds(10))
++        }
++    }
++
++    /// For the overview, which only needs to know the last conclusion.
++    func refresh() async {
++        if isOld { await update() }
++    }
++    private var isOld: Bool { checked.map { Date().timeIntervalSince($0) > 900 } ?? true }
+ 
+-    /// Called once, when the app opens.
+-    func start() {}
++    func update(whole: Bool = true) async {
++        guard !busy else { return }
++        busy = true
++        defer { busy = false }
++        let next = await probe.read(whole: whole, sensor: sensor())
++        // Leaving the screen stops the programs half way. What they said until then is not a reading.
++        guard !Task.isCancelled || !whole else { return }
++        reading = next
++        guard whole else { return }
++        checked = next.date
++        if next.sample {
++            // Invented values never reach the record of the person or the alerts.
++            log = next.log ?? log
++        } else {
++            remember(next)
++        }
++    }
++
++    /// One line a day in the record, and an alert when a verdict changes to one that cannot wait.
++    private func remember(_ reading: HealthReading) {
++        var changed = log.add(reading.battery, reading.drives, at: reading.date)
++        if let battery = reading.battery {
++            let judgement = battery.judgement
++            if log.isNews("battery", judgement.verdict) {
++                changed = true
++                tell(.battery, "The battery needs service", judgement)
++            }
++        }
++        for drive in reading.drives {
++            let judgement = drive.judgement
++            if log.isNews(drive.key, judgement.verdict) {
++                changed = true
++                tell(.drive, drive.smart == .failing ? "\(drive.title) is failing" : "\(drive.title) is wearing out", judgement)
++            }
++        }
++        if changed { save() }
++    }
++    private func tell(_ kind: AlertKind, _ title: String, _ judgement: Judgement) {
++        guard judgement.alerts, let verdict = judgement.verdict else { return }
++        let text = [judgement.reason, judgement.step].compactMap { $0 }.joined(separator: " ")
++        alert(kind, kind == .drive && verdict == .act ? .urgent : .warning, title, text)
++    }
++
++    /// Only the person of this account can open it.
++    private func save() {
++        guard let file, let data = try? JSONEncoder().encode(log) else { return }
++        let fm = FileManager.default
++        try? fm.createDirectory(
++            at: file.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
++        guard (try? data.write(to: file, options: .atomic)) != nil else { return }
++        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
++    }
++
++    /// Short lines for the assistants. No numbers of series and no names of volumes, which may be names of people.
++    var summary: [String] {
++        guard let reading else { return [] }
++        return [reading.battery.map(Self.line) ?? "This Mac has no battery"] + reading.drives.map(Self.line)
++    }
++
++    private static func line(_ battery: Battery) -> String {
++        var parts = [String]()
++        if let capacity = battery.capacity { parts.append("\(capacity)% of its capacity when new" + (battery.official ? "" : " (estimate)")) }
++        if let cycles = battery.cycles { parts.append(battery.limit.map { "\(cycles) of \($0) cycles" } ?? "\(cycles) cycles") }
++        if let condition = battery.condition { parts.append("condition \(condition.name.lowercased())") }
++        if let charge = battery.charge { parts.append("\(charge)% charged") }
++        if let flow = battery.flow { parts.append(flow.name.lowercased()) }
++        if let celsius = battery.celsius { parts.append(Fmt.temperature(celsius)) }
++        return "Battery: " + (parts.isEmpty ? "nothing reported" : parts.joined(separator: ", "))
++    }
++
++    private static func line(_ drive: Drive) -> String {
++        var parts = [drive.kind.name, Fmt.bytes(drive.size), drive.place]
++        parts.append(drive.judgement.verdict == nil ? "health not reported" : drive.judgement.reason.trimmingCharacters(in: ["."]))
++        if let used = drive.used { parts.append("\(used)% of its planned life used") }
++        if let written = drive.written { parts.append(Fmt.bytes(written) + " written") }
++        if let errors = drive.errors { parts.append("\(errors) errors not corrected") }
++        if let celsius = drive.celsius { parts.append(Fmt.temperature(celsius)) }
++        return "Disk \(drive.model): " + parts.joined(separator: ", ")
++    }
++}
++
++// MARK: Words
++
++extension Battery.Condition {
++    var name: String {
++        switch self {
++        case .normal: "Normal"
++        case .service: "Service recommended"
++        case .other(let word): word
++        }
++    }
++}
++
++extension Battery.Flow {
++    var name: String {
++        switch self {
++        case .draining: "On battery"
++        case .charging: "Charging"
++        case .full: "Charged"
++        case .held: "Plugged in, not charging"
++        }
++    }
+ }
++
++extension Drive.Kind {
++    var name: String {
++        switch self {
++        case .ssd: "SSD"
++        case .hard: "Hard disk"
++        case .unknown: "Disk"
++        }
++    }
++}
++
++extension Drive {
++    /// The name in the Finder, which people know better than the model.
++    var title: String { volumes.first ?? model }
++    var place: String {
++        if inside { return "Built in" }
++        switch bus {
++        case "PCI-Express": return "Thunderbolt"
++        case "Secure Digital": return "SD card"
++        case "": return "External"
++        default: return bus
++        }
++    }
++}
++
++#if DEBUG
++    /// Invented values for the pictures, because the test machines have no battery and their disks report nothing. Only
++    /// Debug builds have this code, it needs a variable set by the test, and the screen says that the data is for testing.
++    struct SampleHealth: HealthProviding {
++        let name: String
++        static var requested: (any HealthProviding)? {
++            ProcessInfo.processInfo.environment["BRISA_TEST_HEALTH"].map(SampleHealth.init)
++        }
++
++        func read(whole: Bool, sensor: Double?) async -> HealthReading {
++            let worn = name == "worn"
++            let battery = name == "desktop" ? nil : battery(worn)
++            let drives = worn ? [Self.inside(12), Self.fast, Self.silent, Self.failing] : [Self.inside(3)]
++            return HealthReading(date: Date(), battery: battery, drives: drives, sample: true, log: whole && name != "fresh" ? past(battery, drives) : nil)
++        }
++
++        private func battery(_ worn: Bool) -> Battery {
++            var battery = Battery()
++            battery.capacity = worn ? 74 : 91
++            battery.official = true
++            battery.design = 6249
++            battery.full = worn ? 4530 : 5689
++            battery.cycles = worn ? 1012 : 287
++            battery.limit = 1000
++            battery.condition = worn ? .service : .normal
++            battery.charge = worn ? 43 : 76
++            battery.plugged = !worn
++            battery.flow = worn ? .draining : .charging
++            battery.watts = worn ? nil : 67
++            battery.minutes = worn ? 118 : 72
++            battery.celsius = 31.4
++            battery.made = Date(timeIntervalSinceNow: (worn ? -1900 : -760) * 86400)
++            return battery
++        }
++
++        private static func drive(_ number: Int, _ model: String, _ volume: String, _ gigabytes: Int64) -> Drive {
++            var drive = Drive(id: "disk\(number)", model: model)
++            drive.volumes = [volume]
++            drive.size = gigabytes * 1_000_000_000
++            drive.key = "sample-\(number)"
++            return drive
++        }
++        private static func inside(_ used: Int) -> Drive {
++            var drive = drive(0, "APPLE SSD AP1024Z", "Macintosh HD", 995)
++            drive.kind = .ssd
++            drive.bus = "Apple Fabric"
++            drive.inside = true
++            drive.smart = .verified
++            (drive.used, drive.spare, drive.floor) = (used, 100, 99)
++            (drive.written, drive.read) = (Int64(used) * 9_400_000_000_000, Int64(used) * 14_100_000_000_000)
++            (drive.hours, drive.starts, drive.cuts, drive.errors) = (used * 460, 312, 17, 0)
++            drive.celsius = 34.2
++            return drive
++        }
++        private static var fast: Drive {
++            var drive = drive(4, "Samsung SSD 990 PRO 2TB", "Projects", 2_000)
++            drive.kind = .ssd
++            drive.bus = "PCI-Express"
++            drive.smart = .verified
++            (drive.used, drive.spare, drive.floor) = (91, 64, 10)
++            (drive.written, drive.read) = (1_104_000_000_000_000, 846_000_000_000_000)
++            (drive.hours, drive.starts, drive.cuts, drive.errors) = (18_240, 901, 143, 2)
++            drive.celsius = 47.8
++            return drive
++        }
++        private static var silent: Drive {
++            var drive = drive(5, "Elements 25A3", "Backup", 4_001)
++            drive.bus = "USB"
++            return drive
++        }
++        private static var failing: Drive {
++            var drive = drive(6, "ST2000DM008-2FR102", "Archive", 2_000)
++            drive.kind = .hard
++            drive.bus = "SATA"
++            drive.smart = .failing
++            return drive
++        }
++
++        /// Eight months of a line a week.
++        private func past(_ battery: Battery?, _ drives: [Drive]) -> HealthLog {
++            var log = HealthLog()
++            for week in stride(from: 34, to: 0, by: -1) {
++                var old = battery
++                old?.capacity = battery?.capacity.map { $0 + week / 5 + (week % 9 == 4 ? 1 : 0) }
++                let disks = drives.map { drive in
++                    var disk = drive
++                    disk.used = drive.used.map { max(0, $0 - week / 12) }
++                    disk.written = drive.written.map { max(0, $0 - Int64(week) * 7 * 41_000_000_000) }
++                    return disk
++                }
++                log.add(old, disks, at: Date(timeIntervalSinceNow: Double(-week) * 7 * 86400))
++            }
++            return log
++        }
++    }
++#endif
+diff --git a/BrisaCore/Sources/BrisaCore/Health.swift b/BrisaCore/Sources/BrisaCore/Health.swift
+new file mode 100644
+index 0000000..6267097
+--- /dev/null
++++ b/BrisaCore/Sources/BrisaCore/Health.swift
+@@ -0,0 +1,492 @@
++import Foundation
++
++/// How a part that wears out is doing. Without evidence there is no verdict at all.
++public enum Verdict: Int, Codable, Comparable, Sendable {
++    case good, watch, act
++    public static func < (a: Verdict, b: Verdict) -> Bool { a.rawValue < b.rawValue }
++}
++
++/// A verdict with the evidence behind it and what to do about it, in plain words.
++public struct Judgement: Equatable, Sendable {
++    /// Nil when the part reports nothing to judge.
++    public let verdict: Verdict?
++    public let reason: String
++    public let step: String?
++    /// Worth an alert, and not only a word on the screen of health.
++    public let alerts: Bool
++    public init(_ verdict: Verdict?, _ reason: String, step: String? = nil, alerts: Bool = false) {
++        self.verdict = verdict
++        self.reason = reason
++        self.step = step
++        self.alerts = alerts
++    }
++}
++
++/// The lists of macOS mix kinds of number, and `system_profiler` writes some of them as text.
++enum Loose {
++    static func number(_ value: Any?) -> Double? {
++        switch value {
++        case let value as Int: Double(value)
++        case let value as Int64: Double(value)
++        case let value as UInt64: Double(value)
++        case let value as Double: value
++        case let value as NSNumber: value.doubleValue
++        case let value as String: Double(value.trimmingCharacters(in: CharacterSet(charactersIn: " %")))
++        default: nil
++        }
++    }
++    static func whole(_ value: Any?, _ range: ClosedRange<Int>) -> Int? {
++        guard let number = number(value), number.isFinite, abs(number) < 9e15 else { return nil }
++        let whole = Int(number.rounded())
++        return range.contains(whole) ? whole : nil
++    }
++    static func flag(_ value: Any?) -> Bool? {
++        if let text = value as? String { return ["true", "yes"].contains(text.lowercased()) }
++        if let flag = value as? Bool { return flag }
++        return number(value).map { $0 != 0 }
++    }
++    static func text(_ value: Any?) -> String? {
++        guard let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
++        return text
++    }
++}
++
++// MARK: Battery
++
++public struct Battery: Equatable, Sendable {
++    public enum Condition: Equatable, Sendable {
++        case normal, service
++        /// A word of macOS that Brisa does not know. It is shown as it came, and nothing is concluded from it.
++        case other(String)
++    }
++    public enum Flow: Equatable, Sendable { case draining, charging, full, held }
++
++    /// How much it holds now, in percent of what it was made to hold.
++    public var capacity: Int?
++    /// The percentage comes from macOS, as in System Settings. Otherwise it was worked out from the battery itself.
++    public var official = false
++    /// Milliampere hours that fit now, and when new.
++    public var full, design: Int?
++    public var cycles, limit: Int?
++    public var condition: Condition?
++    public var charge: Int?
++    public var flow: Flow?
++    public var plugged = false
++    /// What the power adapter can give.
++    public var watts: Int?
++    /// Until it is full or empty, depending on the flow.
++    public var minutes: Int?
++    public var celsius: Double?
++    public var made: Date?
++
++    public init() {}
++
++    /// Four sources, each one for what it knows best.
++    /// - `report`: `system_profiler -json SPPowerDataType`. It has the same percentage and condition as System Settings.
++    /// - `registry`: the entry `AppleSmartBattery` in the format of `ioreg -a -l`, with the entries below it.
++    /// - `power`: the description of the internal battery from IOPowerSources, for what changes by the minute.
++    /// - `adapter`: the details of the power adapter from IOPowerSources.
++    /// - `sensor`: the temperature from the controller of the Mac, already in Celsius.
++    public static func read(
++        report: Data?, registry: [String: Any]?, power: [String: Any]?, adapter: [String: Any]? = nil,
++        sensor: Double? = nil, appleSilicon: Bool, now: Date = Date()
++    ) -> Battery? {
++        let report = Report(report)
++        let layers = registry.map(layers) ?? []
++        // A laptop may work without its battery, and a UPS is not one.
++        let absent = layers.first { $0["BatteryInstalled"] != nil }.flatMap { Loose.flag($0["BatteryInstalled"]) } == false
++        guard !absent, report.battery != nil || power != nil || !layers.isEmpty else { return nil }
++        func find(_ key: String, _ range: ClosedRange<Int>) -> Int? {
++            layers.lazy.compactMap { Loose.whole($0[key], range) }.first
++        }
++
++        var battery = Battery()
++        // On Apple Silicon `MaxCapacity` is always 100, a percentage. On Intel it is a real capacity.
++        battery.full = find("AppleRawMaxCapacity", 200...30_000) ?? find("FullChargeCapacity", 200...30_000)
++            ?? find("MaxCapacity", 200...30_000)
++        battery.design = find("DesignCapacity", 200...30_000)
++        if let capacity = report.capacity {
++            battery.capacity = capacity
++            battery.official = true
++        } else if let design = battery.design, let now = find("NominalChargeCapacity", 200...30_000) ?? battery.full {
++            battery.capacity = min(100, Int((Double(now) / Double(design) * 100).rounded()))
++        }
++        battery.cycles = report.cycles ?? find("CycleCount", 0...20_000)
++        battery.limit = find("DesignCycleCount9C", 100...10_000) ?? Loose.whole(power?["DesignCycleCount"], 100...10_000)
++        battery.condition = condition(report.health ?? Loose.text(power?["BatteryHealth"]))
++        if battery.condition == nil, find("PermanentFailureStatus", 1...Int(UInt32.max)) != nil { battery.condition = .service }
++
++        let most = Loose.number(power?["Max Capacity"]).flatMap { $0 > 0 ? $0 : nil } ?? 100
++        battery.charge = Loose.number(power?["Current Capacity"]).flatMap { Loose.whole($0 / most * 100, 0...100) } ?? report.charge
++        battery.plugged = Loose.text(power?["Power Source State"]).map { $0 == "AC Power" }
++            ?? layers.lazy.compactMap { Loose.flag($0["ExternalConnected"]) }.first ?? report.plugged
++        let charging = Loose.flag(power?["Is Charging"]) ?? layers.lazy.compactMap { Loose.flag($0["IsCharging"]) }.first ?? false
++        let done = Loose.flag(power?["Is Charged"]) == true || battery.charge == 100
++        battery.flow = !battery.plugged ? .draining : charging ? .charging : done ? .full : .held
++        // Zero and negative numbers mean that macOS is still working it out.
++        let clock = battery.flow == .draining ? "Time to Empty" : battery.flow == .charging ? "Time to Full Charge" : nil
++        battery.minutes = clock.flatMap { Loose.whole(power?[$0], 1...2880) }
++        if battery.plugged {
++            let details = layers.lazy.compactMap { $0["AdapterDetails"] as? [String: Any] }.first
++            battery.watts = Loose.whole(adapter?["Watts"], 1...500) ?? Loose.whole(details?["Watts"], 1...500) ?? report.watts
++        }
++        battery.celsius = sensor
++        // Hundredths of a degree on Apple Silicon. The sources disagree about Intel, so there only the sensor counts.
++        if sensor == nil, appleSilicon { battery.celsius = find("Temperature", 1...8000).map { Double($0) / 100 } }
++        battery.made = layers.lazy.compactMap { Loose.whole($0["ManufactureDate"], 1...Int(9e14)) }.first.flatMap { made($0, now: now) }
++        return battery
++    }
++
++    /// The same key moved from one place to another between versions of macOS. The outermost one wins.
++    private static func layers(_ entry: [String: Any]) -> [[String: Any]] {
++        let below = (entry["IORegistryEntryChildren"] as? [[String: Any]] ?? []).flatMap(layers)
++        return [entry, entry["BatteryData"] as? [String: Any]].compactMap { $0 } + below
++    }
++
++    static func condition(_ word: String?) -> Condition? {
++        guard let word = Loose.text(word) else { return nil }
++        switch word.lowercased() {
++        case "good", "normal": return .normal
++        case "fair", "poor", "check battery", "service recommended", "service battery", "replace soon", "replace now",
++            "permanent battery failure":
++            return .service
++        default: return .other(word)
++        }
++    }
++
++    /// Day of manufacture, when the battery says it in one of the two known formats.
++    static func made(_ raw: Int, now: Date) -> Date? {
++        var year = 1980 + raw >> 9
++        var month = raw >> 5 & 15
++        var day = raw & 31
++        if raw > 0xFFFF {
++            // Six digits written as text in the bytes of the number, with the years counted from 1992.
++            let digits = (0..<6).map { (raw >> ($0 * 8) & 255) - 48 }
++            guard raw >> 48 == 0, digits.allSatisfy({ (0...9).contains($0) }) else { return nil }
++            year = 1992 + digits[0] * 10 + digits[1]
++            month = digits[2] * 10 + digits[3]
++            day = digits[4] * 10 + digits[5]
++        }
++        var calendar = Calendar(identifier: .gregorian)
++        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
++        guard year >= 2008, (1...12).contains(month), (1...31).contains(day),
++            let date = calendar.date(from: DateComponents(year: year, month: month, day: day)), date <= now
++        else { return nil }
++        return date
++    }
++
++    /// Below this share of the capacity when new, Apple itself calls a battery worn.
++    public static let worn = 80
++
++    public var judgement: Judgement {
++        if condition == .service {
++            return Judgement(
++                .act, "macOS recommends service.",
++                step: "The Mac still works, for less time without the adapter. Apple or an authorized shop can replace the battery.",
++                alerts: true)
++        }
++        if let capacity, capacity < Self.worn {
++            return Judgement(
++                .watch, "It holds less than \(Self.worn)% of what it did when new.",
++                step: "Normal with use. Think of a new battery when the time away from the adapter gets short.")
++        }
++        if let cycles, let limit, cycles >= limit {
++            return Judgement(
++                .watch, "It passed the \(limit) cycles it was made for.",
++                step: "It can go on working. Think of a new battery when the time away from the adapter gets short.")
++        }
++        switch condition {
++        case .normal: return Judgement(.good, "macOS says that its condition is normal.")
++        case .other(let word): return Judgement(nil, "macOS says: \(word).")
++        default: break
++        }
++        return capacity == nil
++            ? Judgement(nil, "macOS does not say how this battery is.")
++            : Judgement(.good, "It holds most of what it did when new.")
++    }
++
++    /// The part of `system_profiler` that matters, whatever the order of its sections.
++    private struct Report {
++        var battery: [String: Any]?
++        var capacity, cycles, charge, watts: Int?
++        var health: String?
++        var plugged = false
++        init(_ data: Data?) {
++            guard let data, let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
++                let sections = root["SPPowerDataType"] as? [[String: Any]]
++            else { return }
++            battery = sections.first { $0["sppower_battery_health_info"] != nil || $0["sppower_battery_charge_info"] != nil }
++            let health = battery?["sppower_battery_health_info"] as? [String: Any]
++            capacity = Loose.whole(health?["sppower_battery_health_maximum_capacity"], 1...100)
++            cycles = Loose.whole(health?["sppower_battery_cycle_count"], 0...20_000)
++            self.health = Loose.text(health?["sppower_battery_health"])
++            let charge = battery?["sppower_battery_charge_info"] as? [String: Any]
++            self.charge = Loose.whole(charge?["sppower_battery_state_of_charge"], 0...100)
++            let adapter = sections.first { $0["sppower_battery_charger_connected"] != nil }
++            plugged = Loose.flag(adapter?["sppower_battery_charger_connected"]) ?? false
++            watts = Loose.whole(adapter?["sppower_ac_charger_watts"], 1...500)
++        }
++    }
++}
++
++// MARK: Disks
++
++/// One physical disk, inside or outside the Mac.
++public struct Drive: Identifiable, Equatable, Sendable {
++    public enum Kind: Equatable, Sendable { case ssd, hard, unknown }
++    public enum Smart: Equatable, Sendable { case verified, failing, silent }
++
++    /// Name of the device for this session, as disk0.
++    public let id: String
++    public var model: String
++    public var kind = Kind.unknown
++    public var bus = ""
++    public var inside = false
++    public var size: Int64 = 0
++    /// Names of the volumes the person sees in the Finder.
++    public var volumes = [String]()
++    public var smart = Smart.silent
++    /// The same disk on another day. It is a digest, so that the record does not keep who the disk is.
++    public var key = ""
++
++    // What the disk counts about itself. Any of them may be missing.
++    /// Share of the planned life already used. It may pass 100.
++    public var used: Int?
++    public var spare, floor: Int?
++    public var written, read: Int64?
++    public var hours, starts, cuts, errors: Int?
++    public var celsius: Double?
++
++    public init(id: String, model: String) {
++        self.id = id
++        self.model = model
++    }
++
++    public var life: Int? { used.map { max(0, 100 - $0) } }
++    /// It says something about its wear, besides being well or not.
++    public var speaks: Bool { used != nil || written != nil || hours != nil }
++
++    /// Identifiers of the physical disks in `diskutil list -plist physical`.
++    public static func identifiers(_ list: Data) -> [String] {
++        let root = plist(list)
++        return (root?["WholeDisks"] as? [String] ?? []).filter { $0.wholeMatch(of: /disk[0-9]+/) != nil }
++    }
++
++    /// - `info`: `diskutil info -plist disk0`.
++    /// - `list`: `diskutil list -plist`, for the volumes.
++    public static func read(info: Data, list: Data? = nil) -> Drive? {
++        guard let info = plist(info), let id = Loose.text(info["DeviceIdentifier"]) else { return nil }
++        let bus = Loose.text(info["BusProtocol"]) ?? ""
++        let size = Int64(Loose.whole(info["TotalSize"] ?? info["Size"], 0...Int(9e15)) ?? 0)
++        // An image is a file on another disk, and an empty card reader has no size.
++        guard Loose.text(info["VirtualOrPhysical"]) != "Virtual", bus != "Disk Image", size > 0 else { return nil }
++        var name = Loose.text(info["MediaName"]) ?? Loose.text(info["IORegistryEntryName"]) ?? "Disk"
++        if name.hasSuffix(" Media"), name.count > 6 { name.removeLast(6) }
++        var drive = Drive(id: id, model: name)
++        drive.bus = bus
++        drive.size = size
++        drive.inside = Loose.flag(info["Internal"]) ?? false
++        drive.kind = Loose.flag(info["SolidState"]).map { $0 ? .ssd : .hard } ?? .unknown
++        switch Loose.text(info["SMARTStatus"]) {
++        case "Verified": drive.smart = .verified
++        case "Failing": drive.smart = .failing
++        default: break
++        }
++        drive.count(info["SMARTDeviceSpecificKeysMayVaryNotGuaranteed"] as? [String: Any] ?? [:])
++        let root = list.flatMap(plist)
++        let parts = root?["AllDisksAndPartitions"] as? [[String: Any]] ?? []
++        let mine = parts.first { $0["DeviceIdentifier"] as? String == id }?["Partitions"] as? [[String: Any]] ?? []
++        drive.volumes = volumes(mine, id: id, all: parts)
++        let mark = mine.compactMap { $0["DiskUUID"] as? String }.first ?? ""
++        drive.key = digest([name, String(size), mark].joined(separator: "|"))
++        return drive
++    }
++
++    /// The names follow the health log of NVMe, which every maker fills in the same way. The big counters have two halves.
++    private mutating func count(_ log: [String: Any]) {
++        func counter(_ key: String) -> Int? {
++            Loose.whole(log[key + "_1"], 1...Int(9e15)) == nil ? Loose.whole(log[key + "_0"] ?? log[key], 0...Int(9e15)) : nil
++        }
++        /// In thousands of blocks of 512 bytes.
++        func bytes(_ key: String) -> Int64? {
++            counter(key).flatMap { units in
++                let (bytes, over) = Int64(units).multipliedReportingOverflow(by: 512_000)
++                return over ? nil : bytes
++            }
++        }
++        // Some adapters answer with an empty page. A disk at zero kelvin with no spare space is not a reading.
++        let kelvin = Loose.whole(log["TEMPERATURE"], 1...1000)
++        let spare = Loose.whole(log["AVAILABLE_SPARE"], 0...100)
++        guard kelvin != nil || (spare ?? 0) > 0 else { return }
++        self.spare = spare
++        floor = Loose.whole(log["AVAILABLE_SPARE_THRESHOLD"], 0...100)
++        used = Loose.whole(log["PERCENTAGE_USED"], 0...255)
++        written = bytes("DATA_UNITS_WRITTEN")
++        read = bytes("DATA_UNITS_READ")
++        hours = counter("POWER_ON_HOURS")
++        starts = counter("POWER_CYCLES")
++        cuts = counter("UNSAFE_SHUTDOWNS")
++        errors = counter("MEDIA_ERRORS")
++        celsius = kelvin.flatMap { (233...393).contains($0) ? Double($0) - 273.15 : nil }
++    }
++
++    /// The volumes with a place in the Finder. In APFS they live in a container made from one or more parts of disks.
++    private static func volumes(_ mine: [[String: Any]], id: String, all: [[String: Any]]) -> [String] {
++        let parts = Set(mine.compactMap { $0["DeviceIdentifier"] as? String } + [id])
++        let containers = all.filter { disk in
++            (disk["APFSPhysicalStores"] as? [[String: Any]] ?? []).contains {
++                ($0["DeviceIdentifier"] as? String).map(parts.contains) == true
++            }
++        }
++        // A disk without partitions has its only volume in itself.
++        let whole = all.filter { $0["DeviceIdentifier"] as? String == id }
++        let found = mine + whole + containers.flatMap { $0["APFSVolumes"] as? [[String: Any]] ?? [] }
++        var names = [String]()
++        for volume in found {
++            guard let place = volume["MountPoint"] as? String, place == "/" || place.hasPrefix("/Volumes/"),
++                let name = Loose.text(volume["VolumeName"]), !names.contains(name)
++            else { continue }
++            if place == "/" { names.insert(name, at: 0) } else { names.append(name) }
++        }
++        return names
++    }
++
++    private static func plist(_ data: Data) -> [String: Any]? {
++        (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
++    }
++
++    /// Short and one way (FNV-1a). It only has to tell a few disks of one person apart.
++    static func digest(_ text: String) -> String {
++        let hash = text.utf8.reduce(UInt64(0xCBF2_9CE4_8422_2325)) { ($0 ^ UInt64($1)) &* 0x100_0000_01B3 }
++        let hex = String(hash, radix: 16)
++        return String(repeating: "0", count: 16 - hex.count) + hex
++    }
++
++    /// From here on, the planned life is almost over.
++    public static let late = 80
++
++    /// The most serious of what was found, or that nothing was.
++    public var judgement: Judgement {
++        let found = [failure, reserve, wear, damage].compactMap { $0 }
++        if let worst = found.compactMap(\.verdict).max(), let first = found.first(where: { $0.verdict == worst }) { return first }
++        if smart == .verified { return Judgement(.good, "The disk reports no problem.") }
++        if used != nil { return Judgement(.good, "Nothing wrong in what the disk reports.") }
++        return Judgement(
++            nil, bus == "USB" ? "Most USB disks do not pass their health to macOS." : "This disk does not report its health to macOS.",
++            step: "Keep a backup of what matters on it.")
++    }
++
++    private static let leave = "Back up now, and replace the disk as soon as you can."
++    private static let plan = "Keep a backup up to date and plan a new disk. Many go on working for long."
++
++    private var failure: Judgement? {
++        smart == .failing ? Judgement(.act, "The disk says that it is failing.", step: Self.leave, alerts: true) : nil
++    }
++    private var reserve: Judgement? {
++        guard let spare, let floor, spare < floor else { return nil }
++        // Apple puts this limit at 99, so there the first replaced block is not yet an emergency.
++        return spare < 50
++            ? Judgement(.act, "Only \(spare)% of its spare space is left.", step: Self.leave, alerts: true)
++            : Judgement(.watch, "Its spare space is at \(spare)%, below the limit of the maker.", step: Self.plan)
++    }
++    private var wear: Judgement? {
++        guard let used, used >= Self.late else { return nil }
++        return used >= 100
++            ? Judgement(.act, "It used all the life its maker planned.", step: Self.plan, alerts: true)
++            : Judgement(.watch, "It used \(used)% of the life its maker planned.", step: Self.plan, alerts: true)
++    }
++    private var damage: Judgement? {
++        guard let errors, errors > 0 else { return nil }
++        return Judgement(
++            .watch, "It counted " + (errors == 1 ? "1 error" : "\(errors) errors") + " that it could not correct.",
++            step: "Keep a backup up to date. If the number grows, replace the disk.")
++    }
++}
++
++// MARK: Over time
++
++/// A line a day about what wears out slowly, so that later the person sees how it changed. No names and no numbers of
++/// series, only on this Mac.
++public struct HealthLog: Codable, Equatable, Sendable {
++    public struct Wear: Codable, Equatable, Sendable {
++        public var used: Int?
++        public var written: Int64?
++    }
++    public struct Entry: Codable, Equatable, Sendable {
++        /// Days since 1970, in universal time.
++        public let day: Int
++        public var capacity, cycles: Int?
++        public var disks = [String: Wear]()
++        public var date: Date { Date(timeIntervalSince1970: Double(day) * 86400) }
++    }
++    public struct Point: Equatable, Sendable {
++        public let day, value: Int
++        public var date: Date { Date(timeIntervalSince1970: Double(day) * 86400) }
++    }
++
++    public private(set) var entries = [Entry]()
++    /// The last verdict of each part, so that the same news is given once.
++    public private(set) var verdicts = [String: Verdict]()
++
++    public init() {}
++
++    static func day(_ date: Date) -> Int { Int((date.timeIntervalSince1970 / 86400).rounded(.down)) }
++
++    /// Keeps the first reading of each day, and disks that were connected later. True when something changed.
++    @discardableResult public mutating func add(_ battery: Battery?, _ drives: [Drive], at date: Date) -> Bool {
++        let old = entries
++        let day = Self.day(date)
++        // A clock that went back would leave the days out of order.
++        entries.removeAll { $0.day > day }
++        var entry = entries.last?.day == day ? entries.removeLast() : Entry(day: day)
++        entry.capacity = entry.capacity ?? battery?.capacity
++        entry.cycles = entry.cycles ?? battery?.cycles
++        for drive in drives where drive.speaks && entry.disks[drive.key] == nil {
++            entry.disks[drive.key] = Wear(used: drive.used, written: drive.written)
++        }
++        if entry.capacity != nil || entry.cycles != nil || !entry.disks.isEmpty { entries.append(entry) }
++        thin(day)
++        return entries != old
++    }
++
++    /// One line a week is enough for what is older than six months.
++    private mutating func thin(_ today: Int) {
++        guard entries.count > 180 else { return }
++        var week = -1
++        entries = entries.filter { entry in
++            guard today - entry.day > 180 else { return true }
++            defer { week = entry.day / 7 }
++            return entry.day / 7 != week
++        }
++        if entries.count > 700 { entries.removeFirst(entries.count - 700) }
++    }
++
++    /// True once for each change of verdict. A part that stopped answering keeps the last one.
++    public mutating func isNews(_ part: String, _ verdict: Verdict?) -> Bool {
++        guard let verdict, verdicts[part] != verdict else { return false }
++        verdicts[part] = verdict
++        return true
++    }
++
++    /// The capacity of the battery, day by day. Nil until two weeks can be seen.
++    public var capacity: [Point]? {
++        enough(entries.compactMap { entry in entry.capacity.map { Point(day: entry.day, value: $0) } })
++    }
++    /// The life left in a disk, day by day.
++    public func life(_ key: String) -> [Point]? {
++        enough(entries.compactMap { entry in entry.disks[key]?.used.map { Point(day: entry.day, value: max(0, 100 - $0)) } })
++    }
++    private func enough(_ points: [Point]) -> [Point]? {
++        guard points.count >= 4, let first = points.first, let last = points.last, last.day - first.day >= 14 else { return nil }
++        return points
++    }
++
++    /// Bytes written to a disk per day, in the last month or in what there is of it. Nil in the first week.
++    public func pace(_ key: String) -> Int64? {
++        guard let last = entries.last(where: { $0.disks[key]?.written != nil }), let end = last.disks[key]?.written,
++            let first = entries.first(where: { $0.disks[key]?.written != nil && last.day - $0.day <= 30 }),
++            let start = first.disks[key]?.written, last.day - first.day >= 7, end >= start
++        else { return nil }
++        return (end - start) / Int64(last.day - first.day)
++    }
++}
+diff --git a/BrisaCore/Tests/BrisaCoreTests/HealthTests.swift b/BrisaCore/Tests/BrisaCoreTests/HealthTests.swift
+new file mode 100644
+index 0000000..6b80749
+--- /dev/null
++++ b/BrisaCore/Tests/BrisaCoreTests/HealthTests.swift
+@@ -0,0 +1,410 @@
++import Foundation
++import XCTest
++
++@testable import BrisaCore
++
++/// Samples in the exact formats of macOS. The ones of the virtual Macs are what these machines print. The ones of
++/// laptops and of worn disks follow outputs published by their owners, with other numbers of series.
++final class HealthTests: XCTestCase {
++    // MARK: Samples
++
++    private func plist(_ body: String) -> Data {
++        Data(
++            ("<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
++                + "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\">" + body + "</plist>").utf8)
++    }
++    private func dictionary(_ body: String) throws -> [String: Any] {
++        try XCTUnwrap(PropertyListSerialization.propertyList(from: plist(body), format: nil) as? [String: Any])
++    }
++    private func numbers(_ values: [(String, Int)]) -> String {
++        values.map { "<key>\($0.0)</key><integer>\($0.1)</integer>" }.joined()
++    }
++
++    private func report(health: String = "Good", capacity: String? = "84%", cycles: Int = 224) -> Data {
++        let share = capacity.map { ",\n        \"sppower_battery_health_maximum_capacity\" : \"\($0)\"" } ?? ""
++        return Data(
++            """
++            {
++              "SPPowerDataType" : [
++                {
++                  "_name" : "spbattery_information",
++                  "sppower_battery_charge_info" : {
++                    "sppower_battery_at_warn_level" : "FALSE",
++                    "sppower_battery_fully_charged" : "FALSE",
++                    "sppower_battery_is_charging" : "TRUE",
++                    "sppower_battery_state_of_charge" : 76
++                  },
++                  "sppower_battery_health_info" : {
++                    "sppower_battery_cycle_count" : \(cycles),
++                    "sppower_battery_health" : "\(health)"\(share)
++                  },
++                  "sppower_battery_model_info" : {
++                    "sppower_battery_device_name" : "bq40z651",
++                    "sppower_battery_serial_number" : "F8Y0000000000000"
++                  }
++                },
++                {
++                  "_name" : "sppower_information",
++                  "AC Power" : { "Current Power Source" : "TRUE", "System Sleep Timer" : 1 }
++                },
++                { "_name" : "sppower_hwconfig_information", "sppower_ups_installed" : "FALSE" },
++                {
++                  "_name" : "sppower_ac_charger_information",
++                  "sppower_ac_charger_watts" : "67",
++                  "sppower_battery_charger_connected" : "TRUE",
++                  "sppower_battery_is_charging" : "TRUE"
++                }
++              ]
++            }
++            """.utf8)
++    }
++
++    /// The Mac mini of the validation, without a battery.
++    private let desktop = Data(
++        """
++        { "SPPowerDataType" : [
++          { "_name" : "sppower_information", "AC Power" : { "Current Power Source" : "TRUE", "Hibernate Mode" : 0 } },
++          { "_name" : "sppower_hwconfig_information", "sppower_ups_installed" : "FALSE" } ] }
++        """.utf8)
++
++    private let power: [String: Any] = [
++        "Battery Provides Time Remaining": 1, "Current Capacity": 76, "Max Capacity": 100, "DesignCycleCount": 1000,
++        "Is Charging": true, "Name": "InternalBattery-0", "Power Source State": "AC Power", "Time to Empty": 0,
++        "Time to Full Charge": 72, "Type": "InternalBattery",
++    ]
++
++    /// `ioreg -a -r -l -c AppleSmartBattery` up to macOS 26 on Apple Silicon.
++    private func silicon() throws -> [String: Any] {
++        try dictionary(
++            "<dict>" + numbers([
++                ("AppleRawCurrentCapacity", 3650), ("AppleRawMaxCapacity", 4800), ("CurrentCapacity", 76), ("CycleCount", 224),
++                ("DesignCapacity", 6075), ("DesignCycleCount9C", 1000), ("MaxCapacity", 100), ("PermanentFailureStatus", 0),
++                ("Temperature", 3088), ("NominalChargeCapacity", 5011),
++            ])
++                + "<key>AdapterDetails</key><dict><key>Watts</key><integer>67</integer><key>Name</key><string>67W USB-C Power Adapter</string></dict>"
++                + "<key>BatteryData</key><dict>" + numbers([("FccComp1", 5103), ("ManufactureDate", 57_390_245_359_923), ("CycleCount", 224)]) + "</dict>"
++                + "<key>BatteryInstalled</key><true/><key>ExternalConnected</key><true/><key>IsCharging</key><true/></dict>")
++    }
++
++    /// Since macOS 27 most keys are one level down, and some are in the pack.
++    private func moved() throws -> [String: Any] {
++        try dictionary(
++            "<dict>" + numbers([("CurrentCapacity", 80), ("CycleCount", 561), ("DesignCycleCount9C", 1000), ("MaxCapacity", 100)])
++                + "<key>BatteryData</key><dict>"
++                + numbers([("AppleRawMaxCapacity", 6804), ("DesignCapacity", 8694), ("FullChargeCapacity", 6804), ("MaxCapacity", 100), ("NominalChargeCapacity", 7048)])
++                + "</dict><key>IORegistryEntryChildren</key><array><dict><key>IOObjectClass</key><string>AppleSmartBatteryPack</string>"
++                + "<key>BatteryData</key><dict>" + numbers([("Temperature", 3750), ("PermanentFailureStatus", 0)]) + "</dict></dict></array></dict>")
++    }
++
++    private func intel() throws -> [String: Any] {
++        // 14 March 2019: (2019 − 1980) × 512 + 3 × 32 + 14.
++        try dictionary(
++            "<dict>" + numbers([
++                ("CurrentCapacity", 5214), ("CycleCount", 412), ("DesignCapacity", 7336), ("DesignCycleCount9C", 1000),
++                ("ManufactureDate", 20078), ("MaxCapacity", 6381), ("Temperature", 3041), ("PermanentFailureStatus", 0),
++            ]) + "<key>BatteryInstalled</key><true/><key>ExternalConnected</key><false/><key>IsCharging</key><false/></dict>")
++    }
++
++    private let now = Date(timeIntervalSince1970: 1_798_000_000)
++
++    // MARK: Battery
++
++    func testAppleSiliconAgreesWithSystemSettings() throws {
++        let battery = try XCTUnwrap(
++            Battery.read(report: report(), registry: silicon(), power: power, adapter: ["Watts": 67], appleSilicon: true, now: now))
++        XCTAssertEqual(battery.capacity, 84, "The number of macOS, not 4800 ÷ 6075")
++        XCTAssertTrue(battery.official)
++        XCTAssertEqual(battery.full, 4800, "MaxCapacity is a percentage here")
++        XCTAssertEqual(battery.design, 6075)
++        XCTAssertEqual(battery.cycles, 224)
++        XCTAssertEqual(battery.limit, 1000)
++        XCTAssertEqual(battery.condition, .normal)
++        XCTAssertEqual(battery.charge, 76)
++        XCTAssertEqual(battery.flow, .charging)
++        XCTAssertEqual(battery.minutes, 72)
++        XCTAssertEqual(battery.watts, 67)
++        XCTAssertEqual(try XCTUnwrap(battery.celsius), 30.88, accuracy: 0.001)
++        XCTAssertEqual(battery.made, date(2023, 5, 24))
++        XCTAssertEqual(battery.judgement.verdict, .good)
++    }
++
++    func testKeysThatMovedInNewerVersionsAreFound() throws {
++        let battery = try XCTUnwrap(
++            Battery.read(report: report(capacity: "80%", cycles: 561), registry: moved(), power: nil, sensor: 31.5, appleSilicon: true, now: now))
++        XCTAssertEqual(battery.full, 6804)
++        XCTAssertEqual(battery.design, 8694)
++        XCTAssertEqual(battery.celsius, 31.5, "The sensor of the controller comes first")
++        XCTAssertNil(battery.made)
++        let alone = try XCTUnwrap(Battery.read(report: nil, registry: moved(), power: nil, appleSilicon: true, now: now))
++        XCTAssertEqual(alone.capacity, 81)
++        XCTAssertFalse(alone.official, "Worked out, and the screen says so")
++        XCTAssertEqual(alone.celsius, 37.5)
++        XCTAssertEqual(alone.cycles, 561)
++        XCTAssertNil(alone.condition)
++        XCTAssertEqual(alone.judgement.verdict, .good)
++    }
++
++    func testIntelCountsInMilliampereHours() throws {
++        let source: [String: Any] = [
++            "Current Capacity": 82, "Max Capacity": 100, "Is Charging": false, "Power Source State": "Battery Power",
++            "Time to Empty": 254, "BatteryHealth": "Good",
++        ]
++        let battery = try XCTUnwrap(Battery.read(report: nil, registry: intel(), power: source, appleSilicon: false, now: now))
++        XCTAssertEqual(battery.capacity, 87)
++        XCTAssertFalse(battery.official)
++        XCTAssertEqual(battery.full, 6381)
++        XCTAssertEqual(battery.made, date(2019, 3, 14))
++        XCTAssertEqual(battery.flow, .draining)
++        XCTAssertEqual(battery.minutes, 254)
++        XCTAssertNil(battery.watts)
++        XCTAssertNil(battery.celsius, "The unit is not certain on Intel, so only the sensor counts")
++        XCTAssertEqual(battery.condition, .normal)
++    }
++
++    func testAMacWithoutBattery() {
++        XCTAssertNil(Battery.read(report: desktop, registry: nil, power: nil, appleSilicon: false))
++        XCTAssertNil(Battery.read(report: nil, registry: ["BatteryInstalled": false, "MaxCapacity": 0], power: nil, appleSilicon: false))
++        XCTAssertNil(Battery.read(report: Data("not json".utf8), registry: nil, power: nil, appleSilicon: true))
++    }
++
++    /// The newest laptops hide the registry from other apps, and the report is all there is.
++    func testTheReportIsEnough() throws {
++        let battery = try XCTUnwrap(Battery.read(report: report(), registry: nil, power: nil, appleSilicon: true))
++        XCTAssertEqual(battery.capacity, 84)
++        XCTAssertEqual(battery.charge, 76)
++        XCTAssertEqual(battery.watts, 67)
++        XCTAssertTrue(battery.plugged)
++        XCTAssertNil(battery.limit)
++        XCTAssertNil(battery.celsius)
++    }
++
++    func testConditionAndWearOfTheBattery() throws {
++        func judged(_ health: String, _ capacity: String?, _ cycles: Int = 100) throws -> Judgement {
++            try XCTUnwrap(
++                Battery.read(report: report(health: health, capacity: capacity, cycles: cycles), registry: nil, power: power, appleSilicon: true)
++            ).judgement
++        }
++        for word in ["Fair", "Poor", "Check Battery"] {
++            let judgement = try judged(word, "91%")
++            XCTAssertEqual(judgement.verdict, .act)
++            XCTAssertTrue(judgement.alerts)
++            XCTAssertNotNil(judgement.step)
++        }
++        XCTAssertEqual(try judged("Good", "80%").verdict, .good)
++        XCTAssertEqual(try judged("Good", "79%").verdict, .watch)
++        XCTAssertFalse(try judged("Good", "79%").alerts, "Wear is normal and does not interrupt")
++        XCTAssertEqual(try judged("Good", "95%", 1000).verdict, .watch)
++        XCTAssertNil(try judged("Curious", "95%").verdict, "A word that is not known decides nothing")
++        XCTAssertEqual(try judged("Curious", "95%").reason, "macOS says: Curious.")
++        XCTAssertNil(Battery().judgement.verdict)
++    }
++
++    func testFlowOfTheCharge() throws {
++        func flow(_ changes: [String: Any]) -> Battery.Flow? {
++            Battery.read(report: nil, registry: nil, power: power.merging(changes) { $1 }, appleSilicon: true)?.flow
++        }
++        XCTAssertEqual(flow([:]), .charging)
++        XCTAssertEqual(flow(["Is Charging": false]), .held, "As with the limit of 80%")
++        XCTAssertEqual(flow(["Is Charging": false, "Is Charged": true]), .full)
++        XCTAssertEqual(flow(["Is Charging": false, "Power Source State": "Battery Power"]), .draining)
++        let waiting = Battery.read(report: nil, registry: nil, power: power.merging(["Time to Full Charge": -1]) { $1 }, appleSilicon: true)
++        XCTAssertNil(try XCTUnwrap(waiting).minutes)
++    }
++
++    func testDatesOfManufacture() {
++        XCTAssertEqual(Battery.made(20078, now: now), date(2019, 3, 14))
++        XCTAssertNil(Battery.made(5, now: now), "January 1980")
++        // "900618" would be the year 2082. That battery has no date in macOS either.
++        XCTAssertNil(Battery.made(ascii("900618"), now: now))
++        XCTAssertEqual(Battery.made(ascii("320318"), now: now), date(2024, 3, 18))
++        XCTAssertNil(Battery.made(ascii("329918"), now: now))
++        XCTAssertNil(Battery.made(ascii("3x0318"), now: now))
++    }
++    private func ascii(_ text: String) -> Int { text.utf8.reversed().reduce(0) { $0 << 8 | Int($1) } }
++    private func date(_ year: Int, _ month: Int, _ day: Int) -> Date? {
++        var calendar = Calendar(identifier: .gregorian)
++        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
++        return calendar.date(from: DateComponents(year: year, month: month, day: day))
++    }
++
++    // MARK: Disks
++
++    private func info(
++        _ id: String = "disk0", model: String, bus: String, inside: Bool = true, solid: Bool? = true, smart: String,
++        size: Int = 994_662_584_320, place: String = "Physical", log: String = "<dict/>"
++    ) -> Data {
++        let state = solid.map { "<key>SolidState</key><\($0)/>" } ?? ""
++        return plist(
++            "<dict><key>BusProtocol</key><string>\(bus)</string><key>DeviceIdentifier</key><string>\(id)</string>"
++                + "<key>Internal</key><\(inside)/><key>IORegistryEntryName</key><string>\(model) Media</string>"
++                + "<key>MediaName</key><string>\(model)</string><key>SMARTDeviceSpecificKeysMayVaryNotGuaranteed</key>\(log)"
++                + "<key>SMARTStatus</key><string>\(smart)</string><key>Size</key><integer>\(size)</integer>\(state)"
++                + "<key>TotalSize</key><integer>\(size)</integer><key>VirtualOrPhysical</key><string>\(place)</string><key>WholeDisk</key><true/></dict>")
++    }
++    private func log(_ changes: [String: Int] = [:]) -> String {
++        var values = [
++            "AVAILABLE_SPARE": 100, "AVAILABLE_SPARE_THRESHOLD": 99, "CONTROLLER_BUSY_TIME_0": 0, "CONTROLLER_BUSY_TIME_1": 0,
++            "DATA_UNITS_READ_0": 24_701_683, "DATA_UNITS_READ_1": 0, "DATA_UNITS_WRITTEN_0": 10_210_819, "DATA_UNITS_WRITTEN_1": 0,
++            "HOST_READ_COMMANDS_0": 470_220_191, "HOST_READ_COMMANDS_1": 0, "MEDIA_ERRORS_0": 0, "MEDIA_ERRORS_1": 0,
++            "NUM_ERROR_INFO_LOG_ENTRIES_0": 0, "PERCENTAGE_USED": 0, "POWER_CYCLES_0": 228, "POWER_CYCLES_1": 0,
++            "POWER_ON_HOURS_0": 254, "POWER_ON_HOURS_1": 0, "TEMPERATURE": 302, "UNSAFE_SHUTDOWNS_0": 17, "UNSAFE_SHUTDOWNS_1": 0,
++        ]
++        values.merge(changes) { $1 }
++        return "<dict>" + numbers(values.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }) + "</dict>"
++    }
++
++    func testTheDiskOfAnAppleSiliconMac() throws {
++        let drive = try XCTUnwrap(
++            Drive.read(info: info(model: "APPLE SSD AP1024Z", bus: "Apple Fabric", smart: "Verified", log: log())))
++        XCTAssertEqual(drive.model, "APPLE SSD AP1024Z")
++        XCTAssertEqual(drive.kind, .ssd)
++        XCTAssertTrue(drive.inside)
++        XCTAssertEqual(drive.smart, .verified)
++        XCTAssertEqual(drive.life, 100)
++        XCTAssertEqual(drive.spare, 100)
++        XCTAssertEqual(drive.written, 5_227_939_328_000)
++        XCTAssertEqual(drive.read, 12_647_261_696_000)
++        XCTAssertEqual(drive.hours, 254)
++        XCTAssertEqual(drive.starts, 228)
++        XCTAssertEqual(drive.cuts, 17)
++        XCTAssertEqual(drive.errors, 0)
++        XCTAssertEqual(try XCTUnwrap(drive.celsius), 28.85, accuracy: 0.001)
++        XCTAssertEqual(drive.judgement, Judgement(.good, "The disk reports no problem."))
++    }
++
++    /// The two machines of the validation, exactly as they answer.
++    func testVirtualDisksReportNothing() throws {
++        let intel = try XCTUnwrap(Drive.read(info: info(model: "VEERTU ANKA", bus: "SATA", solid: false, smart: "Not Supported")))
++        XCTAssertEqual(intel.kind, .hard)
++        XCTAssertNil(intel.judgement.verdict)
++        XCTAssertNotNil(intel.judgement.step)
++        XCTAssertFalse(intel.speaks)
++        let silicon = try XCTUnwrap(
++            Drive.read(info: info(model: "Apple Inc. VirtIO Block Media", bus: "", smart: "Not Supported", place: "Unknown")))
++        XCTAssertEqual(silicon.model, "Apple Inc. VirtIO Block")
++        XCTAssertEqual(silicon.kind, .ssd)
++        XCTAssertNil(silicon.judgement.verdict)
++        XCTAssertNil(Drive.read(info: info("disk2", model: "Disk Image", bus: "Disk Image", smart: "Not Supported", place: "Virtual")))
++        XCTAssertNil(Drive.read(info: info("disk4", model: "Card Reader", bus: "USB", smart: "Not Supported", size: 0)))
++        XCTAssertNil(Drive.read(info: Data("disk9 not found".utf8)))
++    }
++
++    func testAnUSBDiskIsNotJudged() throws {
++        let drive = try XCTUnwrap(
++            Drive.read(info: info("disk5", model: "Elements 25A3", bus: "USB", inside: false, solid: nil, smart: "Not Supported")))
++        XCTAssertEqual(drive.kind, .unknown)
++        XCTAssertNil(drive.life)
++        XCTAssertNil(drive.judgement.verdict)
++        XCTAssertTrue(drive.judgement.reason.contains("USB"))
++        // An adapter that answers with an empty page does not make a dead disk.
++        let zeros = Dictionary(uniqueKeysWithValues: ["AVAILABLE_SPARE", "TEMPERATURE", "POWER_ON_HOURS_0", "DATA_UNITS_WRITTEN_0"].map { ($0, 0) })
++        let empty = try XCTUnwrap(
++            Drive.read(info: info("disk5", model: "Case", bus: "USB", inside: false, smart: "Not Supported", log: log(zeros))))
++        XCTAssertNil(empty.spare)
++        XCTAssertNil(empty.judgement.verdict)
++    }
++
++    func testVerdictsOfTheDisks() throws {
++        func judged(_ smart: String = "Verified", _ changes: [String: Int] = [:]) throws -> Judgement {
++            try XCTUnwrap(Drive.read(info: info(model: "SSD", bus: "PCI-Express", inside: false, smart: smart, log: log(changes)))).judgement
++        }
++        XCTAssertEqual(try judged("Failing").verdict, .act)
++        XCTAssertTrue(try judged("Failing").alerts)
++        XCTAssertEqual(try judged("Verified", ["PERCENTAGE_USED": 79]).verdict, .good)
++        XCTAssertEqual(try judged("Verified", ["PERCENTAGE_USED": 92]).verdict, .watch)
++        XCTAssertTrue(try judged("Verified", ["PERCENTAGE_USED": 92]).alerts)
++        XCTAssertEqual(try judged("Verified", ["PERCENTAGE_USED": 118]).verdict, .act)
++        XCTAssertEqual(try judged("Verified", ["AVAILABLE_SPARE": 98]).verdict, .watch)
++        XCTAssertFalse(try judged("Verified", ["AVAILABLE_SPARE": 98]).alerts)
++        XCTAssertEqual(try judged("Verified", ["AVAILABLE_SPARE": 6, "AVAILABLE_SPARE_THRESHOLD": 10]).verdict, .act)
++        XCTAssertEqual(try judged("Verified", ["MEDIA_ERRORS_0": 1]).reason, "It counted 1 error that it could not correct.")
++        XCTAssertEqual(try judged("Verified", ["MEDIA_ERRORS_0": 3, "PERCENTAGE_USED": 101]).verdict, .act, "The most serious one speaks")
++        XCTAssertEqual(try judged("Not Supported").verdict, .good, "The log is enough")
++    }
++
++    func testVolumesOfEachDisk() throws {
++        func volume(_ id: String, _ name: String, _ place: String?) -> String {
++            "<dict><key>DeviceIdentifier</key><string>\(id)</string><key>VolumeName</key><string>\(name)</string>"
++                + (place.map { "<key>MountPoint</key><string>\($0)</string>" } ?? "") + "</dict>"
++        }
++        func part(_ id: String, _ mark: String) -> String {
++            "<dict><key>DeviceIdentifier</key><string>\(id)</string><key>DiskUUID</key><string>\(mark)</string></dict>"
++        }
++        let list = plist(
++            "<dict><key>AllDisksAndPartitions</key><array>"
++                + "<dict><key>DeviceIdentifier</key><string>disk0</string><key>Partitions</key><array>" + part("disk0s1", "A") + part("disk0s2", "B") + "</array></dict>"
++                + "<dict><key>DeviceIdentifier</key><string>disk2</string><key>APFSPhysicalStores</key><array><dict><key>DeviceIdentifier</key><string>disk0s2</string></dict></array>"
++                + "<key>APFSVolumes</key><array>" + volume("disk2s5", "Data", "/System/Volumes/Data") + volume("disk2s7", "Projects", "/Volumes/Projects")
++                + volume("disk2s1", "Macintosh HD", nil) + volume("disk2s1s1", "Macintosh HD", "/") + volume("disk2s2", "Preboot", "/System/Volumes/Preboot") + "</array></dict>"
++                + "<dict><key>DeviceIdentifier</key><string>disk5</string><key>MountPoint</key><string>/Volumes/CAMERA</string><key>VolumeName</key><string>CAMERA</string></dict>"
++                + "<dict><key>DeviceIdentifier</key><string>disk6</string><key>Partitions</key><array>" + volume("disk6s1", "EFI", nil) + volume("disk6s2", "Backup", "/Volumes/Backup") + "</array></dict>"
++                + "</array><key>WholeDisks</key><array><string>disk0</string><string>disk5</string><string>disk6</string><string>../x</string></array></dict>")
++        XCTAssertEqual(Drive.identifiers(list), ["disk0", "disk5", "disk6"])
++        func names(_ id: String) throws -> [String] {
++            try XCTUnwrap(Drive.read(info: info(id, model: "Disk", bus: "USB", smart: "Not Supported"), list: list)).volumes
++        }
++        XCTAssertEqual(try names("disk0"), ["Macintosh HD", "Projects"], "The parts of macOS are not volumes for a person")
++        XCTAssertEqual(try names("disk5"), ["CAMERA"])
++        XCTAssertEqual(try names("disk6"), ["Backup"])
++        let one = try XCTUnwrap(Drive.read(info: info(model: "Disk", bus: "USB", smart: "Not Supported"), list: list))
++        let again = try XCTUnwrap(Drive.read(info: info("disk7", model: "Disk", bus: "USB", smart: "Not Supported")))
++        XCTAssertEqual(one.key.count, 16)
++        XCTAssertNotEqual(one.key, again.key)
++    }
++
++    // MARK: Over time
++
++    func testOneLineADay() throws {
++        var log = HealthLog()
++        var battery = Battery()
++        battery.capacity = 91
++        battery.cycles = 300
++        var drive = Drive(id: "disk0", model: "SSD")
++        drive.key = "a"
++        drive.used = 2
++        drive.written = 1_000
++        let start = Date(timeIntervalSince1970: 1_790_000_000)
++        XCTAssertTrue(log.add(battery, [], at: start))
++        XCTAssertFalse(log.add(battery, [], at: start.addingTimeInterval(60)))
++        XCTAssertTrue(log.add(battery, [drive], at: start.addingTimeInterval(120)), "A disk connected later the same day")
++        XCTAssertFalse(log.add(nil, [Drive(id: "disk1", model: "Silent")], at: start.addingTimeInterval(180)))
++        XCTAssertEqual(log.entries.count, 1)
++        XCTAssertNil(log.capacity)
++        for day in 1...40 {
++            battery.capacity = 91 - day / 20
++            drive.written = 1_000 + Int64(day) * 50
++            XCTAssertTrue(log.add(battery, [drive], at: start.addingTimeInterval(Double(day) * 86400)))
++        }
++        XCTAssertEqual(log.capacity?.first?.value, 91)
++        XCTAssertEqual(log.capacity?.last?.value, 89)
++        XCTAssertEqual(log.life("a")?.count, 41)
++        XCTAssertNil(log.life("b"))
++        XCTAssertEqual(log.pace("a"), 50)
++        let copy = try JSONDecoder().decode(HealthLog.self, from: JSONEncoder().encode(log))
++        XCTAssertEqual(copy, log)
++        // A clock that goes back does not leave the days out of order.
++        log.add(battery, [], at: start.addingTimeInterval(10 * 86400))
++        XCTAssertEqual(log.entries.last?.day, log.entries.map(\.day).max())
++    }
++
++    func testTheRecordStaysSmall() {
++        var log = HealthLog()
++        var battery = Battery()
++        battery.capacity = 90
++        for day in 0..<2_000 { log.add(battery, [], at: Date(timeIntervalSince1970: Double(day) * 86400)) }
++        XCTAssertLessThan(log.entries.count, 460)
++        XCTAssertGreaterThan(log.entries.count, 400)
++        XCTAssertEqual(log.entries.first?.day, 0)
++        XCTAssertEqual(log.entries.map(\.day), log.entries.map(\.day).sorted())
++    }
++
++    func testEachVerdictIsNewsOnce() {
++        var log = HealthLog()
++        XCTAssertTrue(log.isNews("battery", .good))
++        XCTAssertFalse(log.isNews("battery", .good))
++        XCTAssertTrue(log.isNews("battery", .act))
++        XCTAssertFalse(log.isNews("battery", nil))
++        XCTAssertFalse(log.isNews("battery", .act), "Silence in between does not repeat the alert")
++        XCTAssertTrue(log.isNews("disk", .act))
++    }
++}
+diff --git a/BrisaTests/HealthTests.swift b/BrisaTests/HealthTests.swift
+index 06b872a..943028e 100644
+--- a/BrisaTests/HealthTests.swift
++++ b/BrisaTests/HealthTests.swift
+@@ -1,4 +1,113 @@
++import BrisaCore
+ import XCTest
+ 
++/// The reading of the real machine, and the record and the alerts with readings made here.
+ @MainActor
+-final class HealthTests: XCTestCase {}
++final class HealthTests: XCTestCase {
++    func testTheProbeAgreesWithThisMac() async throws {
++        let began = Date()
++        let reading = await HealthProbe().read(whole: true, sensor: nil)
++        print("Health read in \(Date().timeIntervalSince(began)) s: \(reading.drives.count) disks, battery \(reading.battery != nil)")
++        let list = await Command.run("/usr/sbin/diskutil", ["list", "-plist", "physical"])
++        XCTAssertEqual(Set(reading.drives.map(\.id)), Set(Drive.identifiers(Data(list.out.utf8))))
++        let first = try XCTUnwrap(reading.drives.first)
++        XCTAssertTrue(first.inside, "The disk with macOS comes first")
++        XCTAssertGreaterThan(first.size, 10_000_000_000)
++        XCTAssertFalse(first.volumes.isEmpty, "The startup volume lives in it")
++        for name in first.volumes { XCTAssertFalse(["Preboot", "Recovery", "VM", "Data", "Update"].contains(name)) }
++        let entry = await Command.run("/usr/sbin/ioreg", ["-r", "-c", "AppleSmartBattery"])
++        XCTAssertEqual(reading.battery != nil, !entry.out.isEmpty)
++        if let battery = reading.battery {
++            let report = await Command.run("/usr/sbin/system_profiler", ["SPPowerDataType"])
++            if battery.official { XCTAssertTrue(report.out.contains("Maximum Capacity: \(battery.capacity ?? 0)%")) }
++            XCTAssertNotNil(battery.charge)
++        }
++        XCTAssertFalse(reading.sample)
++    }
++
++    func testARecordForThisAccountOnly() async throws {
++        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Brisa-" + UUID().uuidString)
++        defer { try? FileManager.default.removeItem(at: folder) }
++        let file = folder.appendingPathComponent("deep/health.json")
++        let probe = FixedHealth()
++        let health = Health(probe: probe, file: file)
++        await health.update()
++        XCTAssertEqual(health.log.entries.count, 1)
++        let rights = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
++        XCTAssertEqual(rights, 0o600)
++        let text = try String(contentsOf: file, encoding: .utf8)
++        XCTAssertFalse(text.contains("Family") || text.contains("FAST"), "No names in the record")
++        XCTAssertEqual(Health(probe: probe, file: file).log, health.log)
++        // Something else in the place of the record is ignored.
++        try Data("{".utf8).write(to: file)
++        XCTAssertEqual(Health(probe: probe, file: file).log.entries, [])
++    }
++
++    func testAlertsOncePerChangeOfVerdict() async throws {
++        let probe = FixedHealth()
++        let health = Health(probe: probe)
++        var alerts = [(AlertKind, AlertLevel, String)]()
++        health.alert = { kind, level, title, _ in alerts.append((kind, level, title)) }
++        await health.update()
++        XCTAssertEqual(alerts.count, 0)
++        XCTAssertEqual(health.worst, .good)
++        await probe.change { battery, drive in
++            battery.condition = .service
++            drive.smart = .failing
++        }
++        await health.update(whole: false)
++        XCTAssertEqual(alerts.count, 0, "The light reading does not look at what changes in months")
++        for _ in 0..<3 { await health.update() }
++        XCTAssertEqual(alerts.map(\.0), [.battery, .drive])
++        XCTAssertEqual(alerts.map(\.1), [.warning, .urgent])
++        XCTAssertEqual(alerts.last?.2, "Family is failing")
++        XCTAssertEqual(health.worst, .act)
++        await probe.change { battery, drive in
++            battery.condition = .normal
++            battery.capacity = 70
++            drive.smart = .verified
++            drive.used = 93
++        }
++        await health.update()
++        XCTAssertEqual(alerts.map(\.2).dropFirst(2), ["Family is wearing out"], "A worn battery is normal and only shows on the screen")
++    }
++
++    func testWhatTheAssistantsRead() async throws {
++        let health = Health(probe: FixedHealth())
++        XCTAssertEqual(health.summary, [])
++        await health.update()
++        XCTAssertEqual(health.summary.count, 2)
++        XCTAssertEqual(
++            health.summary[0],
++            "Battery: 91% of its capacity when new, 287 of 1000 cycles, condition normal, 76% charged, charging, 31\u{00A0}°C")
++        XCTAssertTrue(health.summary[1].hasPrefix("Disk FAST SSD: SSD, 2 TB, Thunderbolt, The disk reports no problem"), health.summary[1])
++        XCTAssertFalse(health.summary.joined().contains("Family"), "The name of a volume may be the name of a person")
++    }
++}
++
++private actor FixedHealth: HealthProviding {
++    private var battery = Battery()
++    private var drive = Drive(id: "disk4", model: "FAST SSD")
++    init() {
++        battery.capacity = 91
++        battery.official = true
++        battery.cycles = 287
++        battery.limit = 1000
++        battery.condition = .normal
++        battery.charge = 76
++        battery.flow = .charging
++        battery.celsius = 31.2
++        drive.volumes = ["Family"]
++        drive.kind = .ssd
++        drive.bus = "PCI-Express"
++        drive.size = 2_000_000_000_000
++        drive.smart = .verified
++        drive.used = 3
++        drive.written = 5_000_000_000_000
++        drive.key = Drive(id: "disk4", model: "FAST SSD").id
++    }
++    func change(_ edit: @Sendable (inout Battery, inout Drive) -> Void) { edit(&battery, &drive) }
++    func read(whole: Bool, sensor: Double?) -> HealthReading {
++        HealthReading(date: Date(), battery: battery, drives: [drive])
++    }
++}
+diff --git a/BrisaUITests/Flow.swift b/BrisaUITests/Flow.swift
+index d0c70ce..c74fa6f 100644
+--- a/BrisaUITests/Flow.swift
++++ b/BrisaUITests/Flow.swift
+@@ -19,13 +19,14 @@ class FlowCase: XCTestCase {
+ 
+     /// With motion, as most people use it. One test keeps the setting of the machine.
+     func launch(
+-        _ home: URL, sensors: String? = nil, motion: Bool = true, chat: Bool = false
++        _ home: URL, sensors: String? = nil, motion: Bool = true, chat: Bool = false, health: String? = nil
+     ) -> XCUIApplication {
+         let app = XCUIApplication()
+         app.launchEnvironment["BRISA_TEST_HOME"] = home.path
+         app.launchEnvironment["BRISA_TEST_SENSORS"] = sensors
+         app.launchEnvironment["BRISA_TEST_MOTION"] = motion ? "1" : nil
+         app.launchEnvironment["BRISA_TEST_CHAT"] = chat ? "1" : nil
++        app.launchEnvironment["BRISA_TEST_HEALTH"] = health
+         app.launchArguments = ["-ApplePersistenceIgnoreState", "YES"]
+         app.launch()
+         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 15))
+diff --git a/BrisaUITests/HealthFlowTests.swift b/BrisaUITests/HealthFlowTests.swift
+index eea801f..10c3b63 100644
+--- a/BrisaUITests/HealthFlowTests.swift
++++ b/BrisaUITests/HealthFlowTests.swift
+@@ -1,4 +1,108 @@
+ import XCTest
+ 
+ @MainActor
+-final class HealthFlowTests: FlowCase {}
++final class HealthFlowTests: FlowCase {
++    private func open(_ app: XCUIApplication) {
++        app.buttons["nav-heart"].click()
++        XCTAssertTrue(app.staticTexts["Health"].waitForExistence(timeout: 5))
++    }
++    private func any(_ app: XCUIApplication, _ name: String) -> XCUIElement {
++        app.windows.firstMatch.descendants(matching: .any)[name].firstMatch
++    }
++
++    /// Whatever this machine has. The virtual ones have no battery, and their disks report nothing.
++    func testTheRealMachine() throws {
++        let app = launch(try temporaryHome())
++        open(app)
++        let nothing = any(app, "no-battery")
++        let capacity = any(app, "battery-capacity")
++        XCTAssertTrue(nothing.waitForExistence(timeout: 30) || capacity.exists)
++        XCTAssertTrue(any(app, "drive-disk0").waitForExistence(timeout: 5))
++        XCTAssertFalse(testData(app).exists)
++        sleep(1)
++        capture(app, "90-health-this-mac")
++        shrink(app)
++        capture(app, "91-health-this-mac-small")
++        app.terminate()
++    }
++
++    /// Everything that can go wrong at the same time, with invented values.
++    func testAWornBatteryAndSeveralDisks() throws {
++        let app = launch(try temporaryHome(), health: "worn")
++        XCTAssertTrue(any(app, "overview-health").waitForExistence(timeout: 10))
++        sleep(1)
++        capture(app, "92-overview-worn")
++        any(app, "overview-health").click()
++        XCTAssertTrue(any(app, "battery-advice").waitForExistence(timeout: 10))
++        XCTAssertTrue(testData(app).exists)
++        XCTAssertEqual(any(app, "battery-condition").value as? String ?? any(app, "battery-condition").label, "Service recommended")
++        sleep(2)
++        capture(app, "93-health-worn")
++        app.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -2000)
++        sleep(1)
++        capture(app, "94-health-worn-disks")
++        app.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: 2000)
++        shrink(app)
++        capture(app, "95-health-worn-small")
++        app.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -2000)
++        sleep(1)
++        capture(app, "96-health-worn-small-disks")
++        app.terminate()
++    }
++
++    /// A Mac mini or an iMac whose disk answers.
++    func testADesktopWithOneDisk() throws {
++        let app = launch(try temporaryHome(), health: "desktop")
++        XCTAssertTrue(any(app, "overview-health").waitForExistence(timeout: 10))
++        open(app)
++        XCTAssertTrue(any(app, "no-battery").waitForExistence(timeout: 10))
++        XCTAssertFalse(any(app, "capacity-history").exists)
++        sleep(1)
++        capture(app, "89-health-desktop")
++        app.terminate()
++    }
++
++    /// The first day: there is no past to show yet, and the page fits in the smallest window.
++    func testTheFirstDayOfALaptop() throws {
++        let app = launch(try temporaryHome(), health: "fresh")
++        open(app)
++        XCTAssertTrue(any(app, "battery-capacity").waitForExistence(timeout: 10))
++        XCTAssertFalse(any(app, "capacity-history").exists)
++        sleep(1)
++        capture(app, "87-health-first-day")
++        shrink(app)
++        capture(app, "88-health-first-day-small")
++        XCTAssertTrue(app.buttons["Power cuts"].firstMatch.isHittable)
++        app.terminate()
++    }
++
++    /// The most common case: a laptop that is well. The overview goes on fitting without scrolling.
++    func testALaptopThatIsWell() throws {
++        let app = launch(try temporaryHome(), health: "good")
++        XCTAssertTrue(any(app, "overview-health").waitForExistence(timeout: 10))
++        open(app)
++        XCTAssertTrue(any(app, "battery-capacity").waitForExistence(timeout: 10))
++        XCTAssertFalse(any(app, "battery-advice").exists)
++        XCTAssertTrue(any(app, "capacity-history").exists)
++        sleep(2)
++        capture(app, "97-health-good")
++        let term = app.buttons["Power cuts"].firstMatch
++        XCTAssertTrue(term.waitForExistence(timeout: 5))
++        term.click()
++        sleep(1)
++        capture(app, "98-health-term")
++        app.typeKey(.escape, modifierFlags: [])
++        shrink(app)
++        capture(app, "99-health-good-small")
++        app.buttons["nav-square.grid.2x2"].click()
++        XCTAssertTrue(app.staticTexts["metrics-heading"].waitForExistence(timeout: 5))
++        sleep(1)
++        capture(app, "99-overview-health-small")
++        let window = app.windows.firstMatch.frame
++        let title = app.buttons["Cache details"].firstMatch
++        XCTAssertTrue(title.isHittable)
++        XCTAssertLessThan(title.frame.maxY, window.maxY - 120, "The tiles fit in the smallest window")
++        XCTAssertTrue(window.contains(any(app, "overview-health").frame))
++        app.terminate()
++    }
++}
