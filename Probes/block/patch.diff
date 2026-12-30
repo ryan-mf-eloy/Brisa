@@ -1,3 +1,788 @@
+diff --git a/Brisa/App/Engine.swift b/Brisa/App/Engine.swift
+index 74eee08..fe33cb7 100644
+--- a/Brisa/App/Engine.swift
++++ b/Brisa/App/Engine.swift
+@@ -65,7 +65,8 @@ enum MenuValue: String, CaseIterable, Identifiable {
+         blocker = Blocker(
+             plan: test.map {
+                 BlockPlan(hosts: $0 + "/hosts", rules: $0 + "/rules", daemon: $0 + "/daemon.plist", live: false)
+-            } ?? .system)
++            } ?? .system, probe: test.map { BlockFileProbe(facts: $0 + "/block-facts.json") }, store: test == nil ? .standard : nil)
++        blocker.alarm = { [alerts] title, text in alerts.raise(.block, .warning, title, text) }
+         monitor.visible = false
+     }
+ 
+@@ -103,6 +104,7 @@ enum MenuValue: String, CaseIterable, Identifiable {
+         Engine.shared.alerts.start()
+         Engine.shared.health.start()
+         Engine.shared.sentinel.start()
++        Engine.shared.blocker.start()
+         // Opened by macOS together with the session: only the menu bar, without a window in the way.
+         let event = NSAppleEventManager.shared().currentAppleEvent
+         let session = event?.eventID == AEEventID(kAEOpenApplication)
+diff --git a/Brisa/Features/Network/BlockView.swift b/Brisa/Features/Network/BlockView.swift
+index 7b329d1..4ce3939 100644
+--- a/Brisa/Features/Network/BlockView.swift
++++ b/Brisa/Features/Network/BlockView.swift
+@@ -1,12 +1,15 @@
+ import BrisaCore
+ import SwiftUI
+ 
+-/// Sites and addresses this Mac does not reach. The list is prepared first and applied once, with one password.
++/// Sites and addresses this Mac does not reach. One step: what is on the list is blocked, and the line at the bottom
++/// says what happened when Brisa tried to open it.
+ struct BlockView: View {
+     @Environment(Blocker.self) private var blocker
+     @Environment(NetworkMonitor.self) private var network
++    @Environment(Monitor.self) private var monitor
+     @Environment(\.still) private var still
+     @FocusState private var typing: Bool
++    @State private var span = BlockSpan.always
+ 
+     /// Addresses the connection needs to go on working.
+     private var needed: [String] {
+@@ -22,102 +25,199 @@ struct BlockView: View {
+     }
+ 
+     var body: some View {
+-        @Bindable var blocker = blocker
+         VStack(alignment: .leading, spacing: 16) {
+-            HStack(spacing: 10) {
+-                HStack(spacing: 10) {
+-                    Image(systemName: "hand.raised").foregroundStyle(Ink.muted)
+-                    TextField("", text: $blocker.draft, prompt: Text(verbatim: "")).textFieldStyle(.plain)
+-                        .font(Face.text(15)).focused($typing).onSubmit(add).accessibilityLabel("Site or IP address")
+-                        .accessibilityIdentifier("block-field")
+-                        .background(alignment: .leading) {
+-                            if blocker.draft.isEmpty {
+-                                Text("example.com, 203.0.113.7 or 203.0.113.0/24").secondaryText(15).accessibilityHidden(true)
+-                            }
+-                        }
+-                }.padding(.horizontal, 16).frame(height: 46).background(Ink.panel, in: Capsule())
+-                    .overlay(Capsule().strokeBorder(typing ? Ink.pink : Color.clear, lineWidth: 1.5))
+-                Button("Add", action: add).buttonStyle(ActionStyle()).disabled(blocker.draft.isEmpty)
+-                    .accessibilityIdentifier("block-add")
+-                InfoTip(
+-                    "Works for every app and browser on this Mac. A site covers its usual names, like “www” and “m”, and the ones known for popular sites. It may cover others only if you add them. iCloud Private Relay, a VPN or a proxy may go around it. If a site is still open after you apply, quit the browser and open it again."
+-                )
+-            }.entrance()
++            entry.entrance()
+             if let problem = blocker.problem {
+                 Note(problem, symbol: "exclamationmark.triangle", tint: Ink.gold).accessibilityIdentifier("block-problem")
+             }
+-            if blocker.current.isEmpty && blocker.wanted.isEmpty {
++            if blocker.current.isEmpty {
+                 EmptyPane(
+                     symbol: "hand.raised", title: "Nothing is blocked",
+-                    text: "Add a site or an address. macOS asks for your password when you apply.")
++                    text: "Write a site or an address. macOS asks for your password, and Brisa checks that it closed.")
+             } else {
+                 HStack(alignment: .top, spacing: 16) {
+-                    column("Sites", "globe", blocker.current.sites, blocker.wanted.sites).entrance(1)
+-                    column("Addresses", "number", blocker.current.addresses, blocker.wanted.addresses).entrance(2)
++                    if !blocker.current.sites.isEmpty { column("Sites", "globe", blocker.current.sites).entrance(1) }
++                    if !blocker.current.addresses.isEmpty { column("Addresses", "number", blocker.current.addresses).entrance(2) }
+                 }.frame(maxHeight: .infinity)
++                BlockTruth().entrance(3)
++            }
++        }.padding(.top, 18).animation(still ? nil : Motion.touch, value: blocker.current)
++            .task(id: monitor.visible) {
++                // The network may change under the list, and what is over leaves it.
++                while monitor.visible && !Task.isCancelled {
++                    await blocker.check()
++                    try? await Task.sleep(for: .seconds(30))
++                }
+             }
+-            if blocker.changed || blocker.busy { footer.transition(.opacity) }
+-        }.padding(.top, 18).animation(still ? nil : Motion.touch, value: blocker.changed)
+-            .onAppear { blocker.refresh() }
+     }
+ 
+-    private func add() {
+-        if blocker.add(blocker.draft, needed: needed) { blocker.draft = "" }
+-        typing = true
++    // MARK: What to block
++
++    private var entry: some View {
++        @Bindable var blocker = blocker
++        return HStack(spacing: 10) {
++            HStack(spacing: 10) {
++                Image(systemName: "hand.raised").foregroundStyle(Ink.muted)
++                TextField("", text: $blocker.draft, prompt: Text(verbatim: "")).textFieldStyle(.plain)
++                    .font(Face.text(15)).focused($typing).onSubmit(block).accessibilityLabel("Site or IP address")
++                    .accessibilityIdentifier("block-field")
++                    .background(alignment: .leading) {
++                        if blocker.draft.isEmpty {
++                            Text("example.com, 203.0.113.7 or 203.0.113.0/24").secondaryText(15).lineLimit(1).accessibilityHidden(true)
++                        }
++                    }
++            }.padding(.horizontal, 16).frame(height: 46).background(Ink.panel, in: Capsule())
++                .overlay(Capsule().strokeBorder(typing ? Ink.pink : Color.clear, lineWidth: 1.5))
++            PillMenu(label: "For how long", title: span.title) {
++                Picker("For how long", selection: $span) {
++                    ForEach(BlockSpan.allCases, id: \.self) { Text($0.title).tag($0) }
++                }.pickerStyle(.inline)
++            }.accessibilityIdentifier("block-span")
++            Button(blocker.busy ? "One moment…" : "Block", action: block).buttonStyle(ActionStyle(primary: true))
++                .disabled(blocker.draft.isEmpty || blocker.busy).accessibilityIdentifier("block-add")
++            InfoTip(
++                "It closes the site and everything below it, for every app and browser of this Mac, also after a restart. Popular sites bring their other domains, like “youtu.be” for YouTube. A VPN or Tor inside a browser may go around it."
++            )
++        }
+     }
+ 
+-    private func column(_ title: String, _ symbol: String, _ current: [String], _ wanted: [String]) -> some View {
+-        let all = Array(Set(current + wanted)).sorted()
+-        return VStack(alignment: .leading, spacing: 6) {
++    private func block() {
++        guard !blocker.draft.isEmpty && !blocker.busy else { return }
++        Task {
++            if await blocker.block(blocker.draft, for: span, needed: needed) { blocker.draft = "" }
++            Soundboard.shared.play(blocker.problem == nil ? .scanDone : .notice)
++            typing = true
++        }
++    }
++
++    // MARK: What is blocked
++
++    private func column(_ title: String, _ symbol: String, _ entries: [String]) -> some View {
++        VStack(alignment: .leading, spacing: 6) {
+             HStack(spacing: 8) {
+                 Image(systemName: symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.muted)
+                 Text(title).font(Face.text(14, .medium)).foregroundStyle(Ink.muted)
++                Text(Fmt.count(entries.count)).font(Face.text(13, .bold)).monospacedDigit()
+                 Spacer()
+-                Text(Fmt.count(wanted.count)).font(Face.text(13, .bold)).monospacedDigit()
+-            }.padding(.horizontal, 10)
+-            ScrollView {
+-                LazyVStack(spacing: 2) {
+-                    ForEach(all, id: \.self) { row($0, site: title == "Sites", now: current.contains($0), next: wanted.contains($0)) }
++                if entries.count > 1 {
++                    Button("Unblock all") { unblock(entries) }.buttonStyle(LinkStyle()).disabled(blocker.busy)
+                 }
+-            }
++            }.padding(.horizontal, 10).frame(height: 22)
++            ScrollView {
++                LazyVStack(spacing: 2) { ForEach(entries, id: \.self) { BlockRow(entry: $0, unblock: { unblock([$0]) }) } }
++            }.scrollBounceBehavior(.basedOnSize)
+         }.padding(12).padding(.top, 4).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).card()
+     }
+ 
+-    private func row(_ entry: String, site: Bool, now: Bool, next: Bool) -> some View {
+-        let state = next ? (now ? "Blocked" : "Will be blocked") : "Will open again"
+-        let color = next ? (now ? Ink.coral : Ink.gold) : Ink.mint
+-        return HStack(spacing: 10) {
+-            Circle().fill(color).frame(width: 8, height: 8)
+-            Text(entry).font(Face.text(14, .bold)).strikethrough(!next, color: Ink.muted).lineLimit(1).truncationMode(.middle)
+-                .help(entry)
+-            if site {
+-                let others = BlockList.others(entry)
++    private func unblock(_ entries: [String]) {
++        Task {
++            await blocker.unblock(entries)
++            Soundboard.shared.play(blocker.problem == nil ? .restore : .notice)
++        }
++    }
++}
++
++private struct BlockRow: View {
++    @Environment(Blocker.self) private var blocker
++    let entry: String
++    let unblock: (String) -> Void
++
++    private var state: (word: String, color: Color) {
++        if blocker.moving.contains(entry) { return ("Waiting for your password", Ink.gold) }
++        switch blocker.report?.states[entry] {
++        case .blocked: return ("Blocked", Ink.coral)
++        case .partly: return ("Not in every browser", Ink.gold)
++        case .open: return ("Still open", Ink.gold)
++        case nil: return ("Checking…", Ink.muted)
++        }
++    }
++
++    var body: some View {
++        let state = state
++        let others = BlockList.zones(entry).dropFirst()
++        HStack(spacing: 10) {
++            Circle().fill(state.color).frame(width: 8, height: 8)
++            Text(entry).font(Face.text(14, .bold)).lineLimit(1).truncationMode(.middle).help(entry)
++            if !others.isEmpty {
+                 Text("+\(others.count)").secondaryText(12).monospacedDigit().help("Also " + others.joined(separator: ", "))
+-                    .accessibilityLabel("and \(others.count) related names")
++                    .accessibilityLabel("and \(others.count) related domains")
++            }
++            if let end = blocker.current.ends[entry] {
++                HStack(spacing: 5) {
++                    Image(systemName: "timer").font(.system(size: 10, weight: .semibold))
++                    Text(Self.until(end)).font(Face.text(12)).monospacedDigit()
++                }.foregroundStyle(Ink.muted).lineLimit(1).fixedSize().accessibilityElement(children: .combine)
+             }
+             Spacer(minLength: 6)
+-            Text(state).secondaryText(12)
+-            Button {
+-                if next { blocker.remove(entry) } else { _ = blocker.add(entry, needed: []) }
+-            } label: {
+-                Image(systemName: next ? "xmark" : "arrow.uturn.backward").font(.system(size: 11, weight: .bold))
+-                    .foregroundStyle(Ink.muted).frame(width: 26, height: 26).contentShape(Rectangle())
+-            }.buttonStyle(.plain).accessibilityLabel(next ? "Unblock \(entry)" : "Keep \(entry) blocked")
++            Text(state.word).secondaryText(12).lineLimit(1).fixedSize().accessibilityIdentifier("block-state-" + entry)
++            Button("Unblock") { unblock(entry) }.buttonStyle(LinkStyle()).disabled(blocker.busy)
++                .accessibilityLabel("Unblock " + entry)
+         }.padding(.horizontal, 10).frame(height: 42).rowSurface().accessibilityElement(children: .contain)
+     }
+ 
+-    private var footer: some View {
++    static func until(_ end: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
++        let midnight = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? end
++        if end == midnight { return "Until tomorrow" }
++        let time = String(Fmt.time(end).prefix(5))
++        return end < midnight ? "Until " + time : "Until " + time + ", " + Fmt.date(end)
++    }
++}
++
++/// One line with the result of the test and the one thing to do, if there is one.
++private struct BlockTruth: View {
++    @Environment(Blocker.self) private var blocker
++
++    var body: some View {
++        let advice = blocker.report?.advice
+         HStack(spacing: 14) {
+-            Text(blocker.changes == 1 ? "1 change" : Fmt.count(blocker.changes) + " changes").font(Face.display(20))
+-            Text("Not applied yet").secondaryText()
+-            Spacer()
+-            Button("Discard") { blocker.revert() }.buttonStyle(ActionStyle(quiet: true)).disabled(blocker.busy)
+-            Button(blocker.busy ? "Applying…" : "Apply") {
+-                Task {
+-                    await blocker.apply()
+-                    Soundboard.shared.play(blocker.problem == nil ? .scanDone : .notice)
++            Image(systemName: advice == nil ? "checkmark.shield" : "exclamationmark.triangle")
++                .font(.system(size: 19, weight: .medium)).foregroundStyle(blocker.report == nil ? Ink.muted : advice == nil ? Ink.mint : Ink.gold)
++                .frame(width: 26).accessibilityHidden(true)
++            VStack(alignment: .leading, spacing: 3) {
++                HStack(spacing: 4) {
++                    Text(title(advice)).font(Face.display(17)).lineLimit(1).accessibilityIdentifier("block-truth")
++                    if advice == nil && blocker.report != nil {
++                        InfoTip(
++                            "Browsers say that the site cannot be reached, that a proxy does not answer or that there is no internet. It is only for what is blocked. Some sites, like YouTube, may still show a page that they saved in the browser, without their content."
++                        )
++                    }
+                 }
+-            }.buttonStyle(ActionStyle(primary: true)).disabled(blocker.busy).accessibilityIdentifier("block-apply")
+-        }.padding(.horizontal, 18).frame(height: 64).card(32)
++                Text(detail(advice)).secondaryText().fixedSize(horizontal: false, vertical: true)
++            }
++            Spacer(minLength: 10)
++            if blocker.invented { Chip("Test data", symbol: "testtube.2", tint: Ink.gold).accessibilityIdentifier("test-data") }
++            if let advice {
++                Button(advice.button) { act(advice.action) }.buttonStyle(ActionStyle(primary: true)).disabled(blocker.busy)
++                    .accessibilityIdentifier("block-action")
++            }
++            Button {
++                Task { await blocker.check() }
++            } label: {
++                Image(systemName: "arrow.clockwise").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted)
++                    .frame(width: 30, height: 30).contentShape(Rectangle())
++            }.buttonStyle(.plain).disabled(blocker.busy).help("Check again").accessibilityLabel("Check again")
++        }.padding(.horizontal, 20).padding(.vertical, 14).frame(minHeight: 72).card(26)
++            .accessibilityElement(children: .contain)
++    }
++
++    private func title(_ advice: BlockReport.Advice?) -> String {
++        guard blocker.report != nil else { return "Checking…" }
++        return advice?.title ?? "Nothing gets through"
++    }
++    private func detail(_ advice: BlockReport.Advice?) -> String {
++        guard blocker.report != nil else { return "Brisa is trying to open what is on the list." }
++        return advice?.text ?? "Brisa tried to open it at " + Fmt.time(blocker.checked) + "."
++    }
++
++    private func act(_ action: BlockReport.Action) {
++        switch action {
++        case .apply: Task { await blocker.repair() }
++        case .reopen(let browsers): Task { await blocker.reopen(browsers) }
++        case .network: open("com.apple.Network-Settings.extension")
++        case .items: open("com.apple.LoginItems-Settings.extension")
++        }
++    }
++    private func open(_ pane: String) {
++        if let url = URL(string: "x-apple.systempreferences:" + pane) { NSWorkspace.shared.open(url) }
+     }
+ }
+diff --git a/Brisa/Services/BlockCheck.swift b/Brisa/Services/BlockCheck.swift
+index 886f173..99a683b 100644
+--- a/Brisa/Services/BlockCheck.swift
++++ b/Brisa/Services/BlockCheck.swift
+@@ -1,2 +1,199 @@
++import AppKit
+ import BrisaCore
++import CFNetwork
+ import Foundation
++import SystemConfiguration
++
++/// Tries the list on this Mac, because a list that was written is not yet a site that does not open.
++protocol BlockProbing: Sendable {
++    /// Beginnings of the addresses these sites answer from now, before they are blocked.
++    func places(_ sites: [String]) async -> [String]
++    func flows() async -> [Flow]
++    func facts(_ list: BlockList, _ plan: BlockPlan) async -> BlockFacts
++}
++
++/// Asks macOS the same questions as an app that opens a site. When the block holds, nothing leaves the Mac.
++struct BlockProbe: BlockProbing {
++    func places(_ sites: [String]) async -> [String] {
++        let names = Set(sites.flatMap { BlockList.names($0) + BlockList.zones($0) })
++        return BlockPlan.near(await Self.each(names, limit: 3) { Self.addresses($0) }.flatMap(\.1).sorted())
++    }
++
++    func flows() async -> [Flow] {
++        Flow.read(await Command.run("/usr/bin/nettop", ["-L", "1", "-n", "-x", "-J", "state"]).out)
++    }
++
++    func facts(_ list: BlockList, _ plan: BlockPlan) async -> BlockFacts {
++        var facts = BlockFacts()
++        let written = plan.named()
++        // Names: what is in the file and what macOS really answers.
++        let answers = await Self.each(Set(list.sites), limit: 8) { Self.addresses($0) }
++        let real = Set(answers.filter { !$0.1.allSatisfy { $0 == "0.0.0.0" || $0 == "::" } }.map(\.0))
++        facts.named = Set(list.sites.filter { written.contains($0) && !real.contains($0) })
++        facts.routed = Self.routed(list.sites)
++        let automatic = Self.automatic()
++        facts.automatic = automatic.0
++        facts.covered = automatic.1 ?? Set(list.sites)
++        if facts.automatic == .ours && !facts.covered.isSuperset(of: list.sites) { facts.automatic = .missing }
++        async let kept = Command.run("/bin/launchctl", ["print", "system/" + BlockPlan.label]).status == 0
++        async let sites = Self.answering(list.sites)
++        let addresses = await Self.each(Set(list.addresses), limit: 6) { entry in
++            BlockList.sample(entry).map { sample in [443, 80].contains { Self.connects(sample, UInt16($0)) } } ?? false
++        }
++        facts.loaded = list.addresses.isEmpty || plan.isLoaded(session: Self.session())
++        facts.reached = await sites.union(addresses.filter(\.1).map(\.0))
++        facts.kept = await kept
++        return facts
++    }
++
++    // MARK: Names
++
++    private static func addresses(_ name: String) -> [String] {
++        var hints = addrinfo()
++        hints.ai_socktype = SOCK_STREAM
++        var list: UnsafeMutablePointer<addrinfo>?
++        guard getaddrinfo(name, nil, &hints, &list) == 0 else { return [] }
++        defer { freeaddrinfo(list) }
++        var found = [String]()
++        var next = list
++        while let item = next {
++            var text = [CChar](repeating: 0, count: Int(NI_MAXHOST))
++            if getnameinfo(item.pointee.ai_addr, item.pointee.ai_addrlen, &text, socklen_t(text.count), nil, 0, NI_NUMERICHOST) == 0 {
++                found.append(String(decoding: text.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self))
++            }
++            next = item.pointee.ai_next
++        }
++        return found
++    }
++
++    /// Runs what blocks a thread for each one, outside the threads of Swift. What does not end in time is left behind.
++    private static func each<T: Sendable>(
++        _ entries: Set<String>, limit: Double, _ work: @escaping @Sendable (String) -> T
++    ) async -> [(String, T)] {
++        guard !entries.isEmpty else { return [] }
++        let (stream, sink) = AsyncStream.makeStream(of: (String, T)?.self)
++        let queue = DispatchQueue(label: "brisa.block", qos: .userInitiated, attributes: .concurrent)
++        for entry in entries { queue.async { sink.yield((entry, work(entry))) } }
++        DispatchQueue.global().asyncAfter(deadline: .now() + limit) { sink.yield(nil) }
++        var results = [(String, T)]()
++        for await result in stream {
++            guard let result else { break }
++            results.append(result)
++            if results.count == entries.count { break }
++        }
++        return results
++    }
++
++    // MARK: Ways out
++
++    /// Sites that Safari and the apps of macOS send nowhere. Asked for a name nobody wrote, below the site.
++    private static func routed(_ sites: [String]) -> Set<String> {
++        guard let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue() else { return [] }
++        return Set(
++            sites.filter { site in
++                guard let url = URL(string: "https://brisa-check." + site + "/"),
++                    let way = (CFNetworkCopyProxiesForURL(url as CFURL, settings).takeRetainedValue() as? [[String: Any]])?.first
++                else { return false }
++                return way[kCFProxyHostNameKey as String] as? String == "127.0.0.1" && way[kCFProxyPortNumberKey as String] as? Int == 9
++            })
++    }
++
++    /// What Chrome, Edge and Firefox read from the network in use.
++    private static func automatic() -> (BlockFacts.Automatic, Set<String>?) {
++        let now = SCDynamicStoreCopyProxies(nil) as? [String: Any] ?? [:]
++        func on(_ key: String) -> Bool { now[key + "Enable"] as? Int == 1 }
++        if on("ProxyAutoConfig") {
++            let zones = (now["ProxyAutoConfigURLString"] as? String).flatMap(BlockPlan.zones(ofAutomaticFile:))
++            return zones == nil ? (.other, []) : (.ours, zones)
++        }
++        if ["ProxyAutoDiscovery", "HTTP", "HTTPS", "SOCKS"].contains(where: on) { return (.other, []) }
++        // Without any network there is nothing to go around.
++        let store = SCDynamicStoreCreate(nil, "Brisa" as CFString, nil, nil)
++        let online = ["IPv4", "IPv6"].contains { SCDynamicStoreCopyValue(store, "State:/Network/Global/\($0)" as CFString) != nil }
++        return (online ? .missing : .ours, nil)
++    }
++
++    /// Sites that answer, as an app that follows the settings of macOS and as one that does not.
++    private static func answering(_ sites: [String]) async -> Set<String> {
++        let follows = URLSessionConfiguration.ephemeral
++        let ignores = URLSessionConfiguration.ephemeral
++        ignores.connectionProxyDictionary = [:]
++        let sessions = [follows, ignores].map { settings -> URLSession in
++            settings.timeoutIntervalForRequest = 6
++            return URLSession(configuration: settings, delegate: Still(), delegateQueue: nil)
++        }
++        defer { sessions.forEach { $0.invalidateAndCancel() } }
++        return await withTaskGroup(of: String?.self) { group in
++            for site in sites {
++                for (session, name) in sessions.flatMap({ session in [site, "www." + site].map { (session, $0) } }) {
++                    guard let url = URL(string: "https://" + name + "/") else { continue }
++                    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
++                    request.httpMethod = "HEAD"
++                    group.addTask { [request] in (try? await session.data(for: request))?.1 is HTTPURLResponse ? site : nil }
++                }
++            }
++            var found = Set<String>()
++            for await site in group { if let site { found.insert(site) } }
++            return found
++        }
++    }
++
++    /// The first answer is enough. It never goes on to another site.
++    private final class Still: NSObject, URLSessionTaskDelegate {
++        func urlSession(
++            _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
++            newRequest request: URLRequest
++        ) async -> URLRequest? { nil }
++    }
++
++    // MARK: Addresses
++
++    private static func connects(_ address: String, _ port: UInt16) -> Bool {
++        var hints = addrinfo()
++        hints.ai_flags = AI_NUMERICHOST
++        hints.ai_socktype = SOCK_STREAM
++        var list: UnsafeMutablePointer<addrinfo>?
++        guard getaddrinfo(address, String(port), &hints, &list) == 0, let place = list?.pointee else { return false }
++        defer { freeaddrinfo(list) }
++        let handle = socket(place.ai_family, SOCK_STREAM, 0)
++        guard handle >= 0 else { return false }
++        defer { close(handle) }
++        _ = fcntl(handle, F_SETFL, O_NONBLOCK)
++        if connect(handle, place.ai_addr, place.ai_addrlen) == 0 { return true }
++        guard errno == EINPROGRESS else { return false }
++        var wait = pollfd(fd: handle, events: Int16(POLLOUT), revents: 0)
++        guard poll(&wait, 1, 2000) == 1 else { return false }
++        var problem: Int32 = 0
++        var size = socklen_t(MemoryLayout<Int32>.size)
++        return getsockopt(handle, SOL_SOCKET, SO_ERROR, &problem, &size) == 0 && problem == 0
++    }
++
++    /// Another one each time the Mac starts.
++    private static func session() -> String {
++        var size = 0
++        guard sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 1 else { return "" }
++        var text = [CChar](repeating: 0, count: size)
++        guard sysctlbyname("kern.bootsessionuuid", &text, &size, nil, 0) == 0 else { return "" }
++        return String(decoding: text.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
++    }
++}
++
++/// For the tests, on copies of the files. It never asks the network of the Mac.
++struct BlockFileProbe: BlockProbing {
++    /// Invented facts, to see the screens a test machine cannot reach.
++    var facts: String?
++    var invented: Bool { facts.map(FileManager.default.fileExists(atPath:)) ?? false }
++
++    func places(_ sites: [String]) async -> [String] { [] }
++    func flows() async -> [Flow] { [] }
++    func facts(_ list: BlockList, _ plan: BlockPlan) async -> BlockFacts {
++        if let facts, let data = FileManager.default.contents(atPath: facts), let known = try? JSONDecoder().decode(BlockFacts.self, from: data) {
++            return known
++        }
++        var facts = BlockFacts()
++        facts.named = plan.named().intersection(list.sites)
++        facts.routed = Set(list.sites)
++        facts.covered = Set(list.sites)
++        return facts
++    }
++}
+diff --git a/Brisa/Services/Blocking.swift b/Brisa/Services/Blocking.swift
+index 093a075..3afcc66 100644
+--- a/Brisa/Services/Blocking.swift
++++ b/Brisa/Services/Blocking.swift
+@@ -1,69 +1,227 @@
++import AppKit
+ import BrisaCore
+-import Foundation
+ import Observation
+ 
+-/// The list of blocked sites and addresses, as it is now and as the person wants it. Nothing changes until it is
+-/// applied, with the password of the administrator.
++/// The list of blocked sites and addresses, and the truth about it: each change is applied at once, with the password of
++/// the administrator, and then tried. What the screen says comes from that test, never from the wish.
+ @MainActor @Observable final class Blocker {
+     private let plan: BlockPlan
++    @ObservationIgnored private let probe: any BlockProbing
++    @ObservationIgnored private let store: UserDefaults?
+     private(set) var current = BlockList()
+-    private(set) var wanted = BlockList()
++    /// Nil until the list was tried for the first time.
++    private(set) var report: BlockReport?
++    private(set) var checked: Date?
++    /// Entries that wait for the password to change.
++    private(set) var moving = Set<String>()
+     private(set) var busy = false
+     private(set) var problem: String?
++    /// The screen shows facts invented by a test.
++    private(set) var invented = false
+     /// Filled by another screen, for the person to confirm.
+     var draft = ""
+ 
+-    init(plan: BlockPlan = .system) {
++    /// Called when a list that worked stops working.
++    @ObservationIgnored var alarm: ((_ title: String, _ text: String) -> Void)?
++    /// Hidden connections of Safari with a site, from before it was blocked.
++    @ObservationIgnored private var held = Set<Flow>()
++    @ObservationIgnored private var turn = 0
++    @ObservationIgnored private var watch: Task<Void, Never>?
++    private static let since = "blockSince"
++    private static let worked = "blockWorked"
++    private static let refused = "Nothing changed. The password was not given."
++
++    init(plan: BlockPlan = .system, probe: (any BlockProbing)? = nil, store: UserDefaults? = .standard) {
+         self.plan = plan
++        self.probe = probe ?? (plan.live ? BlockProbe() : BlockFileProbe())
++        self.store = store
+         refresh()
+     }
+-    var changed: Bool { current != wanted }
+-    /// How many entries go in or out.
+-    var changes: Int {
+-        Set(entries(current)).symmetricDifference(entries(wanted)).count
+-    }
+-    private func entries(_ list: BlockList) -> [String] { list.sites + list.addresses }
+ 
++    /// Reads the list again. It costs nothing and asks nothing.
+     func refresh() {
+-        let clean = !changed
+-        current = plan.current()
+-        if clean { wanted = current }
++        guard !busy else { return }
++        let now = plan.current()
++        if now != current { current = now }
++        if current.isEmpty && report != nil { report = nil }
+     }
+ 
+-    func add(_ text: String, needed: [String]) -> Bool {
+-        do {
+-            try wanted.add(text, needed: needed)
+-            problem = nil
+-            return true
+-        } catch {
+-            problem = (error as? BlockList.Problem)?.text
+-            return false
++    // MARK: Changes
++
++    /// - Parameter needed: addresses the connection uses now, which may not be blocked.
++    /// - Returns: whether everything in the text is blocked now.
++    @discardableResult
++    func block(_ text: String, for span: BlockSpan = .always, needed: [String] = []) async -> Bool {
++        let parts = BlockList.parts(text)
++        guard !busy && !parts.isEmpty else { return false }
++        var list = plan.current()
++        var new = Set<String>()
++        for part in parts {
++            do {
++                new.insert(try list.add(part, until: span.end(from: Date()), needed: needed))
++            } catch {
++                let reason = (error as? BlockList.Problem)?.text ?? "Brisa did not understand it."
++                problem = parts.count == 1 ? reason : part + ": " + reason
++                return false
++            }
+         }
++        return await change(to: list, moving: new, closing: true)
+     }
+-    func remove(_ entry: String) {
+-        wanted.remove(entry)
+-        problem = nil
++
++    func unblock(_ entries: [String]) async {
++        guard !busy else { return }
++        var list = plan.current()
++        entries.forEach { list.remove($0) }
++        await change(to: list, moving: Set(entries), closing: false)
+     }
+-    func revert() {
+-        wanted = current
+-        problem = nil
++
++    /// Writes the same list again, with everything this version knows.
++    func repair() async {
++        guard !busy else { return }
++        let list = plan.current()
++        await change(to: list, moving: Set(list.entries), closing: true)
+     }
+ 
+-    func apply() async {
+-        guard changed && !busy else { return }
++    @discardableResult
++    private func change(to list: BlockList, moving entries: Set<String>, closing: Bool) async -> Bool {
+         busy = true
++        moving = entries
+         problem = nil
+-        let script = plan.script(wanted)
+-        let failure: Problem?
++        // Where the sites are now. After the change, macOS no longer tells.
++        let places = closing ? await probe.places(list.sites.filter(entries.contains)) : []
++        let hidden = places.isEmpty ? [] : Set(await probe.flows().filter { $0.isHidden(near: places) })
++        let failure = await run(plan.script(list, near: places))
++        busy = false
++        moving = []
++        problem = failure
++        refresh()
++        guard failure != Self.refused else { return false }
++        guard current == list.at(Date()) else {
++            if problem == nil { problem = "macOS did not accept the change. Try again." }
++            await check()
++            return false
++        }
++        if closing {
++            held.formUnion(hidden)
++            store?.set(Date(), forKey: Self.since)
++        }
++        await check()
++        return true
++    }
++
++    private func run(_ script: String) async -> String? {
++        let answer: Command.Answer
+         if plan.live {
+-            failure = await Administrator.run(script, reason: "Brisa needs your password to change what this Mac blocks.")
++            let reason = "Brisa needs your password to change what this Mac blocks."
++            answer = await Command.run("/usr/bin/osascript", Administrator.lines + [script, reason])
+         } else {
+-            // Copies of the files, for the tests.
+-            let answer = await Command.run("/bin/sh", ["-c", script])
+-            failure = answer.status == 0 ? nil : Problem(answer.error)
++            answer = await Command.run("/bin/sh", ["-c", script])
+         }
+-        current = plan.current()
+-        busy = false
+-        problem = failure?.text ?? (changed ? "Part of the list was not applied. Try again." : nil)
++        guard answer.status != 0 else { return nil }
++        if answer.error.contains("-128") { return Self.refused }
++        return Self.reason(answer.error)
++    }
++
++    /// The last line that the script wrote, without what macOS puts around it.
++    nonisolated static func reason(_ error: String) -> String {
++        var line = Substring(error.split(whereSeparator: \.isNewline).last ?? "")
++        if let cut = line.range(of: "execution error: ") { line = line[cut.upperBound...] }
++        if let cut = line.range(of: " \\(-?[0-9]+\\)$", options: .regularExpression) { line = line[..<cut.lowerBound] }
++        return line.isEmpty ? "macOS did not accept the change. Try again." : String(line.prefix(200))
++    }
++
++    // MARK: The truth
++
++    /// Tries each entry on this Mac.
++    func check() async {
++        refresh()
++        guard !busy, !current.isEmpty else { return }
++        turn += 1
++        let mine = turn
++        let list = current
++        var facts = await probe.facts(list, plan)
++        facts.old = facts.old || plan.isOld
++        facts.open += await before(facts)
++        // Another change or another test started in the meantime. Its answer is the one that counts.
++        guard mine == turn, !busy, list == current else { return }
++        invented = (probe as? BlockFileProbe)?.invented ?? false
++        let new = BlockReport(list, facts)
++        if new != report { report = new }
++        checked = Date()
++        if new.holds { store?.set(list.entries.joined(separator: " "), forKey: Self.worked) }
++    }
++
++    /// Browsers that were open before the last change and may go on with what they had.
++    private func before(_ facts: BlockFacts) async -> [Browser] {
++        guard plan.live, !current.sites.isEmpty, let since = store?.object(forKey: Self.since) as? Date else { return [] }
++        if !held.isEmpty { held.formIntersection(await probe.flows()) }
++        var seen = Set<String>()
++        return NSWorkspace.shared.runningApplications.compactMap { app -> Browser? in
++            guard let id = app.bundleIdentifier, Self.browsers.contains(id), (app.launchDate ?? .distantPast) < since,
++                seen.insert(id).inserted
++            else { return nil }
++            let browser = Browser(id: id, name: app.localizedName ?? "A browser")
++            // The others ask the automatic file before each request, so what was open is already closed.
++            return (browser.isApple ? !held.isEmpty : facts.automatic == .missing) ? browser : nil
++        }
++    }
++    private static let browsers: Set<String> = [
++        "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.kagi.kagimacOS", "com.duckduckgo.macos.browser",
++        "com.google.Chrome", "com.google.Chrome.beta", "com.google.Chrome.canary", "org.chromium.Chromium", "com.microsoft.edgemac",
++        "org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition", "com.brave.Browser", "company.thebrowser.Browser",
++        "company.thebrowser.dia", "com.operasoftware.Opera", "com.operasoftware.OperaGX", "com.vivaldi.Vivaldi", "app.zen-browser.zen",
++        "com.openai.atlas", "ai.perplexity.comet",
++    ]
++
++    /// Asks each one to quit, as in its menu, and opens it again. Only from a click.
++    func reopen(_ browsers: [Browser]) async {
++        problem = nil
++        for browser in browsers {
++            for app in NSRunningApplication.runningApplications(withBundleIdentifier: browser.id) {
++                guard let place = app.bundleURL else { continue }
++                app.terminate()
++                for _ in 0..<60 where !app.isTerminated { try? await Task.sleep(for: .milliseconds(250)) }
++                guard app.isTerminated else {
++                    problem = "\(browser.name) is still open. It may be waiting for an answer in one of its windows."
++                    continue
++                }
++                let settings = NSWorkspace.OpenConfiguration()
++                settings.activates = false
++                _ = try? await NSWorkspace.shared.openApplication(at: place, configuration: settings)
++            }
++        }
++        await check()
++    }
++
++    // MARK: Without anyone looking
++
++    /// Called once, when the app opens. The first look comes after what a restart of the Mac puts back.
++    func start() {
++        guard plan.live, watch == nil else { return }
++        watch = Task { [weak self] in
++            try? await Task.sleep(for: .seconds(25))
++            while !Task.isCancelled {
++                await self?.patrol()
++                try? await Task.sleep(for: .seconds(1800))
++            }
++        }
++    }
++
++    /// Only a list that worked can stop working, and only what two tests in a row say deserves an alarm.
++    func patrol(pause: Duration = .seconds(20)) async {
++        func broken() async -> [String] {
++            let last = store?.string(forKey: Self.worked)
++            await check()
++            guard let report, last == current.entries.joined(separator: " ") else { return [] }
++            return current.entries.filter { report.states[$0] == .open }
++        }
++        guard await !broken().isEmpty else { return }
++        try? await Task.sleep(for: pause)
++        let open = await broken()
++        guard !open.isEmpty else { return }
++        store?.removeObject(forKey: Self.worked)
++        alarm?(
++            open.count == 1 ? "\(open[0]) opens again" : "\(open.count) blocked entries open again",
++            "The block worked and something changed it. In Brisa, open Network and then Block to close it.")
+     }
+ }
 diff --git a/BrisaCore/Sources/BrisaCore/BlockPlan.swift b/BrisaCore/Sources/BrisaCore/BlockPlan.swift
 new file mode 100644
 index 0000000..aabf1f5
@@ -411,11 +1196,176 @@ index 0000000..aabf1f5
 +        exit 0
 +        """#
 +}
+diff --git a/BrisaCore/Sources/BrisaCore/BlockReport.swift b/BrisaCore/Sources/BrisaCore/BlockReport.swift
+new file mode 100644
+index 0000000..e2d8b4b
+--- /dev/null
++++ b/BrisaCore/Sources/BrisaCore/BlockReport.swift
+@@ -0,0 +1,159 @@
++import Foundation
++
++/// For how long something stays blocked.
++public enum BlockSpan: CaseIterable, Sendable {
++    case always, hour, hours, tomorrow
++    public var title: String {
++        switch self {
++        case .always: "Until I unblock"
++        case .hour: "For 1 hour"
++        case .hours: "For 4 hours"
++        case .tomorrow: "Until tomorrow"
++        }
++    }
++    public func end(from now: Date, calendar: Calendar = .current) -> Date? {
++        switch self {
++        case .always: nil
++        case .hour: now.addingTimeInterval(3600)
++        case .hours: now.addingTimeInterval(4 * 3600)
++        case .tomorrow: calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))
++        }
++    }
++}
++
++/// One connection of this Mac with the outside, as the tool of macOS lists them. It needs no password.
++public struct Flow: Hashable, Sendable {
++    public let program, kind, port, address: String
++
++    public static func read(_ text: String) -> [Flow] {
++        var program = ""
++        return text.split(whereSeparator: \.isNewline).compactMap { line in
++            guard let middle = line.range(of: "<->") else {
++                program = String(line.prefix { $0 != "," })
++                return nil
++            }
++            let words = line[..<middle.lowerBound].split(separator: " ")
++            let far = line[middle.upperBound...].prefix { $0 != "," }
++            guard words.count == 2, let near = words[1].lastIndex(where: { $0 == ":" || $0 == "." }),
++                let end = far.lastIndex(where: { $0 == ":" || $0 == "." })
++            else { return nil }
++            return Flow(
++                program: program, kind: String(words[0].dropLast()), port: String(words[1][words[1].index(after: near)...]),
++                address: String(far[..<end].prefix { $0 != "%" }))
++        }
++    }
++
++    /// The newest protocol of the web, inside Safari itself. The firewall does not see these connections.
++    public func isHidden(near: [String]) -> Bool {
++        kind == "quic" && program.hasPrefix("com.apple.WebKi") && near.contains(where: address.hasPrefix)
++    }
++}
++
++/// An app that opens sites.
++public struct Browser: Codable, Hashable, Sendable {
++    public let id, name: String
++    public init(id: String, name: String) {
++        self.id = id
++        self.name = name
++    }
++    /// Made with the web view of macOS, as Safari. The others ask the automatic file before each request.
++    public var isApple: Bool {
++        ["com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.kagi.kagimacOS", "com.duckduckgo.macos.browser"].contains(id)
++    }
++}
++
++/// What happened when the list was tried on this Mac.
++public struct BlockFacts: Codable, Sendable, Equatable {
++    /// The automatic file of the network in use.
++    public enum Automatic: String, Codable, Sendable { case ours, other, missing }
++    /// Entries that answered an ordinary request.
++    public var reached: Set<String> = []
++    /// Sites whose name leads nowhere.
++    public var named: Set<String> = []
++    /// Sites that Safari and the apps of macOS send nowhere, with everything below them.
++    public var routed: Set<String> = []
++    /// Sites in the automatic file that Chrome, Edge and Firefox ask.
++    public var covered: Set<String> = []
++    public var automatic = Automatic.ours
++    /// The firewall took the addresses since the Mac started.
++    public var loaded = true
++    /// macOS has the item that puts the list back after a restart.
++    public var kept = true
++    /// Browsers that were open before the last change and may still have what they had.
++    public var open: [Browser] = []
++    /// The list was made by the first version.
++    public var old = false
++    public init() {}
++}
++
++/// The state of each entry and the one thing to do about it, if there is one.
++public struct BlockReport: Sendable, Equatable {
++    public enum State: Sendable, Equatable { case blocked, partly, open }
++    public enum Action: Sendable, Equatable { case apply, reopen([Browser]), network, items }
++    public struct Advice: Sendable, Equatable {
++        public let title, text, button: String
++        public let action: Action
++    }
++    public let states: [String: State]
++    public let advice: Advice?
++    /// Every entry is closed. What a browser had before is another matter.
++    public var holds: Bool { states.values.allSatisfy { $0 == .blocked } }
++
++    public init(_ list: BlockList, _ facts: BlockFacts) {
++        var states = [String: State]()
++        for site in list.sites {
++            let whole = facts.named.contains(site) && facts.routed.contains(site) && !facts.reached.contains(site)
++            states[site] = !whole ? .open : facts.automatic == .other ? .partly : .blocked
++        }
++        for address in list.addresses { states[address] = facts.loaded && !facts.reached.contains(address) ? .blocked : .open }
++        self.states = states
++        advice = list.isEmpty ? nil : Self.advice(list, facts, states)
++    }
++
++    private static func advice(_ list: BlockList, _ facts: BlockFacts, _ states: [String: State]) -> Advice? {
++        if facts.old {
++            return Advice(
++                title: "This list can be stronger",
++                text: "An earlier Brisa made it, and a browser that was already open could go around it.", button: "Strengthen",
++                action: .apply)
++        }
++        let open = list.entries.filter { states[$0] == .open }
++        if !open.isEmpty {
++            let whole = open.allSatisfy { list.addresses.contains($0) ? facts.loaded : facts.named.contains($0) && facts.routed.contains($0) }
++            return Advice(
++                title: open.count == 1 ? "\(open[0]) is still open" : "\(open.count) entries are still open",
++                text: whole
++                    ? "Everything is in place, so something goes around it, as a VPN does."
++                    : "A part of the block is missing. Another app or a tool may have changed it.",
++                button: "Block again", action: .apply)
++        }
++        if facts.automatic == .other && !list.sites.isEmpty {
++            return Advice(
++                title: "Not blocked in every browser",
++                text: "This network has a proxy of its own, and Chrome, Edge and Firefox send it every site. Safari is blocked.",
++                button: "Network Settings", action: .network)
++        }
++        if !facts.open.isEmpty {
++            let names = facts.open.map(\.name)
++            let all = names.count == 1 ? names[0] : names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
++            let one = names.count == 1
++            return Advice(
++                title: "Reopen \(one ? names[0] : "\(names.count) browsers") to finish",
++                text: "\(all) \(one ? "was" : "were") open before the block and may still have the site.",
++                button: one ? "Reopen \(names[0])" : "Reopen", action: .reopen(facts.open))
++        }
++        if !facts.kept {
++            return Advice(
++                title: "It ends when the Mac restarts",
++                text: "The item of Brisa that keeps the list is off. Block again, or turn it on in Login Items.", button: "Login Items",
++                action: .items)
++        }
++        if facts.automatic == .missing && !list.sites.isEmpty {
++            return Advice(
++                title: "Only the usual names in some browsers",
++                text: "Chrome, Edge and Firefox do not read the settings of Brisa now, as happens with a VPN. A rare address of the site may open.",
++                button: "Network Settings", action: .network)
++        }
++        return nil
++    }
++}
 diff --git a/BrisaCore/Sources/BrisaCore/Blocker.swift b/BrisaCore/Sources/BrisaCore/Blocker.swift
-index edb8ca6..e05f631 100644
+index edb8ca6..8446e7b 100644
 --- a/BrisaCore/Sources/BrisaCore/Blocker.swift
 +++ b/BrisaCore/Sources/BrisaCore/Blocker.swift
-@@ -15,28 +15,51 @@ public struct BlockList: Sendable, Equatable {
+@@ -15,28 +15,60 @@ public struct BlockList: Sendable, Equatable {
      }
      public private(set) var sites: [String]
      public private(set) var addresses: [String]
@@ -469,10 +1419,19 @@ index edb8ca6..e05f631 100644
 +    /// Several entries at once, as people paste them.
 +    public static func parts(_ text: String) -> [String] {
 +        text.split { $0.isWhitespace || ",;".contains($0) }.map(String.init)
++    }
++
++    /// One address of an entry, to try it. In a range, the first that a machine may have.
++    public static func sample(_ entry: String) -> String? {
++        guard let block = Block(entry) else { return nil }
++        guard block.length < block.bytes.count * 8 else { return block.text }
++        var bytes = block.bytes
++        bytes[bytes.count - 1] |= 1
++        return Block(bytes: bytes, length: bytes.count * 8).text
      }
  
      /// Accepts what people paste: with "https://", a path or "www.".
-@@ -57,33 +80,68 @@ public struct BlockList: Sendable, Equatable {
+@@ -57,33 +89,68 @@ public struct BlockList: Sendable, Equatable {
          return String(host)
      }
  
@@ -558,7 +1517,16 @@ index edb8ca6..e05f631 100644
  }
  
  /// One address or a range, as in 203.0.113.0/24.
-@@ -143,102 +201,3 @@ struct Block {
+@@ -122,7 +189,7 @@ struct Block {
+         return Block(other.address + "/\(length)")?.bytes == bytes
+     }
+     private var address: String { Block(bytes: bytes, length: bytes.count * 8).text }
+-    private init(bytes: [UInt8], length: Int) {
++    fileprivate init(bytes: [UInt8], length: Int) {
+         self.bytes = bytes
+         self.length = length
+     }
+@@ -143,102 +210,3 @@ struct Block {
          return length == 128 && bytes.dropLast().allSatisfy { $0 == 0 }
      }
  }
@@ -663,10 +1631,10 @@ index edb8ca6..e05f631 100644
 -}
 diff --git a/BrisaCore/Tests/BrisaCoreTests/BlockPlanTests.swift b/BrisaCore/Tests/BrisaCoreTests/BlockPlanTests.swift
 new file mode 100644
-index 0000000..4061d54
+index 0000000..23b6508
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/BlockPlanTests.swift
-@@ -0,0 +1,444 @@
+@@ -0,0 +1,548 @@
 +import XCTest
 +
 +@testable import BrisaCore
@@ -971,6 +1939,110 @@ index 0000000..4061d54
 +        return BlockPlan.near(found)
 +    }
 +
++    // MARK: The truth about it
++
++    func testReportSaysWhatIsOpenAndWhatToDo() throws {
++        let list = BlockList(sites: ["example.com", "youtube.com"], addresses: ["1.1.1.1"])
++        var good = BlockFacts()
++        good.named = Set(list.sites)
++        good.routed = Set(list.sites)
++        good.covered = Set(list.sites)
++        XCTAssertTrue(BlockReport(list, good).holds)
++        XCTAssertNil(BlockReport(list, good).advice)
++        XCTAssertNil(BlockReport(BlockList(), BlockFacts()).advice)
++
++        var facts = good
++        facts.routed = ["example.com"]
++        var report = BlockReport(list, facts)
++        XCTAssertEqual(report.states, ["example.com": .blocked, "youtube.com": .open, "1.1.1.1": .blocked])
++        XCTAssertEqual(report.advice?.title, "youtube.com is still open")
++        XCTAssertEqual(report.advice?.action, .apply)
++        XCTAssertTrue(report.advice?.text.contains("missing") == true)
++
++        facts = good
++        facts.reached = ["youtube.com", "1.1.1.1"]
++        report = BlockReport(list, facts)
++        XCTAssertFalse(report.holds)
++        XCTAssertEqual(report.advice?.title, "2 entries are still open")
++        XCTAssertTrue(report.advice?.text.contains("VPN") == true, "Nothing is missing, so something goes around it")
++
++        facts = good
++        facts.automatic = .other
++        report = BlockReport(list, facts)
++        XCTAssertEqual(report.states["youtube.com"], .partly)
++        XCTAssertEqual(report.states["1.1.1.1"], .blocked)
++        XCTAssertEqual(report.advice?.action, .network)
++
++        let safari = Browser(id: "com.apple.Safari", name: "Safari")
++        let chrome = Browser(id: "com.google.Chrome", name: "Google Chrome")
++        facts = good
++        facts.open = [safari]
++        report = BlockReport(list, facts)
++        XCTAssertTrue(report.holds, "Nobody can open it again, but what was open is told")
++        XCTAssertEqual(report.advice?.button, "Reopen Safari")
++        facts.open = [safari, chrome]
++        XCTAssertTrue(BlockReport(list, facts).advice?.text.hasPrefix("Safari and Google Chrome were open") == true)
++        XCTAssertTrue(safari.isApple && !chrome.isApple)
++
++        facts = good
++        facts.kept = false
++        XCTAssertEqual(BlockReport(list, facts).advice?.action, .items)
++        facts = good
++        facts.automatic = .missing
++        XCTAssertTrue(BlockReport(list, facts).holds)
++        XCTAssertEqual(BlockReport(list, facts).advice?.action, .network)
++        XCTAssertNil(BlockReport(BlockList(addresses: ["1.1.1.1"]), facts).advice)
++        facts = good
++        facts.old = true
++        XCTAssertEqual(BlockReport(list, facts).advice?.button, "Strengthen")
++        facts = good
++        facts.loaded = false
++        XCTAssertEqual(BlockReport(list, facts).states["1.1.1.1"], .open)
++    }
++
++    func testConnectionsThatTheFirewallDoesNotSee() {
++        let flows = Flow.read(
++            """
++            ,state,
++            com.apple.WebKi.812,,
++            tcp4 192.168.1.5:50001<->142.251.1.9:443,Established,
++            quic4 192.168.1.5:50002<->142.251.1.9:443,,
++            quic6 2001:db8::5%en0.50003<->2607:f8b0:4005:80b::200e.443,,
++            quic4 192.168.1.5:50004<->17.1.1.1:443,,
++            tcp4 *:22<->*:*,Listen,
++            Google Chrome H.900,,
++            quic4 192.168.1.5:50005<->142.251.1.9:443,,
++            """)
++        XCTAssertEqual(flows.count, 6)
++        XCTAssertEqual(flows.filter { $0.isHidden(near: ["142.251.", "2607:f8b0:"]) }.map(\.port), ["50002", "50003"])
++        XCTAssertEqual(flows.last?.program, "Google Chrome H.900")
++        XCTAssertEqual(flows[2].address, "2607:f8b0:4005:80b::200e")
++    }
++
++    func testSpansOfTime() throws {
++        var calendar = Calendar(identifier: .gregorian)
++        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Sao_Paulo"))
++        let now = Date(timeIntervalSince1970: 1_800_000_000)
++        XCTAssertNil(BlockSpan.always.end(from: now))
++        XCTAssertEqual(BlockSpan.hour.end(from: now), now.addingTimeInterval(3600))
++        let tomorrow = try XCTUnwrap(BlockSpan.tomorrow.end(from: now, calendar: calendar))
++        XCTAssertGreaterThan(tomorrow, now)
++        XCTAssertLessThanOrEqual(tomorrow.timeIntervalSince(now), 86400)
++        XCTAssertEqual(calendar.dateComponents([.hour, .minute], from: tomorrow), DateComponents(hour: 0, minute: 0))
++    }
++
++    func testOneAddressOfEachEntryIsTried() {
++        XCTAssertEqual(BlockList.sample("1.1.1.1"), "1.1.1.1")
++        XCTAssertEqual(BlockList.sample("203.0.113.0/24"), "203.0.113.1")
++        XCTAssertEqual(BlockList.sample("2001:db8:1::/48"), "2001:db8:1::1")
++        XCTAssertNil(BlockList.sample("example.com"))
++    }
++
++    func testSeveralEntriesAtOnce() {
++        XCTAssertEqual(BlockList.parts("youtube.com, x.com;\n 1.1.1.1  "), ["youtube.com", "x.com", "1.1.1.1"])
++        XCTAssertEqual(BlockList.parts(" ,; "), [])
++    }
++
 +    // MARK: Safety
 +
 +    /// The script runs as the administrator. Only letters, digits and a few signs reach it, whatever is asked for.
@@ -1150,6 +2222,343 @@ index a129600..e93472c 100644
      // MARK: Assistants
  
      func testConnectorKeepsTheRestOfTheFile() throws {
+diff --git a/BrisaTests/BlockTests.swift b/BrisaTests/BlockTests.swift
+index 20fbd28..cbc3bcf 100644
+--- a/BrisaTests/BlockTests.swift
++++ b/BrisaTests/BlockTests.swift
+@@ -1,4 +1,162 @@
++import BrisaCore
+ import XCTest
+ 
++@testable import Brisa
++
++/// What Brisa says about the list, and when it calls the person. The changes are made on copies of the files.
+ @MainActor
+-final class BlockTests: XCTestCase {}
++final class BlockTests: XCTestCase {
++    /// Answers what the test says, and remembers what was asked.
++    private actor Fake: BlockProbing {
++        var facts = BlockFacts()
++        var asked = 0
++        func set(_ facts: BlockFacts) { self.facts = facts }
++        func places(_ sites: [String]) async -> [String] { ["203.0."] }
++        func flows() async -> [Flow] { [] }
++        func facts(_ list: BlockList, _ plan: BlockPlan) async -> BlockFacts {
++            asked += 1
++            return facts
++        }
++    }
++
++    private var home = ""
++    private var plan: BlockPlan { BlockPlan(hosts: home + "/hosts", rules: home + "/rules", daemon: home + "/item.plist", live: false) }
++    private var store: UserDefaults!
++    private let suite = "org.brisa.tests.block"
++
++    override func setUp() async throws {
++        home = FileManager.default.temporaryDirectory.appendingPathComponent("Brisa-" + UUID().uuidString).path
++        try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: false)
++        try "127.0.0.1 localhost\n".write(toFile: home + "/hosts", atomically: true, encoding: .utf8)
++        store = UserDefaults(suiteName: suite)
++        store.removePersistentDomain(forName: suite)
++    }
++    override func tearDown() async throws {
++        try? FileManager.default.removeItem(atPath: home)
++        store.removePersistentDomain(forName: suite)
++    }
++
++    private func good(_ sites: [String]) -> BlockFacts {
++        var facts = BlockFacts()
++        facts.named = Set(sites)
++        facts.routed = Set(sites)
++        facts.covered = Set(sites)
++        return facts
++    }
++
++    func testTheStateComesFromTheTestAndNotFromTheWish() async throws {
++        let probe = Fake()
++        let blocker = Blocker(plan: plan, probe: probe, store: store)
++        await probe.set(BlockFacts())
++        _ = await blocker.block("youtube.com")
++        XCTAssertEqual(blocker.current.sites, ["youtube.com"])
++        XCTAssertEqual(blocker.report?.states["youtube.com"], .open, "It was written, and it still opens")
++        XCTAssertEqual(blocker.report?.advice?.action, .apply)
++        await probe.set(good(["youtube.com"]))
++        await blocker.repair()
++        XCTAssertEqual(blocker.report?.states["youtube.com"], .blocked)
++        XCTAssertNil(blocker.report?.advice)
++        XCTAssertNotNil(blocker.checked)
++    }
++
++    func testAlarmOnlyWhenWhatWorkedStops() async throws {
++        let probe = Fake()
++        let blocker = Blocker(plan: plan, probe: probe, store: store)
++        var alarms = [String]()
++        blocker.alarm = { title, _ in alarms.append(title) }
++        // It never worked: the screen says it, and nobody is called.
++        _ = await blocker.block("example.com")
++        await blocker.patrol(pause: .zero)
++        XCTAssertEqual(alarms, [])
++        await probe.set(good(["example.com"]))
++        await blocker.patrol(pause: .zero)
++        XCTAssertEqual(alarms, [])
++        await probe.set(BlockFacts())
++        await blocker.patrol(pause: .zero)
++        XCTAssertEqual(alarms, ["example.com opens again"])
++        await blocker.patrol(pause: .zero)
++        XCTAssertEqual(alarms.count, 1, "Once is enough")
++        // Taking it out is what the person wanted.
++        await probe.set(good(["example.com"]))
++        await blocker.check()
++        await blocker.unblock(["example.com"])
++        await blocker.patrol(pause: .zero)
++        XCTAssertEqual(alarms.count, 1)
++    }
++
++    func testAnEntryThatIsOverIsNotAnAlarm() async throws {
++        let probe = Fake()
++        let blocker = Blocker(plan: plan, probe: probe, store: store)
++        var alarms = 0
++        blocker.alarm = { _, _ in alarms += 1 }
++        await probe.set(good(["example.com", "youtube.com"]))
++        _ = await blocker.block("youtube.com")
++        _ = await blocker.block("example.com", for: .hour)
++        let end = try XCTUnwrap(blocker.current.ends["example.com"])
++        XCTAssertEqual(end.timeIntervalSinceNow, 3600, accuracy: 20)
++        // The list as it is an hour later.
++        let list = try String(contentsOfFile: plan.folder + "/list", encoding: .utf8)
++        try list.replacingOccurrences(of: String(Int(end.timeIntervalSince1970)), with: "1000000000")
++            .write(toFile: plan.folder + "/list", atomically: true, encoding: .utf8)
++        await probe.set(good(["youtube.com"]))
++        await blocker.patrol(pause: .zero)
++        XCTAssertEqual(blocker.current.entries, ["youtube.com"])
++        XCTAssertEqual(blocker.report?.holds, true)
++        XCTAssertEqual(alarms, 0)
++    }
++
++    func testListOfTheFirstVersionAsksToBeStronger() async throws {
++        try "127.0.0.1 localhost\n# Brisa blocked sites, begin\n# site youtube.com\n0.0.0.0 youtube.com\n:: youtube.com\n# Brisa blocked sites, end\n"
++            .write(toFile: home + "/hosts", atomically: true, encoding: .utf8)
++        let blocker = Blocker(plan: plan, store: store)
++        XCTAssertEqual(blocker.current.sites, ["youtube.com"])
++        await blocker.check()
++        XCTAssertEqual(blocker.report?.advice?.button, "Strengthen")
++        await blocker.repair()
++        XCTAssertNil(blocker.report?.advice)
++        XCTAssertTrue(plan.named().contains("studio.youtube.com"))
++        await blocker.unblock(["youtube.com"])
++        XCTAssertEqual(try String(contentsOfFile: home + "/hosts", encoding: .utf8), "127.0.0.1 localhost\n")
++    }
++
++    func testAFailureSaysWhatHappened() async throws {
++        try "127.0.0.1 localhost\n# Brisa blocked sites, begin\n0.0.0.0 a.com\n".write(toFile: home + "/hosts", atomically: true, encoding: .utf8)
++        let blocker = Blocker(plan: plan, store: store)
++        _ = await blocker.block("example.com")
++        XCTAssertEqual(blocker.problem, "The file of hosts was edited by hand.")
++        XCTAssertEqual(blocker.report?.states["example.com"], .open)
++        XCTAssertEqual(
++            Blocker.reason("warning\n0:512: execution error: The firewall of macOS refused the list. (4)\n"),
++            "The firewall of macOS refused the list.")
++        XCTAssertFalse(Blocker.reason("").isEmpty)
++    }
++
++    /// Only reads and tries. On a Mac where nothing is blocked, everything has to say that it is open.
++    func testTheRealTestSeesAnOpenSite() async throws {
++        let probe = BlockProbe()
++        guard !(await probe.places(["example.com"])).isEmpty else { throw XCTSkip("Without internet") }
++        try XCTSkipIf(BlockPlan.system.current().sites.contains("example.com"))
++        let facts = await probe.facts(BlockList(sites: ["example.com"]), plan)
++        XCTAssertTrue(facts.reached.contains("example.com"))
++        XCTAssertFalse(facts.named.contains("example.com"))
++        XCTAssertFalse(facts.routed.contains("example.com"))
++        XCTAssertEqual(BlockReport(BlockList(sites: ["example.com"]), facts).states["example.com"], .open)
++    }
++
++    /// The validation blocks a site and an address on a disposable machine and then asks the app what it sees.
++    func testTheRealTestSeesTheRealBlock() async throws {
++        guard ProcessInfo.processInfo.environment["BRISA_BLOCKED"] != nil else { throw XCTSkip("Only in the validation") }
++        let blocker = Blocker(store: store)
++        XCTAssertEqual(blocker.current, BlockList(sites: ["youtube.com"], addresses: ["1.1.1.1"]))
++        let facts = await BlockProbe().facts(blocker.current, .system)
++        XCTAssertEqual(facts.named, ["youtube.com"])
++        XCTAssertEqual(facts.routed, ["youtube.com"])
++        XCTAssertTrue(facts.covered.contains("youtube.com"))
++        XCTAssertEqual(facts.automatic, .ours)
++        XCTAssertEqual(facts.reached, [])
++        XCTAssertTrue(facts.loaded && facts.kept && !facts.old)
++        await blocker.check()
++        XCTAssertEqual(blocker.report?.holds, true)
++        XCTAssertNil(blocker.report?.advice)
++    }
++}
+diff --git a/BrisaTests/ServiceTests.swift b/BrisaTests/ServiceTests.swift
+index b8330a7..0519c1c 100644
+--- a/BrisaTests/ServiceTests.swift
++++ b/BrisaTests/ServiceTests.swift
+@@ -349,24 +349,32 @@ final class ServiceTests: XCTestCase {
+ 
+     // MARK: Blocking
+ 
+-    func testBlockerPreparesAppliesAndReverts() async throws {
++    func testBlockerBlocksAndUnblocksInOneStep() async throws {
+         let f = try Fixture()
+         defer { f.clean() }
+-        try "127.0.0.1 localhost\n".write(toFile: f.home + "/hosts", atomically: true, encoding: .utf8)
++        let hosts = "127.0.0.1 localhost\n"
++        try hosts.write(toFile: f.home + "/hosts", atomically: true, encoding: .utf8)
+         let plan = BlockPlan(hosts: f.home + "/hosts", rules: f.home + "/rules", daemon: f.home + "/daemon", live: false)
+-        let blocker = Blocker(plan: plan)
+-        XCTAssertFalse(blocker.add("192.168.1.1", needed: ["192.168.1.1"]))
++        let blocker = Blocker(plan: plan, store: nil)
++        let refused = await blocker.block("192.168.1.1", needed: ["192.168.1.1"])
++        XCTAssertFalse(refused)
+         XCTAssertNotNil(blocker.problem)
+-        XCTAssertTrue(blocker.add("example.com", needed: []))
+-        XCTAssertEqual(blocker.changes, 1)
+-        XCTAssertEqual(plan.current(), BlockList(), "Nothing changes before it is applied")
+-        await blocker.apply()
++        let half = await blocker.block("example.com, not a site")
++        XCTAssertFalse(half, "One that is not understood stops the others, so that nothing is a surprise")
++        XCTAssertEqual(plan.current(), BlockList())
++        XCTAssertEqual(try String(contentsOfFile: f.home + "/hosts", encoding: .utf8), hosts)
++        let done = await blocker.block("example.com 198.51.100.7")
++        XCTAssertTrue(done)
+         XCTAssertNil(blocker.problem)
+-        XCTAssertFalse(blocker.changed)
+-        XCTAssertEqual(plan.current().sites, ["example.com"])
+-        blocker.remove("example.com")
+-        blocker.revert()
+-        XCTAssertFalse(blocker.changed)
++        XCTAssertEqual(plan.current(), BlockList(sites: ["example.com"], addresses: ["198.51.100.7"]))
++        XCTAssertEqual(blocker.current, plan.current())
++        await blocker.unblock(["example.com"])
++        XCTAssertEqual(plan.current().entries, ["198.51.100.7"])
++        await blocker.unblock(["198.51.100.7"])
++        XCTAssertTrue(blocker.current.isEmpty)
++        XCTAssertNil(blocker.report)
++        XCTAssertEqual(try String(contentsOfFile: f.home + "/hosts", encoding: .utf8), hosts)
++        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: f.home).filter { $0 != "Downloads" }, ["hosts"])
+     }
+ 
+     private func wait(_ done: () -> Bool) async throws {
+diff --git a/BrisaUITests/BlockFlowTests.swift b/BrisaUITests/BlockFlowTests.swift
+index 44dca86..112a9c4 100644
+--- a/BrisaUITests/BlockFlowTests.swift
++++ b/BrisaUITests/BlockFlowTests.swift
+@@ -2,37 +2,100 @@ import XCTest
+ 
+ @MainActor
+ final class BlockFlowTests: FlowCase {
++    private func type(_ text: String, in app: XCUIApplication) {
++        app.textFields["block-field"].click()
++        app.typeKey("a", modifierFlags: .command)
++        app.typeText(text + "\r")
++    }
++    private func truth(_ app: XCUIApplication, _ text: String) -> Bool {
++        let line = app.windows.firstMatch.staticTexts["block-truth"]
++        let there = NSPredicate(format: "value == %@ OR label == %@", text, text)
++        return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: there, object: line)], timeout: 15) == .completed
++    }
++
+     /// Blocking on copies of the files of the system.
+-    func testBlockingAListWithOnePassword() throws {
++    func testBlockingAListInOneStep() throws {
+         let home = try temporaryHome()
+-        try "127.0.0.1 localhost\n".write(to: home.appendingPathComponent("hosts"), atomically: true, encoding: .utf8)
++        let hosts = home.appendingPathComponent("hosts")
++        try "127.0.0.1 localhost\n".write(to: hosts, atomically: true, encoding: .utf8)
+         let app = launch(home)
+         app.buttons["nav-network"].click()
+-        app.buttons["Block"].click()
++        app.buttons["Block"].firstMatch.click()
+         XCTAssertTrue(app.buttons["block-add"].waitForExistence(timeout: 5))
+-        for entry in ["https://www.example.com/page", "203.0.113.0/24", "127.0.0.1"] {
+-            app.textFields["block-field"].click()
+-            app.typeKey("a", modifierFlags: .command)
+-            app.typeText(entry + "\r")
+-        }
++        sleep(1)
++        capture(app, "70-block-empty")
+         let window = app.windows.firstMatch
++        type("127.0.0.1", in: app)
+         XCTAssertTrue(window.descendants(matching: .any)["block-problem"].firstMatch.waitForExistence(timeout: 5))
++        XCTAssertEqual(try String(contentsOf: hosts, encoding: .utf8), "127.0.0.1 localhost\n")
++        type("https://www.example.com/page, 203.0.113.0/24", in: app)
++        XCTAssertTrue(truth(app, "Nothing gets through"))
++        XCTAssertFalse(window.descendants(matching: .any)["block-problem"].firstMatch.exists)
++        let text = try String(contentsOf: hosts, encoding: .utf8)
++        XCTAssertTrue(text.contains("0.0.0.0 www.example.com"))
++        XCTAssertTrue(text.hasPrefix("127.0.0.1 localhost\n"))
++
++        // With a limit of time.
++        window.descendants(matching: .any)["block-span"].firstMatch.click()
++        app.menuItems["For 1 hour"].firstMatch.click()
++        type("youtube.com", in: app)
++        XCTAssertTrue(app.buttons["Unblock youtube.com"].waitForExistence(timeout: 10))
++        XCTAssertTrue(truth(app, "Nothing gets through"))
++        XCTAssertTrue(window.staticTexts.containing(NSPredicate(format: "value BEGINSWITH 'Until ' OR label BEGINSWITH 'Until '")).firstMatch.exists)
+         sleep(1)
+         capture(app, "70-block")
+-        app.buttons["block-apply"].click()
+-        XCTAssertTrue(app.buttons["block-apply"].waitForNonExistence(timeout: 10))
+-        let hosts = try String(contentsOf: home.appendingPathComponent("hosts"), encoding: .utf8)
+-        XCTAssertTrue(hosts.contains("0.0.0.0 www.example.com"))
+-        XCTAssertTrue(hosts.hasPrefix("127.0.0.1 localhost\n"))
+         app.buttons["Speed test"].click()
+         XCTAssertTrue(app.buttons["start-speed"].waitForExistence(timeout: 5))
+         sleep(1)
+         capture(app, "71-speed-start")
+         shrink(app)
+         capture(app, "82-speed-small")
+-        app.buttons["Block"].click()
++        app.buttons["Block"].firstMatch.click()
+         sleep(1)
+         capture(app, "83-block-small")
++
++        // Taking everything out leaves the file as it was.
++        app.buttons["Unblock example.com"].click()
++        XCTAssertTrue(app.buttons["Unblock example.com"].waitForNonExistence(timeout: 10))
++        app.buttons["Unblock youtube.com"].click()
++        XCTAssertTrue(app.buttons["Unblock youtube.com"].waitForNonExistence(timeout: 10))
++        app.buttons["Unblock 203.0.113.0/24"].click()
++        XCTAssertTrue(app.buttons["Unblock 203.0.113.0/24"].waitForNonExistence(timeout: 10))
++        XCTAssertEqual(try String(contentsOf: hosts, encoding: .utf8), "127.0.0.1 localhost\n")
++        app.terminate()
++    }
++
++    /// The states a test machine does not reach by itself, with invented facts that say so.
++    func testWhatIsStillOpenIsToldWithWhatToDo() throws {
++        let home = try temporaryHome()
++        try "127.0.0.1 localhost\n".write(to: home.appendingPathComponent("hosts"), atomically: true, encoding: .utf8)
++        let app = launch(home)
++        app.buttons["nav-network"].click()
++        app.buttons["Block"].firstMatch.click()
++        type("youtube.com, example.com", in: app)
++        XCTAssertTrue(truth(app, "Nothing gets through"))
++        func invent(_ text: String) throws {
++            try text.write(to: home.appendingPathComponent("block-facts.json"), atomically: true, encoding: .utf8)
++            app.buttons["Check again"].click()
++        }
++        let both = #"["youtube.com", "example.com"]"#
++        func facts(named: String, automatic: String = "ours", open: String = "[]") -> String {
++            #"{"reached": [], "named": \#(named), "routed": \#(both), "covered": \#(both), "automatic": "\#(automatic)", "loaded": true, "kept": true, "open": \#(open), "old": false}"#
++        }
++        try invent(facts(named: both, open: #"[{"id": "org.example.none", "name": "Safari"}]"#))
++        XCTAssertTrue(truth(app, "Reopen Safari to finish"))
++        XCTAssertTrue(testData(app).exists)
++        XCTAssertTrue(app.buttons["block-action"].exists)
++        sleep(1)
++        capture(app, "70-block-reopen")
++        try invent(facts(named: #"["example.com"]"#))
++        XCTAssertTrue(truth(app, "youtube.com is still open"))
++        sleep(1)
++        capture(app, "70-block-open")
++        try invent(facts(named: both, automatic: "other"))
++        XCTAssertTrue(truth(app, "Not blocked in every browser"))
++        shrink(app)
++        capture(app, "70-block-proxy-small")
+         app.terminate()
+     }
+ }
 diff --git a/Tools/check_block.py b/Tools/check_block.py
 new file mode 100644
 index 0000000..fe2ab26
