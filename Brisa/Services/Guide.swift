@@ -15,7 +15,12 @@ import SwiftUI
     /// A click on the app, without dragging it, shows the way again.
     private(set) var replay = 0
 
+    /// False when an entry of another build of Brisa could not be taken out of the list.
+    private(set) var clean = true
+
     private let permissions: Permissions
+    /// Lists that already took the app, waiting for it to open again.
+    @ObservationIgnored private var given = Set<PrivacyPane>()
     @ObservationIgnored private var card: NSPanel?
     @ObservationIgnored private var layer: NSPanel?
     @ObservationIgnored private var following: Task<Void, Never>?
@@ -36,11 +41,26 @@ import SwiftUI
     func start(_ pane: PrivacyPane) {
         end()
         self.pane = pane
-        phase = .showing
+        phase = given.contains(pane) ? .added : .showing
+        clean = true
         // "Quit & Reopen" of macOS has to work while the sheet with the permissions is open.
         for window in NSApp.windows where window.isSheet { window.preventsApplicationTerminationWhenModal = false }
-        pane.open()
-        following = Task { [weak self] in await self?.follow() }
+        following = Task { [weak self] in
+            await self?.clear()
+            guard !Task.isCancelled else { return }
+            pane.open()
+            await self?.follow()
+        }
+    }
+
+    /// The list keeps the signature of the app that entered it. After Brisa is built again, the old entry stays there with
+    /// its switch on, does nothing, and does not take the new one. Brisa takes back only what is its own.
+    private func clear() async {
+        guard phase == .showing, let app = Bundle.main.bundleIdentifier, let name = pane.register else { return }
+        switch permissions.state(of: pane) {
+        case .on, .ask: return
+        default: clean = await Command.run("/usr/bin/tccutil", ["reset", name, app]).status == 0
+        }
     }
 
     func end() {
@@ -69,6 +89,7 @@ import SwiftUI
 
     private func add() {
         phase = .added
+        given.insert(pane)
         touched = .now
         UserDefaults.standard.set(true, forKey: Self.returning)
         Soundboard.shared.play(.mark)
@@ -79,6 +100,7 @@ import SwiftUI
     /// The password was not given, or the app went somewhere else.
     func retry() {
         phase = .showing
+        given.remove(pane)
         UserDefaults.standard.removeObject(forKey: Self.returning)
     }
 

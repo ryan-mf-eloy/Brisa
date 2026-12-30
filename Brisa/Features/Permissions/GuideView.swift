@@ -44,7 +44,7 @@ struct GuideCard: View {
     }
     private var detail: String {
         switch guide.phase {
-        case .showing: "Already there? Turn it on."
+        case .showing: guide.clean ? "macOS asks for your password next." : "Already there? Take it out with − first."
         case .dragging: "Anywhere among the other apps."
         case .added: guide.sure ? "It is in the list, with its switch on." : "Keep its switch on in the list."
         case .done: "You can change it here at any time."

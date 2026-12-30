@@ -431,7 +431,11 @@ final class CleanupFlowTests: XCTestCase {
     func testGuideStaysBesideSystemSettings() throws {
         let (app, settings, tile) = try guide()
         defer { settings.terminate() }
-        for index in 0..<6 { screen("85-guide-\(index)") }
+        let area = settings.windows.firstMatch.frame.union(tile.frame).insetBy(dx: -40, dy: -40)
+        for index in 0..<8 {
+            cut(area, "85-guide-\(index)")
+            usleep(450_000)
+        }
         XCTAssertGreaterThan(tile.frame.midX, settings.windows.firstMatch.frame.midX, "Under the list, not under the sidebar")
         spot(app.buttons["guide-close"], in: settings).click()
         XCTAssertTrue(tile.waitForNonExistence(timeout: 5))
@@ -614,11 +618,16 @@ final class CleanupFlowTests: XCTestCase {
 
     /// Only the panel, found by its first and last lines.
     private func panel(_ first: XCUIElement, _ last: XCUIElement, _ name: String) {
+        let top = first.frame.midY - 30
+        cut(CGRect(x: first.frame.minX - 48, y: top, width: 330, height: last.frame.maxY + 16 - top), name)
+    }
+
+    /// One part of the screen.
+    private func cut(_ part: CGRect, _ name: String) {
         let whole = XCUIScreen.main.screenshot().image
         guard let picture = whole.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
         let scale = CGFloat(picture.width) / whole.size.width
-        let top = first.frame.midY - 30
-        let area = CGRect(x: first.frame.minX - 48, y: top, width: 330, height: last.frame.maxY + 16 - top)
+        let area = part.intersection(CGRect(origin: .zero, size: whole.size))
         guard let cut = picture.cropping(to: area.applying(CGAffineTransform(scaleX: scale, y: scale))) else { return }
         let shot = XCTAttachment(image: NSImage(cgImage: cut, size: area.size))
         shot.name = name

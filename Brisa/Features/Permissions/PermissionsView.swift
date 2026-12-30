@@ -58,7 +58,7 @@ struct PermissionsView: View {
             if permissions.disk != .on {
                 Note("A guide opens beside System Settings. Drag Brisa from it into the list.", symbol: "hand.draw", tint: Ink.gold)
             } else if permissions.apps == .old {
-                Note("App Management still has an older Brisa. Remove it there with −, and drag this one.", symbol: "hand.draw", tint: Ink.gold)
+                Note("App Management was given to an older build of Brisa. Open it to give it to this one.", symbol: "hand.draw", tint: Ink.gold)
             }
             HStack(spacing: 10) {
                 if permissions.missing { Toggle("Do not remind me", isOn: $quiet).toggleStyle(MarkToggle()).font(Face.text(13)) }
