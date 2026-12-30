@@ -44,7 +44,7 @@ enum MenuValue: String, CaseIterable, Identifiable {
     let talk = Talk()
     let links = Links()
     let alerts = Alerts()
-    let health = Health()
+    let health: Health
     let sentinel = Sentinel()
     let seeker = Seeker()
 
@@ -66,6 +66,9 @@ enum MenuValue: String, CaseIterable, Identifiable {
             plan: test.map {
                 BlockPlan(hosts: $0 + "/hosts", rules: $0 + "/rules", daemon: $0 + "/daemon.plist", live: false)
             } ?? .system)
+        health = Health(file: test.map { URL(fileURLWithPath: $0 + "/health.json") } ?? Health.place)
+        health.sensor = { [heat] in heat.reading?.typical(.battery) }
+        health.alert = { [alerts] in alerts.raise($0, $1, $2, $3) }
         monitor.visible = false
     }
 

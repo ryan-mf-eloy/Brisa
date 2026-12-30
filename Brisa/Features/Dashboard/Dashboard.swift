@@ -7,6 +7,7 @@ struct Dashboard: View {
     @Environment(Router.self) private var router
     @Environment(HeatMonitor.self) private var heat
     @Environment(Permissions.self) private var permissions
+    @Environment(Health.self) private var health
     @AppStorage(Preference.fahrenheit) private var fahrenheit = false
     @AppStorage(Permissions.quiet) private var quiet = false
     @State private var pulse = 0
@@ -46,7 +47,39 @@ struct Dashboard: View {
                     }
                 }.buttonStyle(ActionStyle(quiet: true)).accessibilityIdentifier("missing-permissions")
             }
+            if health.reading?.sample == true {
+                Chip("Test data", symbol: "testtube.2", tint: Ink.gold).accessibilityIdentifier("test-data")
+            }
+            condition
             temperature
+        }.task { await health.refresh() }
+    }
+
+    /// The first of these that is true: a part that needs attention, how much the battery still holds, or the life left in
+    /// the disk of a Mac without one. Nothing when the parts say nothing.
+    private var vital: String? {
+        if let worst = health.worst, worst > .good {
+            // A disk may take the files with it, so it speaks before the battery.
+            if health.drives.contains(where: { $0.judgement.verdict == worst }) {
+                return worst == .act ? "A disk needs attention" : "Keep an eye on a disk"
+            }
+            return worst == .act ? "Battery needs service" : "Worn battery"
+        }
+        if let capacity = health.battery?.capacity { return "Battery health \(capacity)%" }
+        return health.drives.lazy.compactMap(\.life).first.map { "Disk life \($0)%" }
+    }
+
+    @ViewBuilder private var condition: some View {
+        if let vital {
+            Button {
+                router.go(.health)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "heart").foregroundStyle(health.worst?.color ?? Ink.muted)
+                    Text(vital).monospacedDigit()
+                }
+            }.buttonStyle(ActionStyle(quiet: true)).padding(.trailing, warmth == nil ? -10 : -6)
+                .accessibilityLabel("Health, " + vital).accessibilityIdentifier("overview-health")
         }
     }
 

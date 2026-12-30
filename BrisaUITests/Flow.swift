@@ -19,13 +19,14 @@ class FlowCase: XCTestCase {
 
     /// With motion, as most people use it. One test keeps the setting of the machine.
     func launch(
-        _ home: URL, sensors: String? = nil, motion: Bool = true, chat: Bool = false
+        _ home: URL, sensors: String? = nil, motion: Bool = true, chat: Bool = false, health: String? = nil
     ) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["BRISA_TEST_HOME"] = home.path
         app.launchEnvironment["BRISA_TEST_SENSORS"] = sensors
         app.launchEnvironment["BRISA_TEST_MOTION"] = motion ? "1" : nil
         app.launchEnvironment["BRISA_TEST_CHAT"] = chat ? "1" : nil
+        app.launchEnvironment["BRISA_TEST_HEALTH"] = health
         app.launchArguments = ["-ApplePersistenceIgnoreState", "YES"]
         app.launch()
         XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 15))
