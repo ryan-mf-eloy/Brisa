@@ -1,8 +1,32 @@
 import BrisaCore
 import SwiftUI
 
+/// The wind with a dot in the corner, while an alert was not read. A template, so that macOS keeps choosing the color.
+@MainActor enum MenuMark {
+    static let unread: NSImage = {
+        let size = NSFont.menuBarFont(ofSize: 0).pointSize
+        let wind = NSImage(systemSymbolName: "wind", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: size, weight: .regular)) ?? NSImage()
+        // The wind keeps its place, and the dot takes a corner that is empty in the drawing.
+        let whole = NSSize(width: wind.size.width + 4, height: wind.size.height + 4)
+        let image = NSImage(size: whole, flipped: false) { _ in
+            wind.draw(in: NSRect(origin: NSPoint(x: 0, y: 2), size: wind.size))
+            let dot = NSRect(x: whole.width - 6, y: whole.height - 6.5, width: 6, height: 6)
+            NSGraphicsContext.current?.compositingOperation = .clear
+            NSBezierPath(ovalIn: dot.insetBy(dx: -1.75, dy: -1.75)).fill()
+            NSGraphicsContext.current?.compositingOperation = .sourceOver
+            NSColor.black.setFill()
+            NSBezierPath(ovalIn: dot).fill()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }()
+}
+
 /// The symbol in the menu bar, with a number beside it when the person wants one.
 struct MenuLabel: View {
+    @Environment(\.openWindow) private var openWindow
     @AppStorage(Preference.menuValue) private var value = MenuValue.icon
     @AppStorage(Preference.fahrenheit) private var fahrenheit = false
     private var number: String? {
@@ -21,9 +45,15 @@ struct MenuLabel: View {
     }
     var body: some View {
         HStack(spacing: 4) {
-            Image(systemName: "wind").accessibilityLabel("Brisa")
+            if Engine.shared.alerts.unread > 0 {
+                Image(nsImage: MenuMark.unread).accessibilityLabel("Brisa, unread alerts")
+            } else {
+                Image(systemName: "wind").accessibilityLabel("Brisa")
+            }
             if let number { Text(number).monospacedDigit() }
         }
+        // With the window closed, only the menu bar knows how to open it again.
+        .onAppear { Engine.shared.openMain = { [openWindow] in openWindow(id: "main") } }
     }
 }
 
@@ -34,20 +64,25 @@ struct MenuPanel: View {
     @Environment(NetworkMonitor.self) private var network
     @Environment(LibraryModel.self) private var library
     @Environment(Router.self) private var router
+    @Environment(Alerts.self) private var alerts
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismiss) private var dismiss
     @Environment(\.still) private var still
     @AppStorage(Preference.fahrenheit) private var fahrenheit = false
     @State private var asking: (row: ProcessRow, force: Bool)?
-    @State private var settings = false
+    @State private var page = Page.readings
     @State private var shown = false
+    /// A popover would close the panel, so the settings and the alerts take the place of the readings.
+    private enum Page { case readings, alerts, settings }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
-            if settings {
-                Preferences().padding(14).card(16)
-            } else {
+            switch page {
+            case .settings: Preferences().padding(14).card(16)
+            case .alerts: AlertList(height: 360) { dismiss() }.padding(14).card(16)
+            case .readings:
+                newest
                 readings
                 connection
                 programs
@@ -63,7 +98,7 @@ struct MenuPanel: View {
             Engine.shared.panel = now
             if !now {
                 asking = nil
-                settings = false
+                page = .readings
             }
         }
     }
@@ -86,12 +121,33 @@ struct MenuPanel: View {
             if let state = heat.reading?.state, state != .nominal {
                 Chip(state.name + " heat", symbol: "thermometer.medium", tint: state.color)
             }
-            Button {
-                withAnimation(still ? nil : Motion.touch) { settings.toggle() }
-            } label: {
-                Image(systemName: settings ? "xmark" : "gearshape.fill").font(.system(size: 12))
-                    .foregroundStyle(Ink.muted).frame(width: 28, height: 28).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel(settings ? "Close settings" : "Settings")
+            turn(.alerts, !alerts.on ? "bell.slash" : alerts.unread > 0 ? "bell.fill" : "bell", "Alerts")
+                .overlay(alignment: .topTrailing) {
+                    if page != .alerts { AlertCount(count: alerts.unread).offset(x: 1, y: -1).allowsHitTesting(false) }
+                }
+            turn(.settings, "gearshape.fill", "Settings")
+        }
+    }
+    private func turn(_ other: Page, _ symbol: String, _ name: String) -> some View {
+        Button {
+            withAnimation(still ? nil : Motion.touch) { page = page == other ? .readings : other }
+        } label: {
+            Image(systemName: page == other ? "xmark" : symbol).font(.system(size: 12)).steady()
+                .foregroundStyle(Ink.muted).frame(width: 28, height: 28).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(page == other ? "Close " + name.lowercased() : name)
+            .accessibilityIdentifier("panel-" + name.lowercased())
+    }
+
+    /// The newest alert that was not read, above everything else.
+    @ViewBuilder private var newest: some View {
+        if let note = alerts.notes.first(where: { !$0.read }) {
+            VStack(alignment: .leading, spacing: 2) {
+                AlertRow(note: note) {
+                    dismiss()
+                    alerts.open(note)
+                }
+                if note.sample { SampleChip().padding([.leading, .bottom], 8) }
+            }.padding(6).card(16)
         }
     }
 

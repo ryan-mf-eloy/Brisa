@@ -211,6 +211,9 @@ enum Administrator {
     private(set) var folders = State.ask
     /// Nil while macOS does not tell.
     private(set) var apps: State?
+    /// Notifications of macOS, for the alerts.
+    private(set) var notices = State.ask
+    private(set) var askingNotices = false
     private(set) var asking = false
     private let isolated: Bool
 
@@ -241,6 +244,20 @@ enum Administrator {
             // Already decided once, so reading again asks nothing and shows a change made in System Settings.
             folders = await Self.readsFolders() ? .on : .off
         }
+        await refreshNotices()
+    }
+
+    /// While its question is open, macOS already answers "no", and that is not the answer of the person.
+    func refreshNotices() async {
+        let state = await Notices.state()
+        if !askingNotices { notices = state }
+    }
+    func askNotices() async {
+        guard !askingNotices else { return }
+        if notices == .off { return Notices.openSettings() }
+        askingNotices = true
+        notices = await Notices.ask()
+        askingNotices = false
     }
 
     private nonisolated static func readsFolders() async -> Bool {

@@ -103,6 +103,12 @@ public struct BlockList: Sendable, Equatable {
     /// Domains for the settings that understand "this one and everything below it".
     public static func zones(_ site: String) -> [String] { [site] + (family[site] ?? []) }
 
+    /// Whether an address is in the list, alone or inside a range.
+    public func closes(_ address: String) -> Bool {
+        guard let one = Block(address) else { return false }
+        return addresses.contains { Block($0)?.contains(one) == true }
+    }
+
     public static func others(_ site: String) -> [String] {
         let usual = ["www.", "m.", "mobile.", "web.", "app.", "login."]
         guard site.split(separator: ".").count == 2 || known[site] != nil else { return ["www." + site] }

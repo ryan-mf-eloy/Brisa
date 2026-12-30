@@ -112,6 +112,10 @@ public struct BlockPlan: Sendable {
         guard names.allSatisfy({ $0.hasPrefix(".") && $0.allSatisfy(letters.contains) }) else { return nil }
         return Set(names.map { String($0.dropFirst()) })
     }
+    /// The same file that the program below writes, for who has to recognize it.
+    public static func automaticFile(_ zones: [String]) -> String {
+        "data:application/x-ns-proxy-autoconfig;base64," + Data((before + zones.map { ".\($0)|" }.joined() + after).utf8).base64EncodedString()
+    }
     /// What the program below writes around the names.
     private static let before = #"""
         // Brisa

@@ -408,6 +408,12 @@ final class BlockPlanTests: XCTestCase {
         XCTAssertEqual(calendar.dateComponents([.hour, .minute], from: tomorrow), DateComponents(hour: 0, minute: 0))
     }
 
+    func testAnAddressInsideARangeIsClosed() {
+        let list = BlockList(addresses: ["198.51.100.0/24", "2001:db8::/32", "203.0.113.7"])
+        for address in ["198.51.100.9", "2001:db8::5", "203.0.113.7"] { XCTAssertTrue(list.closes(address), address) }
+        for address in ["198.51.101.9", "2001:db9::5", "203.0.113.8", "", "x"] { XCTAssertFalse(list.closes(address), address) }
+    }
+
     func testOneAddressOfEachEntryIsTried() {
         XCTAssertEqual(BlockList.sample("1.1.1.1"), "1.1.1.1")
         XCTAssertEqual(BlockList.sample("203.0.113.0/24"), "203.0.113.1")
@@ -516,6 +522,7 @@ final class BlockPlanTests: XCTestCase {
         let address = try XCTUnwrap(try proxies("AAAA-1")?["ProxyAutoConfigURLString"] as? String)
         func proxy(_ address: String) -> Finding? { Detours.proxy(["ProxyAutoConfigEnable": 1, "ProxyAutoConfigURLString": address]) }
         XCTAssertNil(proxy(address))
+        XCTAssertEqual(address, BlockPlan.automaticFile(BlockList.zones("youtube.com")))
         let file = String(decoding: try XCTUnwrap(Data(base64Encoded: String(address.split(separator: ",")[1]))), as: UTF8.self)
         for other in [
             file.replacingOccurrences(of: "\"DIRECT\"", with: "\"PROXY 203.0.113.9:80\""),

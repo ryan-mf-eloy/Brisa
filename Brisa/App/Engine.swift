@@ -28,7 +28,8 @@ enum MenuValue: String, CaseIterable, Identifiable {
 }
 
 /// The parts of the app that go on living when the window closes. Readings are collected at full pace while something
-/// shows them, slowly while only a number in the menu bar does, and not at all otherwise.
+/// shows them, slowly while only a number in the menu bar does, and not at all otherwise. The alerts have a light pace of
+/// their own, in `AlertWatch`, which goes on with the window closed and stops when they are off.
 @MainActor final class Engine {
     static let shared = Engine()
     let router = Router()
@@ -54,6 +55,8 @@ enum MenuValue: String, CaseIterable, Identifiable {
     var window = false { didSet { adjust() } }
     var panel = false { didSet { adjust() } }
     var number = false { didSet { adjust() } }
+    /// Brings the window back from anywhere, as from a notification. The views know how.
+    var openMain: () -> Void = {}
 
     private init() {
         var test: String?
@@ -73,6 +76,13 @@ enum MenuValue: String, CaseIterable, Identifiable {
         monitor.visible = false
         sentinel.guardian = guardian
         sentinel.raise = { [alerts] level, title, text in alerts.raise(.threat, level, title, text) }
+        alerts.watch?.closed = { [blocker] in blocker.current }
+        alerts.isShowing = { NSApp.isActive && AppDelegate.window?.occlusionState.contains(.visible) == true }
+        alerts.go = { [router] kind, key in
+            router.show(kind, key)
+            Engine.shared.openMain()
+            AppDelegate.dock(true)
+        }
     }
 
     /// The number in the menu bar is a setting, so it follows the settings.
