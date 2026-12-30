@@ -137,10 +137,10 @@ index 257ec24..ae3157e 100644
 +    }
  }
 diff --git a/Brisa/Features/Alerts/AlertsView.swift b/Brisa/Features/Alerts/AlertsView.swift
-index fcf56cf..1ff307f 100644
+index fcf56cf..6986e8c 100644
 --- a/Brisa/Features/Alerts/AlertsView.swift
 +++ b/Brisa/Features/Alerts/AlertsView.swift
-@@ -1,7 +1,314 @@
+@@ -1,7 +1,311 @@
  import BrisaCore
  import SwiftUI
  
@@ -202,13 +202,6 @@ index fcf56cf..1ff307f 100644
 +    @State private var open = false
 +    @State private var ring = 0.0
 +
-+    private var spoken: String {
-+        switch alerts.unread {
-+        case 0: "Alerts"
-+        case 1: "Alerts, 1 unread"
-+        default: "Alerts, \(alerts.unread) unread"
-+        }
-+    }
 +    var body: some View {
 +        Button {
 +            alerts.hide()
@@ -220,10 +213,14 @@ index fcf56cf..1ff307f 100644
 +                .overlay(alignment: .topTrailing) { AlertCount(count: alerts.unread).offset(x: 9, y: -6) }
 +                .frame(width: 44, height: 30).contentShape(Rectangle())
 +        }
-+        .buttonStyle(.plain).help("Alerts").accessibilityLabel(spoken).accessibilityIdentifier("alerts")
++        .buttonStyle(.plain).help("Alerts").accessibilityLabel("Alerts")
++        .accessibilityValue(alerts.unread == 0 ? "" : "\(alerts.unread) unread").accessibilityIdentifier("alerts")
 +        .animation(still ? nil : Motion.touch, value: alerts.unread)
-+        .popover(isPresented: $open, arrowEdge: .trailing) {
-+            AlertList { open = false }.padding(18).frame(width: 350).foregroundStyle(Ink.text).background(Ink.panel)
++        // Not on the button itself: VoiceOver loses an open list when the button it belongs to changes.
++        .background {
++            Color.clear.popover(isPresented: $open, arrowEdge: .trailing) {
++                AlertList { open = false }.padding(18).frame(width: 350).foregroundStyle(Ink.text).background(Ink.panel)
++            }
 +        }
 +        .onChange(of: alerts.fresh?.id) { _, id in if id != nil { swing() } }
 +    }
@@ -614,10 +611,10 @@ index a1a2123..f259f0c 100644
              }
          }.padding(.horizontal, 12).frame(minHeight: 64).rowSurface().accessibilityElement(children: .contain)
 diff --git a/Brisa/Services/AlertWatch.swift b/Brisa/Services/AlertWatch.swift
-index 886f173..720abfb 100644
+index 886f173..a6d437d 100644
 --- a/Brisa/Services/AlertWatch.swift
 +++ b/Brisa/Services/AlertWatch.swift
-@@ -1,2 +1,434 @@
+@@ -1,2 +1,441 @@
 +import AppKit
  import BrisaCore
 -import Foundation
@@ -669,7 +666,7 @@ index 886f173..720abfb 100644
 +/// The connections of this Mac, as the kernel lists them to any program. No name of a program and no content is there.
 +enum WireProbe {
 +    static func read() -> [Wire] {
-+        let name = "net.inet.tcp.pcblist64"
++        let name = Wire.list
 +        var size = 0
 +        guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 0 else { return [] }
 +        size += size / 4 + 4096
@@ -699,7 +696,8 @@ index 886f173..720abfb 100644
 +                inet_ntop(AF_INET6, &address, &text, 64)
 +            }
 +            let host = String(decoding: text.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-+            guard host != "0.0.0.0", host != "::" else { continue }
++            // A program that only waits for others has nobody on the other side.
++            guard pcb.inp_fport != 0 else { continue }
 +            list.append(
 +                Wire(
 +                    id: "\(pcb.inp_lport)-\(host)-\(pcb.inp_fport)", host: host, open: item.t_state == TCPS_ESTABLISHED,
@@ -761,9 +759,13 @@ index 886f173..720abfb 100644
 +    static let pace: TimeInterval = 15
 +    /// Between two readings of what changes slowly or costs more.
 +    static let seldom: TimeInterval = 55
++    /// The same, for a disk with a lot of space.
++    static let rarely: TimeInterval = 295
 +
 +    var groups = Set<AlertGroup>()
-+    var muted = Set<String>() { didSet { rules.muted = muted.union(["program:Brisa"]) } }
++    var muted = Set<String>() { didSet { rules.muted = hushed } }
++    /// When Brisa itself works, it is because the person asked for it.
++    private var hushed: Set<String> { muted.union(["program:Brisa"]) }
 +    var usesPage = true
 +    var report: ([AlertChange], Date) -> Void = { _, _ in }
 +    var memory: AlertMemory { rules.memory }
@@ -780,7 +782,7 @@ index 886f173..720abfb 100644
 +    private var tokens = [any NSObjectProtocol]()
 +
 +    private var ticks: Ticks?
-+    private var working = false, pressed = false
++    private var working = false, pressed = false, roomy = false
 +    private var spaceAt = -TimeInterval.infinity, networkAt = -TimeInterval.infinity, pageAt = -TimeInterval.infinity
 +    /// Time each program had used the processor, to know its average since then.
 +    private var used: (at: TimeInterval, seconds: [ProcessRow.Key: Double])?
@@ -794,6 +796,7 @@ index 886f173..720abfb 100644
 +    ) {
 +        self.source = source
 +        self.clock = clock
++        rules.muted = hushed
 +    }
 +    var running: Bool { loop != nil }
 +
@@ -802,7 +805,7 @@ index 886f173..720abfb 100644
 +    func start(memory: AlertMemory) {
 +        guard loop == nil else { return }
 +        rules = AlertRules(memory: memory)
-+        rules.muted = muted.union(["program:Brisa"])
++        rules.muted = hushed
 +        listen()
 +        loop = Task { [weak self] in
 +            while !Task.isCancelled {
@@ -880,7 +883,7 @@ index 886f173..720abfb 100644
 +        let connection = groups.contains(.connection)
 +        order.load = performance
 +        order.programs = performance && (working || pressed) && awake - (used?.at ?? -.infinity) >= Self.seldom
-+        order.space = groups.contains(.hardware) && awake - spaceAt >= Self.seldom
++        order.space = groups.contains(.hardware) && awake - spaceAt >= (roomy ? Self.rarely : Self.seldom)
 +        order.network = connection && (awake - networkAt >= Self.seldom || AlertRules.troubled(link))
 +        order.wires = connection
 +        let source = source
@@ -896,6 +899,7 @@ index 886f173..720abfb 100644
 +            spaceAt = awake
 +            look.free = volume.free + volume.purgeable
 +            look.total = volume.total
++            roomy = volume.free + volume.purgeable > AlertRules.Limit.low(volume.total) * 2
 +        }
 +        if connection { look.link = await self.connection(answer, awake) }
 +        guard !Task.isCancelled else { return }
@@ -2137,14 +2141,16 @@ index ad14a62..a2b0aa5 100644
  }
 diff --git a/BrisaCore/Sources/BrisaCore/LinkWatch.swift b/BrisaCore/Sources/BrisaCore/LinkWatch.swift
 new file mode 100644
-index 0000000..50ce5cf
+index 0000000..872b923
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/LinkWatch.swift
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,98 @@
 +import Foundation
 +
 +/// One connection between a program of this Mac and a server, as the kernel describes it. Reading it sends nothing.
 +public struct Wire: Sendable, Equatable {
++    /// Where the kernel keeps the list. Its format is in the public headers of macOS.
++    public static let list = "net.inet.tcp.pcblist64"
 +    public let id: String
 +    public let host: String
 +    /// Both sides already spoke.
@@ -2757,10 +2763,10 @@ index 0000000..7ec2417
 +    }
 +}
 diff --git a/BrisaTests/AlertTests.swift b/BrisaTests/AlertTests.swift
-index 783985c..b2a4b38 100644
+index 783985c..8665e5d 100644
 --- a/BrisaTests/AlertTests.swift
 +++ b/BrisaTests/AlertTests.swift
-@@ -1,4 +1,387 @@
+@@ -1,4 +1,392 @@
 +import AppKit
 +import BrisaCore
 +import Network
@@ -2946,7 +2952,7 @@ index 783985c..b2a4b38 100644
 +        await run(watch, time, minutes: 10)
 +        XCTAssertEqual(mac.orders.count, 40)
 +        XCTAssertEqual(mac.orders.count { $0.programs }, 0, "Nobody looks for a heavy program on a quiet Mac")
-+        XCTAssertEqual(mac.orders.count { $0.space }, 10)
++        XCTAssertEqual(mac.orders.count { $0.space }, 2, "A disk with a lot of space is seldom read")
 +        XCTAssertEqual(mac.orders.count { $0.network }, 10)
 +        XCTAssertEqual(mac.pages, 0, "Nothing left the Mac")
 +        XCTAssertEqual(said, [])
@@ -2962,6 +2968,11 @@ index 783985c..b2a4b38 100644
 +        watch.groups = [.hardware]
 +        await run(watch, time, minutes: 2)
 +        XCTAssertFalse(mac.orders[before...].contains { $0.load || $0.programs || $0.network || $0.wires })
++        // A disk that gets full is read more often.
++        let disk = mac.orders.count
++        mac.set { $0.free = 25_000_000_000 }
++        await run(watch, time, minutes: 10)
++        XCTAssertGreaterThanOrEqual(mac.orders[disk...].count { $0.space }, 5)
 +        // The worst of the memory comes with a name at once.
 +        said = []
 +        watch.groups = [.performance]
@@ -3150,10 +3161,10 @@ index 783985c..b2a4b38 100644
 +    func stop() { listener.cancel() }
 +}
 diff --git a/BrisaUITests/AlertsFlowTests.swift b/BrisaUITests/AlertsFlowTests.swift
-index d9c84e7..9efc1ea 100644
+index d9c84e7..cc6fafa 100644
 --- a/BrisaUITests/AlertsFlowTests.swift
 +++ b/BrisaUITests/AlertsFlowTests.swift
-@@ -1,4 +1,152 @@
+@@ -1,4 +1,159 @@
  import XCTest
  
 +/// What the person sees of the alerts. No test machine is hot, full and offline on request, so these walks use hours made
@@ -3184,7 +3195,7 @@ index d9c84e7..9efc1ea 100644
 +        XCTAssertTrue(toast.waitForNonExistence(timeout: 5))
 +
 +        let bell = app.buttons["alerts"].firstMatch
-+        XCTAssertEqual(bell.label, "Alerts, 3 unread", "One was read by going there, and one was already over")
++        XCTAssertEqual(bell.value as? String, "3 unread", "One was read by going there, and one was already over")
 +        bell.click()
 +        XCTAssertTrue(app.staticTexts["alerts-title"].waitForExistence(timeout: 5))
 +        sleep(1)
@@ -3195,10 +3206,10 @@ index d9c84e7..9efc1ea 100644
 +        app.buttons["alert-space"].firstMatch.click()
 +        XCTAssertTrue(app.staticTexts["Cleanup"].waitForExistence(timeout: 5))
 +        XCTAssertTrue(app.staticTexts["alerts-title"].waitForNonExistence(timeout: 5))
-+        XCTAssertEqual(bell.label, "Alerts, 2 unread")
++        XCTAssertEqual(bell.value as? String, "2 unread")
 +        bell.click()
 +        app.buttons["alerts-read"].click()
-+        XCTAssertEqual(bell.label, "Alerts")
++        XCTAssertEqual(bell.value as? String, "")
 +        sleep(1)
 +        screen("a1-alert-list-read")
 +        XCTAssertTrue(app.buttons["alerts-clear"].waitForExistence(timeout: 10), app.debugDescription)
@@ -3293,11 +3304,18 @@ index d9c84e7..9efc1ea 100644
 +        }
 +        app.terminate()
 +        let again = try open("story macos")
++        // A pointer over an older notification keeps the next one waiting.
++        again.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).hover()
 +        again.typeKey("w", modifierFlags: .command)
 +        let title = NSPredicate(format: "label CONTAINS 'memory is almost' OR title CONTAINS 'memory is almost' OR value CONTAINS 'memory is almost'")
 +        let news = center.descendants(matching: .any).matching(title).firstMatch
 +        let came = news.waitForExistence(timeout: 30)
 +        screen("b5-notification")
++        if !came {
++            center.statusItems.firstMatch.click()
++            sleep(2)
++            screen("b5-notification-center")
++        }
 +        XCTAssertTrue(came, center.debugDescription)
 +        print("CENTER 5\n" + center.debugDescription)
 +        news.click()
