@@ -611,7 +611,7 @@ index a1a2123..f259f0c 100644
              }
          }.padding(.horizontal, 12).frame(minHeight: 64).rowSurface().accessibilityElement(children: .contain)
 diff --git a/Brisa/Services/AlertWatch.swift b/Brisa/Services/AlertWatch.swift
-index 886f173..a6d437d 100644
+index 886f173..fb3366f 100644
 --- a/Brisa/Services/AlertWatch.swift
 +++ b/Brisa/Services/AlertWatch.swift
 @@ -1,2 +1,441 @@
@@ -982,7 +982,7 @@ index 886f173..a6d437d 100644
 +                link.addressed = first.usable
 +            }
 +            link.signal = first?.kind == .wifi ? network.radio?.signal : nil
-+            link.tunnels = Set(network.tunnels.filter { $0.name != nil || $0.whole }.map { $0.name ?? "The VPN" })
++            link.tunnels = Set(network.tunnels.filter { $0.name != nil || $0.whole }.map { $0.name ?? LinkLook.unnamed })
 +        }
 +        link.way = way
 +        guard let list = answer.wires, !answer.proxied, way == .available else {
@@ -1058,10 +1058,10 @@ index 886f173..a6d437d 100644
 +    }
 +#endif
 diff --git a/Brisa/Services/Alerts.swift b/Brisa/Services/Alerts.swift
-index d49f836..27e3082 100644
+index d49f836..f6a8686 100644
 --- a/Brisa/Services/Alerts.swift
 +++ b/Brisa/Services/Alerts.swift
-@@ -1,16 +1,373 @@
+@@ -1,16 +1,374 @@
  import AppKit
  import BrisaCore
  import Observation
@@ -1126,6 +1126,8 @@ index d49f836..27e3082 100644
 +        on = store?.object(forKey: Key.on) as? Bool ?? true
 +        silent = Set((store?.stringArray(forKey: Key.silent) ?? []).compactMap(AlertGroup.init(rawValue:)))
 +        usesPage = store?.object(forKey: Key.page) as? Bool ?? true
++        // Here and not in `start`: an assistant reads the list from another process, which warns nobody.
++        if let file { log = file.load() }
 +    }
 +
 +    convenience init() {
@@ -1135,7 +1137,7 @@ index d49f836..27e3082 100644
 +            if let home = environment["BRISA_TEST_HOME"] {
 +                let wish = environment["BRISA_TEST_ALERTS"] ?? ""
 +                self.init(
-+                    file: AlertFile(URL(fileURLWithPath: home).appendingPathComponent("Brisa/alerts.json")), store: nil,
++                    file: AlertFile(URL(fileURLWithPath: home).appendingPathComponent("org.brisa.app/alerts.json")), store: nil,
 +                    herald: wish.contains("macos") ? Herald() : nil, watch: wish.contains("real") ? AlertWatch() : nil,
 +                    story: wish.contains("story"))
 +                // Time to close the window first, when the test wants a notification of macOS.
@@ -1145,7 +1147,7 @@ index d49f836..27e3082 100644
 +        #endif
 +        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
 +        self.init(
-+            file: folder.map { AlertFile($0.appendingPathComponent("Brisa/alerts.json")) }, store: .standard,
++            file: folder.map { AlertFile($0.appendingPathComponent("org.brisa.app/alerts.json")) }, store: .standard,
 +            herald: Herald(), watch: AlertWatch())
 +    }
 +
@@ -1161,7 +1163,6 @@ index d49f836..27e3082 100644
 +    func start() {
 +        guard !started else { return }
 +        started = true
-+        if let file { log = file.load() }
 +        herald?.start { [weak self] note, kind, action in self?.answer(note, kind, action) }
 +        watch?.report = { [weak self] changes, date in self?.apply(changes, date) }
 +        adjust()
@@ -1477,10 +1478,10 @@ index d22870a..627ed53 100644
      private nonisolated static func readsFolders() async -> Bool {
 diff --git a/BrisaCore/Sources/BrisaCore/AlertRules.swift b/BrisaCore/Sources/BrisaCore/AlertRules.swift
 new file mode 100644
-index 0000000..da3a97e
+index 0000000..5fee403
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/AlertRules.swift
-@@ -0,0 +1,517 @@
+@@ -0,0 +1,519 @@
 +import Foundation
 +
 +/// A program at work, as an average since the look before.
@@ -1525,6 +1526,8 @@ index 0000000..da3a97e
 +    public var delay: TimeInterval?
 +    /// VPNs with a name, or that carry everything. The other tunnels of macOS come and go.
 +    public var tunnels = Set<String>()
++    /// One that carries everything and has no name in System Settings.
++    public static let unnamed = "The VPN"
 +    public init() {}
 +}
 +
@@ -1795,7 +1798,7 @@ index 0000000..da3a97e
 +            out.append(
 +                .begins(
 +                    AlertFact(
-+                        key: key, kind: .processor, level: .warning, title: "\(name) is working hard",
++                        key: key, kind: .processor, level: .warning, title: "“\(name)” is working hard",
 +                        text: "It has kept the processor busy for \(minutes). Stop it if you do not need it.")))
 +        }
 +    }
@@ -1947,7 +1950,7 @@ index 0000000..da3a97e
 +            out.append(
 +                .begins(
 +                    AlertFact(
-+                        key: key, kind: .connection, level: .warning, title: "\(name) is off",
++                        key: key, kind: .connection, level: .warning, title: name == LinkLook.unnamed ? "\(name) is off" : "“\(name)” is off",
 +                        text: "Your connection goes out without it now. If you did not turn it off, open it again.")))
 +        }
 +    }
@@ -2245,7 +2248,7 @@ index 0000000..872b923
 +}
 diff --git a/BrisaCore/Tests/BrisaCoreTests/AlertTests.swift b/BrisaCore/Tests/BrisaCoreTests/AlertTests.swift
 new file mode 100644
-index 0000000..7ec2417
+index 0000000..44f5d53
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/AlertTests.swift
 @@ -0,0 +1,513 @@
@@ -2371,7 +2374,7 @@ index 0000000..7ec2417
 +        mac.run(14 * 60, every: 60) { $0.cpu = 14; $0.programs = list }
 +        XCTAssertEqual(mac.titles, [])
 +        mac.run(5 * 3600, every: 60) { $0.cpu = 14; $0.programs = list }
-+        XCTAssertEqual(mac.titles, ["node is working hard"], "Only what the person can stop, and once")
++        XCTAssertEqual(mac.titles, ["“node” is working hard"], "Only what the person can stop, and once")
 +        XCTAssertEqual(mac.said[0].key, "program:node")
 +        XCTAssertTrue(mac.said[0].text.contains("15 minutes"), mac.said[0].text)
 +        mac.run(60, every: 60) { $0.cpu = 3; $0.programs = [] }
@@ -2612,7 +2615,7 @@ index 0000000..7ec2417
 +        mac.run(60) { $0.link = with }
 +        XCTAssertEqual(mac.titles, [], "It connected again by itself")
 +        mac.run(60) { $0.link = .fine }
-+        XCTAssertEqual(mac.titles, ["Work VPN is off"])
++        XCTAssertEqual(mac.titles, ["“Work VPN” is off"])
 +        mac.run(60) { $0.link = with }
 +        XCTAssertEqual(mac.over, ["vpn:Work VPN"])
 +        // The whole internet went away: one alert is enough.
