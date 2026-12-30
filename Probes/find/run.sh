@@ -1,16 +1,23 @@
 python3 - <<'P'
 p='BrisaUITests/FindFlowTests.swift'
 s=open(p).read()
-a=s.index('        XCTAssertTrue(app.menuButtons["Size"].firstMatch.wait(for')
-b=s.index('        XCTAssertTrue(found(app, "org.example.editor").waitForNonExistence')
-s=s[:a]+'''        for i in 0..<6 { print("PROBE size", app.menuButtons["Size"].firstMatch.value as Any, "open", app.menuItems["Over 10 MB"].exists, "there", found(app, "org.example.editor").exists); screen("p-size-\\(i)"); usleep(700_000) }
-        if (app.menuButtons["Size"].firstMatch.value as? String) != "Over 10 MB" {
-            app.menuButtons["Size"].firstMatch.click(); sleep(1); app.menuItems["Over 10 MB"].firstMatch.hover(); sleep(1); screen("p-hover"); app.typeKey(.return, modifierFlags: [])
-            sleep(1); print("PROBE after keys", app.menuButtons["Size"].firstMatch.value as Any); screen("p-keys")
-        }
-'''+s[b:]
+s=s.replace('''        XCTAssertTrue(found(app, "org.example.editor").waitForNonExistence(timeout: 10))
+''','''        let gone = found(app, "org.example.editor").waitForNonExistence(timeout: 10)
+        print("PROBE gone", gone, size.value as Any)
+        if !gone { screen("p-stale"); print("PROBE count", app.staticTexts["found-count"].value as Any); print(app.windows.firstMatch.debugDescription) }
+        XCTAssertTrue(gone)
+''')
 open(p,'w').write(s)
 P
 build || { grep -E "error:" -A3 out/build.log | grep -v ScanDep | head -60; exit 0; }
-tests BrisaUITests/FindFlowTests/testFindWithoutAScan
-grep PROBE out/tests.log
+$PROJECT -only-testing:BrisaUITests/FindFlowTests/testFindWithoutAScan -test-iterations 8 -resultBundlePath out/run.xcresult test-without-building > out/tests.log 2>&1
+grep -E "PROBE|error: -|Test Case.*(passed|failed)" out/tests.log | cut -c1-250
+xcrun xcresulttool export attachments --path out/run.xcresult --output-path out/raw >/dev/null 2>&1; mkdir -p out/pictures; python3 - <<'P'
+import json,os,shutil
+m='out/raw/manifest.json'; n=0
+for t in json.load(open(m)):
+    for a in t['attachments']:
+        name=a['suggestedHumanReadableName']
+        if name.startswith('p-'): n+=1; shutil.move('out/raw/'+a['exportedFileName'],'out/pictures/stale-%d.png'%n)
+P
+rm -rf out/raw out/run.xcresult
