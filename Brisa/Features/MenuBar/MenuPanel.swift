@@ -282,6 +282,8 @@ struct MenuPanel: View {
                 "Moving to the Trash"
             } else if library.busy {
                 "Scanning"
+            } else if !library.selected.isEmpty {
+                Fmt.items(library.selected.count) + " selected"
             } else if let ready, ready.count > 0 {
                 Fmt.bytes(ready.bytes) + " recommended"
             } else if library.canReview {
@@ -292,12 +294,12 @@ struct MenuPanel: View {
         let detail: String =
             if library.busy {
                 Fmt.items(library.status.visited)
-            } else if ready != nil {
+            } else if ready != nil || !library.selected.isEmpty {
                 "You check before it goes"
             } else {
                 "The search only reads"
             }
-        let idle = !library.busy && !library.cleaning && !library.canReview
+        let idle = !library.busy && !library.cleaning && !library.canReview && library.selected.isEmpty
         return HStack(spacing: 12) {
             Image(systemName: "trash").font(.system(size: 14)).foregroundStyle(Ink.pink).frame(width: 22)
             VStack(alignment: .leading, spacing: 2) {

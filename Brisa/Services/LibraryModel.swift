@@ -41,11 +41,10 @@ struct AppPolicy: Sendable {
             return paths.contains(path) || parents.contains(path) || id.map(active.contains) == true ? .open : .free
         }
         if parents.contains(path) { return .open }
-        if path.hasPrefix(caches + "/"), let folder = path.dropFirst(caches.count + 1).split(separator: "/").first
-        {
-            let key = folder.lowercased()
+        if let key = Self.owner(path, caches: caches) {
             if askable.contains(where: { Self.owns($0, key) }) { return .open }
-            return active.contains { Self.owns($0, key) } ? .used : .free
+            if active.contains(where: { Self.owns($0, key) }) { return .used }
+            if path.hasPrefix(caches + "/") { return .free }
         }
         // Removing a synchronized file here also removes it from the other devices.
         let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.isUbiquitousItemKey])
@@ -53,6 +52,17 @@ struct AppPolicy: Sendable {
     }
 
     static func owns(_ app: String, _ cache: String) -> Bool { cache == app || cache.hasPrefix(app + ".") }
+
+    /// The app that the Library says is the owner of an item, by the name of its folder or of its settings.
+    /// - Parameter root: the folder of caches of the person.
+    static func owner(_ path: String, caches root: String) -> String? {
+        if path.hasPrefix(root + "/") {
+            return path.dropFirst(root.count + 1).split(separator: "/").first?.lowercased()
+        }
+        let library = (root as NSString).deletingLastPathComponent
+        guard path.hasPrefix(library + "/") else { return nil }
+        return Leftovers.owner(inside: path.dropFirst(library.count + 1).split(separator: "/", maxSplits: 3).map(String.init))
+    }
 
     /// Apps with a place in the Dock, and menu bar apps that did not come with macOS.
     @MainActor private static func asks(_ app: NSRunningApplication) -> Bool {
@@ -66,11 +76,7 @@ struct AppPolicy: Sendable {
     /// - Parameter root: the folder of caches, where the first name below is the one of the app.
     @MainActor static func holders(of items: [Entry], caches root: String) -> [NSRunningApplication] {
         let bundles = items.filter { $0.kind != .file }.map(\.path)
-        let caches = Set(
-            items.compactMap { item -> String? in
-                guard item.path.hasPrefix(root + "/") else { return nil }
-                return item.path.dropFirst(root.count + 1).split(separator: "/").first?.lowercased()
-            })
+        let caches = Set(items.compactMap { owner($0.path, caches: root) })
         guard !bundles.isEmpty || !caches.isEmpty else { return [] }
         return NSWorkspace.shared.runningApplications.filter { app in
             let id = app.bundleIdentifier?.lowercased() ?? ""
@@ -135,6 +141,7 @@ final class LibraryModel {
             let dropped = selected.count - kept.count
             guard dropped > 0 else { return }
             selected = kept
+            places = Dictionary(kept.values.map { ($0.path, $0.id) }, uniquingKeysWith: { first, _ in first })
             selectedBytes = kept.values.reduce(0) { $0 + $1.bytes }
             selectedTiers = kept.values.reduce(into: [:]) { $0[$1.tier, default: 0] += 1 }
             markedOrigins = Self.origins(kept.values)
@@ -148,8 +155,10 @@ final class LibraryModel {
     private(set) var selectedBytes: Int64 = 0
     /// Marked items by advice, so that the bar says at once how careful the selection is.
     private(set) var selectedTiers = [Tier: Int]()
-    /// Items chosen one by one in the explorer. They need no other reason to go.
+    /// Items chosen one by one in the explorer and in the search. They need no other reason to go.
     private(set) var picked = Set<Int64>()
+    /// The same item may come from the scan and from the search, with a number in each. Its place says that it is one.
+    private var places = [String: Int64]()
     /// Marked files per cache folder, kept up to date so that large selections stay cheap to draw.
     private(set) var markedOrigins = [String: Int]()
     /// A short message about the selection. Cleared on the next change.
@@ -184,6 +193,8 @@ final class LibraryModel {
     }
     var hasResults: Bool { db != nil && !busy && status.finished != nil && status.readableRoots > 0 }
     var canReview: Bool { hasResults && !cleaning && !status.cancelled }
+    /// A search needs no scan. What it finds can be chosen at any moment, and only waits for other work to end.
+    var canChoose: Bool { !cleaning && !restoring && !emptying }
     var cacheTotal: Int64? { cache?.reduce(0, +) }
     /// File sizes on a live system drift quickly. After this interval the interface suggests a new analysis.
     func isStale(at date: Date = Date()) -> Bool {
@@ -231,8 +242,10 @@ final class LibraryModel {
         chosen.remove(path)
     }
 
-    func reset() {
+    /// - Parameter keep: what the person found by name does not depend on a scan, and stays chosen when one begins.
+    func reset(keep: Bool = false) {
         guard !busy && !cleaning else { return }
+        let found = keep ? selected.values.filter(\.searched) : []
         db = nil
         status = ProgressInfo()
         cache = nil
@@ -242,6 +255,7 @@ final class LibraryModel {
         trail = []
         unmarkAll()
         query = Query()
+        for item in found { pick(item, true) }
         notice = nil
         report = []
         emptied = false
@@ -253,7 +267,7 @@ final class LibraryModel {
 
     func scan() {
         guard !busy && !cleaning && !restoring else { return }
-        reset()
+        reset(keep: true)
         let roots = Scope(home: home, roots: Array(chosen), deep: deep)
         let policy = AppPolicy(caches: roots.caches)
         let id = scanID
@@ -317,37 +331,55 @@ final class LibraryModel {
 
     // MARK: Selection
 
+    /// Whether this item is chosen, wherever it was chosen.
+    func holds(_ item: Entry) -> Bool { places[item.path] != nil }
+
     func select(_ item: Entry, _ value: Bool) { select([item], value) }
 
     func select(_ items: [Entry], _ value: Bool) {
-        guard canReview else { return }
+        guard canChoose else { return }
         notice = nil
         // What is inside a chosen folder already goes with it.
         let folders = selected.values.filter { $0.kind == .directory && !$0.empty }.map(\.path)
-        for item in items
-        where item.canSelect && (picked.contains(item.id) || !item.reasons(query.criteria).isEmpty) {
-            guard (selected[item.id] != nil) != value else { continue }
-            if value, let folder = folders.first(where: { item.path.hasPrefix($0 + "/") }) {
+        for item in items where item.searched || canReview {
+            if !value {
+                remove(item)
+                continue
+            }
+            guard item.canSelect, places[item.path] == nil,
+                picked.contains(item.id) || !item.reasons(query.criteria).isEmpty
+            else { continue }
+            if let folder = folders.first(where: { item.path.hasPrefix($0 + "/") }) {
                 notice = "It goes with “\((folder as NSString).lastPathComponent)”, which is already selected."
                 continue
             }
-            selected[item.id] = value ? item : nil
-            if !value { picked.remove(item.id) }
-            selectedBytes += value ? item.bytes : -item.bytes
-            selectedTiers[item.tier, default: 0] += value ? 1 : -1
-            if !item.origin.isEmpty { markedOrigins[item.origin, default: 0] += value ? 1 : -1 }
+            selected[item.id] = item
+            places[item.path] = item.id
+            count(item, 1)
         }
     }
 
-    /// Any item of the explorer that the Mac does not need, whole folders included.
+    /// The one that was chosen leaves, with the number it had.
+    private func remove(_ item: Entry) {
+        guard let id = places.removeValue(forKey: item.path), let old = selected.removeValue(forKey: id) else { return }
+        picked.remove(id)
+        count(old, -1)
+    }
+    private func count(_ item: Entry, _ sign: Int) {
+        selectedBytes += Int64(sign) * item.bytes
+        selectedTiers[item.tier, default: 0] += sign
+        if !item.origin.isEmpty { markedOrigins[item.origin, default: 0] += sign }
+    }
+
+    /// Any item of the explorer or of the search that the Mac does not need, whole folders included.
     func pick(_ item: Entry, _ value: Bool) {
-        guard canReview, item.canSelect else { return }
+        guard item.searched ? canChoose : canReview, item.canSelect || !value else { return }
         if value {
-            if item.kind == .directory { select(selected.values.filter { $0.path.hasPrefix(item.path + "/") }, false) }
-            picked.insert(item.id)
+            if item.kind != .file { select(selected.values.filter { $0.path.hasPrefix(item.path + "/") }, false) }
+            picked.insert(places[item.path] ?? item.id)
         }
         select(item, value)
-        if selected[item.id] == nil { picked.remove(item.id) }
+        if places[item.path] == nil { picked.remove(item.id) }
     }
 
     private static func origins(_ items: some Sequence<Entry>) -> [String: Int] {
@@ -360,6 +392,7 @@ final class LibraryModel {
         selectedTiers = [:]
         markedOrigins = [:]
         picked = []
+        places = [:]
         notice = nil
     }
 
@@ -393,16 +426,17 @@ final class LibraryModel {
     // MARK: Cleaning
 
     func review() -> Review? {
-        guard let scope, canReview else { return nil }
+        guard canChoose, !busy else { return nil }
+        // Without a scan everything chosen came from the search, which carries its own moment.
         let review = Review(
-            items: selected.values.sorted { $0.path < $1.path }, criteria: query.criteria, scope: scope,
-            scan: status, picked: picked)
+            items: selected.values.sorted { $0.path < $1.path }, criteria: query.criteria,
+            scope: scope ?? Scope(home: home, roots: []), scan: status, picked: picked)
         if review == nil { notice = "This selection can no longer be confirmed. Select the items again." }
         return review
     }
 
     func clean(_ review: Review, appsConfirmed: Bool, monitor: Monitor) {
-        guard canReview, !review.hasApps || appsConfirmed, !review.items.isEmpty,
+        guard canChoose, !busy, !review.hasApps || appsConfirmed, !review.items.isEmpty,
             review.items.allSatisfy({ selected[$0.id] == $0 })
         else { return }
         cleaning = true

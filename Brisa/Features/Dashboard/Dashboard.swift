@@ -189,12 +189,13 @@ struct Dashboard: View {
             return Step(
                 title: "Cleanup finished", detail: "Check it or undo", button: "See result", screen: .cleanup)
         }
+        // Also without a scan, because a search by name chooses too.
+        if !library.selected.isEmpty {
+            return Step(
+                title: Fmt.items(library.selected.count) + " selected", detail: Fmt.bytes(library.selectedBytes),
+                button: "Continue", screen: .cleanup)
+        }
         if library.canReview {
-            if !library.selected.isEmpty {
-                return Step(
-                    title: Fmt.items(library.selected.count) + " selected", detail: Fmt.bytes(library.selectedBytes),
-                    button: "Continue", screen: .cleanup)
-            }
             if library.isStale() {
                 return Step(
                     title: "The scan is out of date", detail: "From " + Fmt.time(library.status.finished),

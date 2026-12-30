@@ -95,7 +95,9 @@ struct ReviewSheet: View {
                 Button("Move to Trash", role: .destructive) { if let final { confirm(final, true) } }
             } message: {
                 Text(
-                    "Only the app itself goes. Its files stay.\n\n"
+                    (final?.items.contains { $0.searched && $0.path.hasPrefix(review.scope.home + "/Library/") } == true
+                        ? "What you chose of their files goes too. The rest stays.\n\n"
+                        : "Only the app itself goes. Its files stay.\n\n")
                         + (final?.items ?? []).filter { $0.kind == .application }.map(\.name).joined(separator: "\n"))
             }
     }

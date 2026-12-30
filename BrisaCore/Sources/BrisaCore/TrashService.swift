@@ -35,20 +35,41 @@ public struct Review: Sendable, Identifiable {
     public var hasApps: Bool { items.contains { $0.kind == .application } }
     public var bytes: Int64 { items.reduce(0) { $0 + $1.bytes } }
 
-    /// - Parameter picked: items the person chose one by one in the explorer, which need no other reason.
+    /// - Parameter picked: items the person chose one by one in the explorer or in the search, which need no other reason.
     public init?(
         items: [Entry], criteria: Criteria, scope: Scope, scan: ProgressInfo, picked: Set<Int64> = []
     ) {
-        guard scan.finished != nil, !scan.cancelled, !items.isEmpty,
-            items.allSatisfy({
-                $0.canSelect && scope.includes($0.path) && (picked.contains($0.id) || !$0.reasons(criteria).isEmpty)
+        let whole = scan.finished != nil && !scan.cancelled
+        guard !items.isEmpty,
+            items.allSatisfy({ item in
+                guard item.canSelect else { return false }
+                // What a search found carries its own moment, and needs no scan.
+                if item.searched { return picked.contains(item.id) }
+                return whole && scope.includes(item.path)
+                    && (picked.contains(item.id) || !item.reasons(criteria).isEmpty)
             })
         else { return nil }
-        var seen = Set<Int64>()
-        self.items = items.filter { seen.insert($0.id).inserted }
+        self.items = Self.once(items)
         self.scope = scope
         self.criteria = criteria
-        started = Int64((scan.started ?? .distantPast).timeIntervalSince1970 * 1e9)
+        started = scan.started.map { Int64($0.timeIntervalSince1970 * 1e9) } ?? 0
+    }
+
+    /// One place of the disk counts once, also when the scan and the search found it. What is inside a chosen folder goes
+    /// with it and is not an item of its own.
+    static func once(_ items: [Entry]) -> [Entry] {
+        var seen = Set<String>()
+        let single = items.filter { seen.insert($0.path).inserted }
+        let folders = Set(single.filter { $0.kind != .file }.map(\.path))
+        guard !folders.isEmpty else { return single }
+        return single.filter { item in
+            var above = (item.path as NSString).deletingLastPathComponent
+            while above.count > 1 {
+                if folders.contains(above) { return false }
+                above = (above as NSString).deletingLastPathComponent
+            }
+            return true
+        }
     }
 
     private init(_ items: [Entry], from review: Review) {
@@ -86,7 +107,13 @@ public struct TrashService: Sendable {
         return review.items.enumerated().map { index, item in
             if stop() { return Outcome(item, .stopped, failure: "Not processed. You stopped the cleanup.") }
             progress(index, item)
-            return validateAndMove(item, in: review.scope, started: review.started)
+            guard item.searched else { return validateAndMove(item, in: review.scope, started: review.started) }
+            // Nobody walked down to it, so what is above is asked again.
+            let scope = Scope.everything(review.scope.home)
+            if let stop = Inspector(home: scope.home, allowed: allowed).stops(item.path) {
+                return Outcome(item, .refused, failure: "The item has to stay. " + stop.text)
+            }
+            return validateAndMove(item, in: scope, started: item.seen)
         }
     }
 

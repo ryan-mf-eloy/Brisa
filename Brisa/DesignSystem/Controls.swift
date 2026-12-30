@@ -18,6 +18,14 @@ struct SearchField: View {
     let placeholder: String
     /// Darker than the panel where it is, when it is inside one.
     var fill = Ink.panel
+    /// Where the search is the main thing, the field takes the place that is free.
+    var limit: CGFloat = 220
+    /// The field was entered, by a click or by the keyboard.
+    var enter: () -> Void = {}
+    /// Down or return goes on to the results.
+    var next: (() -> Void)?
+    /// Escape.
+    var leave: (() -> Void)?
     @Environment(Router.self) private var router
     @FocusState private var searching: Bool
     var body: some View {
@@ -26,6 +34,13 @@ struct SearchField: View {
             Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
             TextField("", text: $router.search, prompt: Text(verbatim: "")).textFieldStyle(.plain)
                 .font(Face.text(13)).focused($searching).accessibilityLabel(placeholder)
+                .accessibilityIdentifier("search-field")
+                .onSubmit { next?() }.onExitCommand(perform: leave)
+                .onKeyPress(.downArrow) {
+                    guard let next else { return .ignored }
+                    next()
+                    return .handled
+                }
                 .background(alignment: .leading) {
                     // The system draws its own placeholder too dark for this background.
                     if router.search.isEmpty {
@@ -35,16 +50,20 @@ struct SearchField: View {
             if !router.search.isEmpty {
                 Button {
                     router.search = ""
+                    searching = true
                 } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(Ink.muted)
                 }.buttonStyle(.plain).accessibilityLabel("Clear search")
+            } else if limit > 220 && !searching {
+                Text("⌘F").font(Face.text(12, .medium)).foregroundStyle(Ink.muted.opacity(0.7)).accessibilityHidden(true)
             }
         }
-        .padding(.horizontal, 13).frame(minWidth: 130, maxWidth: 220).frame(height: 34)
+        .padding(.horizontal, 13).frame(minWidth: 130, maxWidth: limit).frame(height: 34)
         .background(fill, in: Capsule())
         .overlay(Capsule().strokeBorder(searching ? Ink.pink : Color.clear, lineWidth: 1.5))
         .onAppear { take() }
         .onChange(of: router.finding) { _, _ in take() }
+        .onChange(of: searching) { _, inside in if inside { enter() } }
     }
     private func take() {
         guard router.finding else { return }
