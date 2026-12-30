@@ -1,0 +1,1332 @@
+diff --git a/BrisaCore/Sources/BrisaCore/BlockPlan.swift b/BrisaCore/Sources/BrisaCore/BlockPlan.swift
+new file mode 100644
+index 0000000..d415430
+--- /dev/null
++++ b/BrisaCore/Sources/BrisaCore/BlockPlan.swift
+@@ -0,0 +1,394 @@
++import Foundation
++
++/// What has to be written so that macOS blocks the list, in layers, because each one alone has a way around it:
++///
++/// - the **file of hosts**, for every program that asks macOS for a name. It has no wildcards.
++/// - a **proxy for some domains**, that leads nowhere. It is what Safari and the apps made with the tools of Apple obey,
++///   for the domain and everything below it. It lives in the memory of macOS and belongs to no network.
++/// - an **automatic proxy file** in each network without a proxy, for Chrome, Edge, Firefox and others. They ask it before
++///   each request, so it also closes the pages that were already open. Apple goes around it when the proxy does not
++///   answer, which is why the layer above exists.
++/// - the **firewall**, for addresses, and to end the connections Safari had open with the site.
++///
++/// All of them belong to the administrator, so the person types the password for each change. One item of the system puts
++/// back what macOS forgets when it restarts, covers networks that appear later and takes out what is over.
++public struct BlockPlan: Sendable {
++    public static let anchor = "com.apple/org.brisa.blocker"
++    public static let label = "org.brisa.blocker"
++    static let begin = "# Brisa blocked sites, begin"
++    static let end = "# Brisa blocked sites, end"
++    static let mark = "# site "
++    /// Nothing answers in this port of the Mac, so the browser gives up at once.
++    static let nowhere = "127.0.0.1:9"
++    /// The start of every automatic file made by Brisa, to never take out the one of somebody else.
++    public static let signature = "data:application/x-ns-proxy-autoconfig;base64,Ly8gQnJpc2EK"
++
++    public let hosts, rules, daemon, folder: String
++    public let live: Bool
++    /// Where the programs are looked for.
++    let path: String
++
++    /// The files of the system. Only the administrator can write in these folders, and what is in them runs as one.
++    public static let system = BlockPlan(
++        hosts: "/etc/hosts", rules: "/etc/pf.anchors/org.brisa.blocker",
++        daemon: "/Library/LaunchDaemons/org.brisa.blocker.plist",
++        folder: "/Library/PrivilegedHelperTools/org.brisa.blocker", live: true)
++
++    /// Other places are for the tests, which never touch the network of the Mac.
++    public init(
++        hosts: String, rules: String, daemon: String, folder: String? = nil, live: Bool,
++        path: String = "/usr/bin:/bin:/usr/sbin:/sbin"
++    ) {
++        self.hosts = hosts
++        self.rules = rules
++        self.daemon = daemon
++        self.folder = folder ?? (daemon as NSString).deletingLastPathComponent + "/org.brisa.blocker"
++        self.live = live
++        self.path = path
++    }
++
++    // MARK: Reading
++
++    /// What the person blocked, read from files that everyone can read. It needs no password.
++    public func current(at now: Date = Date()) -> BlockList {
++        var list = BlockList()
++        if let text = Self.text(folder + "/list") {
++            for line in text.split(whereSeparator: \.isNewline) {
++                let words = line.split(separator: " ")
++                guard words.count == 3, words[0] == "site" || words[0] == "address", let end = Double(words[2]) else { continue }
++                // The same letters are accepted from the files as from the person.
++                _ = try? list.add(String(words[1]), until: end > 0 ? Date(timeIntervalSince1970: end) : nil)
++            }
++            return list.at(now)
++        }
++        for entry in legacy() { _ = try? list.add(entry) }
++        return list
++    }
++
++    /// The first versions of Brisa wrote only the names and the rules of the firewall.
++    public var isOld: Bool { Self.text(folder + "/list") == nil && !legacy().isEmpty }
++
++    private func legacy() -> [String] {
++        // Other tools may leave Windows line endings or odd bytes in the file.
++        let text = Self.text(hosts) ?? ""
++        var inside = false
++        var sites = [String]()
++        for line in text.split(whereSeparator: \.isNewline) {
++            if line == Self.begin { inside = true }
++            if line == Self.end { inside = false }
++            // Only the names the person wrote. The ones that go along are below each of them.
++            if inside, line.hasPrefix(Self.mark) { sites.append(String(line.dropFirst(Self.mark.count))) }
++        }
++        let start = "block drop quick from any to "
++        let firewall = (Self.text(rules) ?? "").split(separator: "\n")
++        return sites + firewall.filter { $0.hasPrefix(start) }.map { String($0.dropFirst(start.count)) }
++    }
++
++    /// The names of the list that are in the file of hosts now.
++    public func named() -> Set<String> {
++        let text = Self.text(hosts) ?? ""
++        return Set(text.split(whereSeparator: \.isNewline).filter { $0.hasPrefix("0.0.0.0 ") }.map { String($0.dropFirst(8)) })
++    }
++
++    /// Whether the firewall took the addresses since this Mac started. Asking the firewall itself needs the password.
++    public func isLoaded(session: String) -> Bool {
++        !session.isEmpty && Self.text(folder + "/firewall")?.trimmingCharacters(in: .whitespacesAndNewlines) == session
++    }
++
++    private static func text(_ path: String) -> String? {
++        FileManager.default.contents(atPath: path).map { String(decoding: $0, as: UTF8.self) }
++    }
++
++    /// The domains an automatic file made by Brisa closes, or nil when somebody else made it.
++    public static func zones(ofAutomaticFile address: String) -> Set<String>? {
++        guard address.hasPrefix(signature), let comma = address.firstIndex(of: ","),
++            let data = Data(base64Encoded: String(address[address.index(after: comma)...]))
++        else { return nil }
++        let parts = String(decoding: data, as: UTF8.self).split(separator: "|")
++        return Set(parts.filter { $0.hasPrefix(".") }.map { String($0.dropFirst()) })
++    }
++
++    // MARK: Writing
++
++    /// One line for each thing. Every entry was checked letter by letter before it got here.
++    /// - Parameter near: beginnings of the addresses the sites had until now, to end what is open with them.
++    func lines(_ list: BlockList, near: [String] = []) -> [String] {
++        func end(_ entry: String) -> String { list.ends[entry].map { String(Int($0.timeIntervalSince1970)) } ?? "0" }
++        var lines = list.sites.flatMap { site in
++            ["site \(site) \(end(site))"] + BlockList.names(site).map { "name " + $0 } + BlockList.zones(site).map { "zone " + $0 }
++        }
++        lines += list.addresses.map { "address \($0) \(end($0))" }
++        let letters = Set("0123456789abcdef:.")
++        lines += near.filter { !$0.isEmpty && $0.count < 40 && $0.allSatisfy(letters.contains) }.map { "near " + $0 }
++        return lines
++    }
++
++    /// Big sites answer from many addresses that are neighbors, so the beginning is what is compared.
++    public static func near(_ addresses: [String]) -> [String] {
++        var seen = Set<String>()
++        return addresses.compactMap { text -> String? in
++            guard let block = Block(text), !block.isLocal, block.bytes.contains(where: { $0 != 0 }) else { return nil }
++            let six = text.contains(":")
++            let groups = text.split(separator: six ? ":" : ".", omittingEmptySubsequences: false).prefix(3)
++            guard groups.count == 3, !groups.contains("") else { return nil }
++            return groups.map { String($0) + (six ? ":" : ".") }.joined()
++        }.filter { seen.insert($0).inserted }
++    }
++
++    /// The script the person allows with the password. It writes the list and the program that keeps it, and runs it once.
++    /// Nothing in it comes from outside but the lines above, so nothing can become a command.
++    public func script(_ list: BlockList, near: [String] = [], calendar: Calendar = .current) -> String {
++        let owner = live ? " -o root -g wheel" : ""
++        var lines = [
++            "umask 022", "export PATH='\(path)' LC_ALL=C", "F='\(folder)'", "P=$(dirname \"$F\")",
++            // A folder or a link made by somebody else is never trusted: what is inside runs as the administrator.
++            "if [ -L \"$F\" ] || { [ -e \"$F\" ] && [ ! -O \"$F\" ]; }; then rm -rf \"$F\"; fi",
++            "N=; [ -d \"$P\" ] || { install -d\(owner) -m 755 \"$P\" || exit 5; N=1; }",
++            "install -d\(owner) -m 755 \"$F\" || exit 5",
++            "[ -z \"$N\" ] || : > \"$F/parent\"",
++        ]
++        func write(_ text: String, to file: String, mode: String) {
++            lines.append("T=$(mktemp \"$F/new.XXXXXX\") || exit 5")
++            lines.append("cat > \"$T\" <<'BRISA'\n" + text + "\nBRISA")
++            lines.append("chmod \(mode) \"$T\" && mv -f \"$T\" \(file) || exit 5")
++        }
++        write((["# What Brisa blocks. Change it in Brisa, Network, Block."] + self.lines(list, near: near)).joined(separator: "\n"),
++            to: "\"$F/list\"", mode: "644")
++        write(program, to: "\"$F/Brisa\"", mode: "755")
++        if !list.isEmpty { write(property(list, calendar: calendar), to: "'\(daemon)'", mode: "644") }
++        lines.append("exec /bin/sh \"$F/Brisa\" apply")
++        return lines.joined(separator: "\n") + "\n"
++    }
++
++    /// The item of the system. It runs when the Mac starts, when its networks change and when an entry is over.
++    private func property(_ list: BlockList, calendar: Calendar) -> String {
++        var extra = ""
++        if !list.ends.isEmpty {
++            // On the next whole minute, so that it is never early.
++            let moments = Set(list.ends.values.map { Date(timeIntervalSince1970: ($0.timeIntervalSince1970 / 60).rounded(.up) * 60) })
++            let items = moments.sorted().map { moment -> String in
++                let parts = calendar.dateComponents([.month, .day, .hour, .minute], from: moment)
++                let pairs = [("Month", parts.month), ("Day", parts.day), ("Hour", parts.hour), ("Minute", parts.minute)]
++                return "<dict>" + pairs.map { "<key>\($0.0)</key><integer>\($0.1 ?? 0)</integer>" }.joined() + "</dict>"
++            }
++            extra = "\n<key>StartCalendarInterval</key><array>\(items.joined())</array>\n<key>StartInterval</key><integer>900</integer>"
++        }
++        return """
++            <?xml version="1.0" encoding="UTF-8"?>
++            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
++            <plist version="1.0"><dict>
++            <key>Label</key><string>\(Self.label)</string>
++            <key>ProgramArguments</key><array><string>\(folder)/Brisa</string><string>keep</string></array>
++            <key>AssociatedBundleIdentifiers</key><string>org.brisa.Brisa</string>
++            <key>RunAtLoad</key><true/>
++            <key>WatchPaths</key><array><string>/Library/Preferences/SystemConfiguration/preferences.plist</string></array>\(extra)
++            </dict></plist>
++            """
++    }
++
++    /// The program that keeps the list. It is the same for every list, and running it twice is the same as once.
++    var program: String {
++        """
++        #!/bin/sh
++        # Made by Brisa. It keeps what is in "list", beside this file, blocked. With an empty list it takes out everything it
++        # wrote, and then itself.
++        PATH='\(path)'; LC_ALL=C; export PATH LC_ALL
++        umask 022
++        F='\(folder)'; H='\(hosts)'; R='\(rules)'; D='\(daemon)'; LIVE='\(live ? "1" : "")'
++        B='\(Self.begin)'; E='\(Self.end)'; A='\(Self.anchor)'; L='\(Self.label)'; S='\(Self.signature)'
++        """ + "\n" + Self.steps
++    }
++
++    private static let steps = #"""
++        # Words are split and never taken for names of files.
++        set -f
++        MODE=${1:-keep}; CODE=0; EMPTY=; P=
++        fail() { CODE=$1; echo "$2" >&2; }
++        [ -f "$F/list" ] || exit 0
++        # Only one at a time. What was left by a program that ended badly is not waited for.
++        i=0; while ! mkdir "$F/busy" 2>/dev/null; do i=$((i + 1)); [ $i -gt 30 ] && break; sleep 1; done
++        W=$(mktemp -d "$F/work.XXXXXX") || exit 5
++        trap 'rm -rf "$W" "$F/busy"' EXIT
++
++        # The list without what is over.
++        awk -v now="$(date +%s)" '
++            $1 == "site" || $1 == "address" { on = $3 == 0 || $3 + 0 > now + 0 }
++            $1 == "near" { print > near; next }
++            on || /^#/' near="$W/near" "$F/list" > "$W/list"
++        of() { awk -v kind="$1" '$1 == kind && !seen[$2]++ { print $2 }' "$W/list"; }
++        of name > "$W/names"; of zone > "$W/zones"; of address > "$W/addresses"
++        [ -s "$W/names" ] || [ -s "$W/addresses" ] || EMPTY=1
++        cmp -s "$W/list" "$F/list" || { cp "$W/list" "$F/new" && mv -f "$F/new" "$F/list"; }
++
++        # The file of hosts. Only the part between the two marks belongs to Brisa.
++        names() {
++            # With only one of the marks, somebody edited it by hand. It is better to stop than to lose lines.
++            if [ "$(grep -cxF "$B" "$H")" != "$(grep -cxF "$E" "$H")" ]; then
++                fail 3 'The file of hosts was edited by hand.'; return
++            fi
++            awk -v b="$B" -v e="$E" '$0 == b { s = 1 } !s { print } $0 == e { s = 0 }' "$H" > "$W/hosts" || return
++            C="$H.before-brisa"
++            if [ -s "$W/names" ]; then
++                { echo "$B"
++                  awk '$1 == "site" { print "# site " $2 } $1 == "name" && !seen[$2]++ { print "0.0.0.0 " $2; print ":: " $2 }' "$W/list"
++                  echo "$E"; } >> "$W/hosts"
++                [ -e "$C" ] || cp -p "$H" "$C" 2>/dev/null
++            elif [ -e "$C" ]; then
++                # Nobody else changed it: the first file comes back as it was, with its date and its last line.
++                if awk 1 "$C" | cmp -s - "$W/hosts" && [ ! -L "$H" ]; then mv -f "$C" "$H"; flush; return; fi
++                rm -f "$C"
++            fi
++            cmp -s "$W/hosts" "$H" && return
++            if [ -L "$H" ]; then cat "$W/hosts" > "$H" || fail 6 'The file of hosts is locked.'
++            else
++                T=$(mktemp "$H.XXXXXX") && cp -p "$H" "$T" && cat "$W/hosts" > "$T" && mv -f "$T" "$H" ||
++                    { rm -f "$T"; fail 6 'The file of hosts is locked.'; }
++            fi
++            flush
++        }
++        flush() { [ -z "$LIVE" ] || { dscacheutil -flushcache; killall -HUP mDNSResponder 2>/dev/null; }; }
++
++        # The firewall, for addresses.
++        awake() {
++            T=$(cat "$F/token" 2>/dev/null)
++            pfctl -s info 2>/dev/null | grep -q 'Status: Enabled' && [ -n "$T" ] && pfctl -s References 2>/dev/null | grep -qw "$T" && return
++            pfctl -E 2>&1 | sed -n 's/^Token : //p' > "$F/token"
++        }
++        firewall() {
++            if [ ! -s "$W/addresses" ]; then
++                [ -z "$LIVE" ] || [ ! -e "$R" ] || pfctl -q -a "$A" -F rules 2>/dev/null
++                rm -f "$R" "$F/firewall"; return
++            fi
++            awk '{ print "block return quick from any to " $1; print "block drop quick from " $1 " to any" }' "$W/addresses" > "$W/rules"
++            cmp -s "$W/rules" "$R" || { cp "$W/rules" "$F/new" && mv -f "$F/new" "$R"; }
++            [ -n "$LIVE" ] || return
++            awake
++            if ! pfctl -q -a "$A" -f "$R" 2>/dev/null; then rm -f "$F/firewall"; fail 4 'The firewall of macOS refused the list.'; return; fi
++            sysctl -n kern.bootsessionuuid > "$F/firewall"
++            [ "$MODE" = apply ] || return
++            # Connections already open would go on until they end.
++            while read -r x; do
++                case $x in *:*) all=::/0;; *) all=0.0.0.0/0;; esac
++                pfctl -q -k "$all" -k "$x" 2>/dev/null
++            done < "$W/addresses"
++        }
++
++        # The proxy for some domains. The lines of this program have a limit, so a long list goes in parts.
++        domains() {
++            awk '
++                function part() {
++                    if (line == "") return
++                    print "d.init"; print "d.add SupplementalMatchDomains *" line
++                    print "d.add HTTPEnable # 1"; print "d.add HTTPProxy 127.0.0.1"; print "d.add HTTPPort # 9"
++                    print "d.add HTTPSEnable # 1"; print "d.add HTTPSProxy 127.0.0.1"; print "d.add HTTPSPort # 9"
++                    n++; print "set State:/Network/Service/org.brisa.blocker." n "/Proxies"; line = ""
++                }
++                { if (length(line) + length($1) > 1500) part(); line = line " " $1 }
++                END { part(); print n + 0 > count }' count="$W/count" "$W/zones" > "$W/set"
++            n=$(cat "$W/count")
++            echo 'list State:/Network/Service/org\.brisa\.blocker\.[0-9]+/Proxies' | scutil |
++                sed -n 's/.*\(State:.*blocker\.\)\([0-9]*\)\(\/Proxies\)$/\2 \1\2\3/p' |
++                while read -r i k; do [ "$i" -gt "$n" ] && echo "remove $k"; done >> "$W/set"
++            [ ! -s "$W/set" ] || scutil < "$W/set" > /dev/null
++        }
++
++        # The automatic file of each network. Who already has a proxy keeps it.
++        show() { printf 'get /NetworkServices/%s\nd.show\n' "$1" | scutil --prefs; }
++        key() { printf '%s\n' "$I" | sed -n "s/^  $1 : //p"; }
++        networks() {
++            : > "$W/undo"; [ -e "$F/networks" ] || : > "$F/networks"
++            V=$( { printf '// Brisa\nfunction FindProxyForURL(u,h){h="."+h.toLowerCase().replace(/[.]$/,"");var b="|'
++                sed 's/^/./' "$W/zones" | tr '\n' '|'
++                printf '";for(var i=0;i>=0;i=h.indexOf(".",i+1))if(b.indexOf("|"+h.substring(i)+"|")>=0)return"PROXY 127.0.0.1:9";return"DIRECT"}'
++            } | base64 | tr -d '\n')
++            V="data:application/x-ns-proxy-autoconfig;base64,$V"
++            echo 'list /NetworkServices' | scutil --prefs | sed -n 's|.*/NetworkServices/\([0-9A-Za-z-]*\)$|\1|p' > "$W/services"
++            while read -r id; do
++                I=$(show "$id"); name=$(key UserDefinedName)
++                I=$(show "$id/Proxies"); url=$(key ProxyAutoConfigURLString); on=$(key ProxyAutoConfigEnable)
++                known=$(grep "^$id " "$F/networks")
++                case $url in "$S"*) ours=1;; *) ours=;; esac
++                if [ ! -s "$W/zones" ]; then
++                    [ -z "$ours" ] || undo
++                    continue
++                fi
++                if [ -n "$ours" ]; then
++                    # Somebody turned it off in System Settings. Only the person turns it on again.
++                    [ "$on" = 1 ] || [ "$MODE" = apply ] || continue
++                    [ "$url" = "$V" ] && [ "$on" = 1 ] || networksetup -setautoproxyurl "$name" "$V" > /dev/null 2>&1
++                    continue
++                fi
++                [ -z "$known" ] || [ "$MODE" = apply ] || continue
++                if printf '%s\n' "$I" | grep -qE '^  (ProxyAutoConfig|ProxyAutoDiscovery|HTTP|HTTPS|SOCKS)Enable : 1$'; then continue; fi
++                # What cannot be put back letter by letter is not touched.
++                case $url in *[!A-Za-z0-9._~:/?#@!\$\&\(\)*+,\;=%-]*) continue;; esac
++                [ ${#url} -lt 1500 ] || continue
++                case $I in *'<dictionary>'*) had=1;; *) had=0;; esac
++                networksetup -setautoproxyurl "$name" "$V" > /dev/null 2>&1
++                before="$had ${on:--} ${url:--}"
++                I=$(show "$id/Proxies"); url=$(key ProxyAutoConfigURLString)
++                case $url in "$S"*) grep -v "^$id " "$F/networks" > "$W/taken"; echo "$id $before" >> "$W/taken"
++                    cp "$W/taken" "$F/new" && mv -f "$F/new" "$F/networks";; esac
++            done < "$W/services"
++            if [ -s "$W/undo" ]; then { cat "$W/undo"; echo commit; echo apply; } | scutil --prefs > /dev/null; fi
++            [ -s "$W/zones" ] || rm -f "$F/networks"
++        }
++        undo() {
++            set -- $known
++            p="/NetworkServices/$id/Proxies"
++            if [ "${2:-1}" = 0 ]; then echo "remove $p" >> "$W/undo"; return; fi
++            { echo "get $p"; echo 'd.remove ProxyAutoConfigEnable'; echo 'd.remove ProxyAutoConfigURLString'
++              [ "${3:--}" = - ] || echo "d.add ProxyAutoConfigEnable # $3"
++              [ "${4:--}" = - ] || echo "d.add ProxyAutoConfigURLString $4"
++              echo "set $p"; } >> "$W/undo"
++        }
++
++        # The connections Safari has open with the sites that were just closed, one by one. The others go on.
++        cut() {
++            [ "$MODE" = apply ] && [ -s "$W/near" ] || return
++            # It should answer in a second. If it does not, nobody waits for it.
++            nettop -L 1 -n -x -J state < /dev/null > "$W/open" 2>/dev/null & p=$!
++            i=0; while kill -0 $p 2>/dev/null; do i=$((i + 1)); [ $i -gt 16 ] && kill $p; sleep 0.5; done
++            awk '
++                FNR == NR { near[$2]; next }
++                !/<->/ { safari = /com\.apple\.WebKi/; next }
++                safari {
++                    sub(/,.*/, ""); split($2, side, "<->"); from = side[1]; to = side[2]
++                    kind = $1 ~ /^tcp/ ? "tcp" : "udp"
++                    if (!match(from, /[.:][0-9]+$/)) next
++                    a = substr(from, RSTART + 1)
++                    if (!match(to, /[.:][0-9]+$/)) next
++                    b = substr(to, RSTART + 1); to = substr(to, 1, RSTART - 1); sub(/%.*/, "", to)
++                    if (to !~ /^[0-9a-f.:]+$/) next
++                    for (x in near) if (index(to, x) == 1) { print "block return quick proto " kind " from any port " a " to " to " port " b; break }
++                }' "$W/near" "$W/open" > "$W/cut"
++            [ -s "$W/cut" ] || return
++            awake; pfctl -q -a "$A.open" -f "$W/cut" 2>/dev/null
++        }
++
++        if [ -n "$LIVE" ]; then networks; domains; fi
++        names; firewall
++        if [ -z "$EMPTY" ]; then
++            if [ -n "$LIVE" ]; then
++                cut
++                if [ "$MODE" = apply ]; then
++                    launchctl bootout "system/$L" 2>/dev/null
++                    i=0; until launchctl bootstrap system "$D" 2>/dev/null; do i=$((i + 1)); [ $i -gt 4 ] && break; sleep 1; done
++                fi
++            fi
++            exit $CODE
++        fi
++        # Nothing is blocked. If a part could not be taken out, what is needed to try again stays.
++        [ $CODE = 0 ] || exit $CODE
++        if [ -n "$LIVE" ]; then
++            pfctl -q -a "$A.open" -F rules 2>/dev/null
++            T=$(cat "$F/token" 2>/dev/null); [ -z "$T" ] || pfctl -X "$T" 2>/dev/null
++        fi
++        rm -f "$D"
++        [ ! -e "$F/parent" ] || P=$(dirname "$F")
++        cd /; rm -rf "$F"; [ -z "$P" ] || rmdir "$P" 2>/dev/null
++        # The last one, because it also ends this program when macOS opened it.
++        [ -z "$LIVE" ] || launchctl bootout "system/$L" 2>/dev/null
++        exit 0
++        """#
++}
+diff --git a/BrisaCore/Sources/BrisaCore/Blocker.swift b/BrisaCore/Sources/BrisaCore/Blocker.swift
+index edb8ca6..e05f631 100644
+--- a/BrisaCore/Sources/BrisaCore/Blocker.swift
++++ b/BrisaCore/Sources/BrisaCore/Blocker.swift
+@@ -15,28 +15,51 @@ public struct BlockList: Sendable, Equatable {
+     }
+     public private(set) var sites: [String]
+     public private(set) var addresses: [String]
++    /// When an entry opens again by itself. The others stay until the person takes them out.
++    public private(set) var ends = [String: Date]()
++    public var entries: [String] { sites + addresses }
+     public var isEmpty: Bool { sites.isEmpty && addresses.isEmpty }
+     public init(sites: [String] = [], addresses: [String] = []) {
+         self.sites = sites
+         self.addresses = addresses
+     }
+ 
++    /// Adding an entry again changes only its limit of time.
+     /// - Parameter needed: addresses the connection uses now, which may not be blocked.
+-    public mutating func add(_ text: String, needed: [String] = []) throws {
++    /// - Returns: the entry as it is kept, clean and always written in the same way.
++    @discardableResult
++    public mutating func add(_ text: String, until end: Date? = nil, needed: [String] = []) throws -> String {
+         let text = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
++        let entry: String
+         if let block = Block(text) {
+             guard !block.isLocal else { throw Problem.local }
+             guard !block.isWide else { throw Problem.tooWide }
+             guard !needed.compactMap(Block.init).contains(where: block.contains) else { throw Problem.needed }
+-            if !addresses.contains(block.text) { addresses = (addresses + [block.text]).sorted() }
+-            return
++            entry = block.text
++            if !addresses.contains(entry) { addresses = (addresses + [entry]).sorted() }
++        } else {
++            entry = try Self.site(text)
++            if !sites.contains(entry) { sites = (sites + [entry]).sorted() }
+         }
+-        let site = try Self.site(text)
+-        if !sites.contains(site) { sites = (sites + [site]).sorted() }
++        // Whole seconds, as they are written in the file.
++        ends[entry] = end.map { Date(timeIntervalSince1970: $0.timeIntervalSince1970.rounded()) }
++        return entry
+     }
+     public mutating func remove(_ entry: String) {
+         sites.removeAll { $0 == entry }
+         addresses.removeAll { $0 == entry }
++        ends[entry] = nil
++    }
++    /// Without what is over.
++    public func at(_ now: Date) -> BlockList {
++        var list = self
++        for (entry, end) in ends where end <= now { list.remove(entry) }
++        return list
++    }
++
++    /// Several entries at once, as people paste them.
++    public static func parts(_ text: String) -> [String] {
++        text.split { $0.isWhitespace || ",;".contains($0) }.map(String.init)
+     }
+ 
+     /// Accepts what people paste: with "https://", a path or "www.".
+@@ -57,33 +80,68 @@ public struct BlockList: Sendable, Equatable {
+         return String(host)
+     }
+ 
+-    /// Names in the file of hosts. It has no wildcards, so the other doors of the same site go along: the usual ones,
++    /// Names for the file of hosts. It has no wildcards, so the other doors of the same site go along: the usual ones,
+     /// and the ones known for the sites people block the most.
++    public static func names(_ site: String) -> [String] {
++        var seen = Set<String>()
++        return ([site] + others(site)).filter { seen.insert($0).inserted }
++    }
++    /// All of them for the whole list, each one once.
+     var hosts: [String] {
+         var seen = Set<String>()
+-        return sites.flatMap { [$0] + Self.others($0) }.filter { seen.insert($0).inserted }
++        return sites.flatMap(Self.names).filter { seen.insert($0).inserted }
+     }
++    /// Domains for the settings that understand "this one and everything below it".
++    public static func zones(_ site: String) -> [String] { [site] + (family[site] ?? []) }
+ 
+     public static func others(_ site: String) -> [String] {
+         let usual = ["www.", "m.", "mobile.", "web.", "app.", "login."]
+-        let known: [String: [String]] = [
+-            "youtube.com": ["youtu.be", "music.youtube.com", "youtubei.googleapis.com", "youtube-nocookie.com", "www.youtube-nocookie.com"],
+-            "facebook.com": ["fb.com", "www.fb.com", "messenger.com", "www.messenger.com", "static.xx.fbcdn.net", "graph.facebook.com"],
+-            "instagram.com": ["i.instagram.com", "graph.instagram.com", "static.cdninstagram.com"],
+-            "tiktok.com": ["vm.tiktok.com", "webcast.tiktok.com", "v16-webapp.tiktok.com"],
+-            "x.com": ["twitter.com", "www.twitter.com", "mobile.twitter.com", "api.x.com", "abs.twimg.com"],
+-            "twitter.com": ["x.com", "www.x.com", "api.x.com", "abs.twimg.com"],
+-            "reddit.com": ["old.reddit.com", "new.reddit.com", "oauth.reddit.com", "redd.it", "www.redditstatic.com"],
+-            "netflix.com": ["api-global.netflix.com", "assets.nflxext.com"],
+-            "whatsapp.com": ["whatsapp.net", "static.whatsapp.net", "wa.me"],
+-            "discord.com": ["discordapp.com", "gateway.discord.gg", "discord.gg", "cdn.discordapp.com"],
+-            "twitch.tv": ["static.twitchcdn.net", "gql.twitch.tv", "player.twitch.tv"],
+-            "linkedin.com": ["static.licdn.com"], "pinterest.com": ["pin.it", "i.pinimg.com"],
+-            "telegram.org": ["t.me", "web.telegram.org"],
+-        ]
+         guard site.split(separator: ".").count == 2 || known[site] != nil else { return ["www." + site] }
+         return usual.map { $0 + site } + (known[site] ?? [])
+     }
++
++    private static let known: [String: [String]] = [
++        "youtube.com": [
++            "youtu.be", "www.youtu.be", "music.youtube.com", "studio.youtube.com", "tv.youtube.com", "consent.youtube.com",
++            "accounts.youtube.com", "s.youtube.com", "gaming.youtube.com", "kids.youtube.com", "youtubekids.com",
++            "www.youtubekids.com", "youtubei.googleapis.com", "youtube.googleapis.com", "youtubeembeddedplayer.googleapis.com",
++            "youtube-nocookie.com", "www.youtube-nocookie.com", "i.ytimg.com", "s.ytimg.com", "redirector.googlevideo.com",
++            "manifest.googlevideo.com",
++        ],
++        "facebook.com": ["fb.com", "www.fb.com", "messenger.com", "www.messenger.com", "static.xx.fbcdn.net", "graph.facebook.com"],
++        "instagram.com": ["i.instagram.com", "graph.instagram.com", "static.cdninstagram.com"],
++        "tiktok.com": ["vm.tiktok.com", "webcast.tiktok.com", "v16-webapp.tiktok.com"],
++        "x.com": ["twitter.com", "www.twitter.com", "mobile.twitter.com", "api.x.com", "abs.twimg.com"],
++        "twitter.com": ["x.com", "www.x.com", "api.x.com", "abs.twimg.com"],
++        "reddit.com": ["old.reddit.com", "new.reddit.com", "oauth.reddit.com", "redd.it", "www.redditstatic.com"],
++        "netflix.com": ["api-global.netflix.com", "assets.nflxext.com"],
++        "whatsapp.com": ["whatsapp.net", "static.whatsapp.net", "wa.me"],
++        "discord.com": ["discordapp.com", "gateway.discord.gg", "discord.gg", "cdn.discordapp.com"],
++        "twitch.tv": ["static.twitchcdn.net", "gql.twitch.tv", "player.twitch.tv"],
++        "linkedin.com": ["static.licdn.com"], "pinterest.com": ["pin.it", "i.pinimg.com"],
++        "telegram.org": ["t.me", "web.telegram.org"],
++    ]
++
++    /// Other domains of the same service, which serve nothing else.
++    private static let family: [String: [String]] = [
++        "youtube.com": [
++            "youtu.be", "youtube-nocookie.com", "youtubekids.com", "ytimg.com", "googlevideo.com", "youtubei.googleapis.com",
++            "youtube.googleapis.com", "youtubeembeddedplayer.googleapis.com",
++        ],
++        "facebook.com": ["fb.com", "messenger.com", "static.xx.fbcdn.net"],
++        "instagram.com": ["cdninstagram.com"],
++        "tiktok.com": ["tiktokv.com", "tiktokcdn.com", "ttwstatic.com"],
++        "x.com": ["twitter.com", "twimg.com"],
++        "twitter.com": ["x.com", "twimg.com"],
++        "reddit.com": ["redd.it", "redditstatic.com", "redditmedia.com"],
++        "netflix.com": ["nflxext.com", "nflximg.net", "nflxvideo.net", "nflxso.net"],
++        "whatsapp.com": ["whatsapp.net", "wa.me"],
++        "discord.com": ["discordapp.com", "discordapp.net", "discord.gg"],
++        "twitch.tv": ["twitchcdn.net", "ttvnw.net", "jtvnw.net"],
++        "linkedin.com": ["licdn.com"],
++        "pinterest.com": ["pin.it", "pinimg.com"],
++        "telegram.org": ["t.me"],
++    ]
+ }
+ 
+ /// One address or a range, as in 203.0.113.0/24.
+@@ -143,102 +201,3 @@ struct Block {
+         return length == 128 && bytes.dropLast().allSatisfy { $0 == 0 }
+     }
+ }
+-
+-/// What has to be written so that macOS blocks the list: the file of hosts for sites and its own firewall for addresses.
+-/// Both belong to the administrator, so the person types the password for each change.
+-public struct BlockPlan: Sendable {
+-    public static let anchor = "com.apple/org.brisa.blocker"
+-    static let begin = "# Brisa blocked sites, begin"
+-    static let end = "# Brisa blocked sites, end"
+-    static let mark = "# site "
+-    let hosts, rules, daemon: String
+-    public let live: Bool
+-
+-    /// The files of the system.
+-    public static let system = BlockPlan(
+-        hosts: "/etc/hosts", rules: "/etc/pf.anchors/org.brisa.blocker",
+-        daemon: "/Library/LaunchDaemons/org.brisa.blocker.plist", live: true)
+-
+-    /// Other places are for the tests, which never touch the firewall.
+-    public init(hosts: String, rules: String, daemon: String, live: Bool) {
+-        self.hosts = hosts
+-        self.rules = rules
+-        self.daemon = daemon
+-        self.live = live
+-    }
+-
+-    /// What is blocked now, read from the same files. It needs no password.
+-    public func current() -> BlockList {
+-        // Other tools may leave Windows line endings or odd bytes in the file.
+-        let text = FileManager.default.contents(atPath: hosts).map { String(decoding: $0, as: UTF8.self) } ?? ""
+-        var inside = false
+-        var sites = [String]()
+-        for line in text.split(whereSeparator: \.isNewline) {
+-            if line == Self.begin { inside = true }
+-            if line == Self.end { inside = false }
+-            // Only the names the person wrote. The ones that go along are below each of them.
+-            if inside, line.hasPrefix(Self.mark) { sites.append(String(line.dropFirst(Self.mark.count))) }
+-        }
+-        let firewall = (try? String(contentsOfFile: rules, encoding: .utf8)) ?? ""
+-        let start = "block drop quick from any to "
+-        let addresses = firewall.split(separator: "\n").filter { $0.hasPrefix(start) }.map { String($0.dropFirst(start.count)) }
+-        // The same letters are accepted from the files as from the person.
+-        var list = BlockList()
+-        for entry in sites + addresses { try? list.add(entry) }
+-        return list
+-    }
+-
+-    /// Every entry was checked letter by letter before it got here, so nothing in it can become a command.
+-    public func script(_ list: BlockList) -> String {
+-        var lines = [
+-            "set -e", "umask 022", "H='\(hosts)'", "B='\(Self.begin)'", "E='\(Self.end)'",
+-            // With only one of the marks, somebody edited the file by hand. It is better to stop than to lose lines.
+-            "if [ \"$(grep -cxF \"$B\" \"$H\" || true)\" != \"$(grep -cxF \"$E\" \"$H\" || true)\" ]; then echo 'The file of hosts was edited by hand.' >&2; exit 3; fi",
+-            "[ -e \"$H.before-brisa\" ] || cp -p \"$H\" \"$H.before-brisa\"",
+-            "T=$(mktemp \"$H.XXXXXX\")",
+-            "awk -v b=\"$B\" -v e=\"$E\" '$0==b{s=1} !s{print} $0==e{s=0}' \"$H\" > \"$T\"",
+-        ]
+-        if !list.sites.isEmpty {
+-            let entries = [Self.begin] + list.sites.map { Self.mark + $0 }
+-                + list.hosts.flatMap { ["0.0.0.0 " + $0, ":: " + $0] } + [Self.end]
+-            lines.append("[ -z \"$(tail -c 1 \"$T\")\" ] || echo >> \"$T\"")
+-            lines.append("cat >> \"$T\" <<'BRISA'\n" + entries.joined(separator: "\n") + "\nBRISA")
+-        }
+-        lines += ["chmod 644 \"$T\"", "mv -f \"$T\" \"$H\""]
+-        if live { lines += ["chown root:wheel \"$H\"", "dscacheutil -flushcache", "killall -HUP mDNSResponder || true"] }
+-        if list.addresses.isEmpty {
+-            lines.append("rm -f '\(rules)' '\(daemon)'")
+-            if live { lines.append("pfctl -q -a \(Self.anchor) -F rules 2>/dev/null || true") }
+-        } else {
+-            let entries = list.addresses.flatMap { ["block drop quick from any to " + $0, "block drop quick from \($0) to any"] }
+-            lines.append("cat > '\(rules)' <<'BRISA'\n" + entries.joined(separator: "\n") + "\nBRISA")
+-            // The firewall forgets when the Mac restarts. This item only loads the same file again.
+-            lines.append("cat > '\(daemon)' <<'BRISA'\n" + property + "\nBRISA")
+-            if live {
+-                lines += [
+-                    "chown root:wheel '\(rules)' '\(daemon)'",
+-                    "if ! pfctl -q -E -a \(Self.anchor) -f '\(rules)' 2>/dev/null; then rm -f '\(rules)' '\(daemon)'; echo 'The firewall of macOS refused the list.' >&2; exit 4; fi",
+-                ]
+-                // Connections already open would go on until they end.
+-                for address in list.addresses {
+-                    let all = address.contains(":") ? "::/0" : "0.0.0.0/0"
+-                    lines.append("pfctl -q -k \(all) -k \(address) 2>/dev/null || true")
+-                }
+-            }
+-        }
+-        return lines.joined(separator: "\n") + "\n"
+-    }
+-
+-    private var property: String {
+-        let arguments = ["/sbin/pfctl", "-q", "-E", "-a", Self.anchor, "-f", rules]
+-        return """
+-            <?xml version="1.0" encoding="UTF-8"?>
+-            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+-            <plist version="1.0"><dict>
+-            <key>Label</key><string>org.brisa.blocker</string>
+-            <key>ProgramArguments</key><array>\(arguments.map { "<string>\($0)</string>" }.joined())</array>
+-            <key>RunAtLoad</key><true/>
+-            </dict></plist>
+-            """
+-    }
+-}
+diff --git a/BrisaCore/Tests/BrisaCoreTests/BlockPlanTests.swift b/BrisaCore/Tests/BrisaCoreTests/BlockPlanTests.swift
+new file mode 100644
+index 0000000..c82cdb7
+--- /dev/null
++++ b/BrisaCore/Tests/BrisaCoreTests/BlockPlanTests.swift
+@@ -0,0 +1,441 @@
++import XCTest
++
++@testable import BrisaCore
++
++/// The script that the administrator runs, on copies of the files and with false programs of the system that keep what
++/// they are told. The real ones are used by the validation.
++final class BlockPlanTests: XCTestCase {
++    private var f: Fixture!
++    private var home: String { f.home }
++
++    override func setUpWithError() throws { f = try Fixture() }
++    override func tearDown() { f.clean() }
++
++    private func read(_ name: String) -> String { f.fm.contents(atPath: home + "/" + name).map { String(decoding: $0, as: UTF8.self) } ?? "" }
++    private func write(_ text: String, _ name: String) throws { try text.write(toFile: home + "/" + name, atomically: true, encoding: .utf8) }
++    private func exists(_ name: String) -> Bool { f.fm.fileExists(atPath: home + "/" + name) }
++
++    @discardableResult private func shell(_ arguments: [String]) throws -> (status: Int32, error: String) {
++        let shell = Process()
++        let pipe = Pipe()
++        shell.executableURL = URL(fileURLWithPath: "/bin/sh")
++        shell.arguments = arguments
++        shell.standardError = pipe
++        try shell.run()
++        let error = pipe.fileHandleForReading.readDataToEndOfFile()
++        shell.waitUntilExit()
++        return (shell.terminationStatus, String(decoding: error, as: UTF8.self))
++    }
++
++    /// A Mac with two networks and one that has a proxy. The state of the false programs is one file.
++    private func mac(_ services: String? = nil) throws -> BlockPlan {
++        guard f.fm.isExecutableFile(atPath: "/usr/bin/python3") else { throw XCTSkip("Needs python3") }
++        try f.fm.createDirectory(atPath: home + "/bin", withIntermediateDirectories: true)
++        try write(Self.tools.replacingOccurrences(of: "HOME", with: home), "bin/tool")
++        try f.fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: home + "/bin/tool")
++        for name in ["scutil", "networksetup", "pfctl", "launchctl", "dscacheutil", "killall", "nettop", "sysctl", "install", "date"] {
++            try f.fm.createSymbolicLink(atPath: home + "/bin/" + name, withDestinationPath: "tool")
++        }
++        try write(services ?? Self.networks, "prefs.json")
++        try write("##\n127.0.0.1\tlocalhost\n10.0.0.5 printer # mine", "hosts")
++        return BlockPlan(
++            hosts: home + "/hosts", rules: home + "/rules", daemon: home + "/item.plist", folder: home + "/tools/brisa", live: true,
++            path: home + "/bin:/usr/bin:/bin:/usr/sbin:/sbin")
++    }
++    private func json(_ name: String) throws -> NSDictionary {
++        try XCTUnwrap(JSONSerialization.jsonObject(with: Data(read(name).utf8)) as? NSDictionary)
++    }
++    private func proxies(_ id: String) throws -> [String: Any]? {
++        ((try json("prefs.json")["NetworkServices"] as? [String: Any])?[id] as? [String: Any])?["Proxies"] as? [String: Any]
++    }
++
++    static let networks = #"""
++        {"NetworkServices": {
++         "AAAA-1": {"UserDefinedName": "Wi-Fi", "Proxies": {"ExceptionsList": ["*.local", "169.254/16"], "FTPPassive": 1}},
++         "BBBB-2": {"UserDefinedName": "USB \"10/100\" $(id)", "Proxies": {"FTPPassive": 1, "ProxyAutoConfigEnable": 0, "ProxyAutoConfigURLString": "http://old.example/a.pac?x=*&y=1"}},
++         "CCCC-3": {"UserDefinedName": "Work", "Proxies": {"HTTPSEnable": 1, "HTTPSProxy": "proxy.example", "HTTPSPort": 8080}},
++         "DDDD-4": {"UserDefinedName": "Bare"}}}
++        """#
++
++    // MARK: Every layer
++
++    func testEveryLayerGoesInAndComesOutExactly() throws {
++        let plan = try mac()
++        let prefs = try json("prefs.json")
++        let hosts = read("hosts")
++        let list = BlockList(sites: ["example.com", "youtube.com"], addresses: ["198.51.100.0/24", "2001:db8::1"])
++        XCTAssertEqual(try shell(["-c", plan.script(list)]).status, 0)
++        XCTAssertEqual(plan.current(), list)
++        // Names.
++        XCTAssertTrue(read("hosts").hasPrefix(hosts + "\n"))
++        XCTAssertTrue(plan.named().isSuperset(of: ["example.com", "www.example.com", "youtu.be", "studio.youtube.com"]))
++        XCTAssertTrue(read("hosts").contains("\n0.0.0.0 www.example.com\n:: www.example.com\n"))
++        // The automatic file, only in the networks without a proxy.
++        let zones = Set(BlockList.zones("youtube.com") + ["example.com"])
++        for id in ["AAAA-1", "BBBB-2", "DDDD-4"] {
++            let now = try XCTUnwrap(proxies(id), id)
++            XCTAssertEqual(now["ProxyAutoConfigEnable"] as? Int, 1, id)
++            XCTAssertEqual(BlockPlan.zones(ofAutomaticFile: now["ProxyAutoConfigURLString"] as? String ?? ""), zones, id)
++        }
++        XCTAssertNil(try proxies("CCCC-3")?["ProxyAutoConfigURLString"], "Who has a proxy keeps it")
++        // The domains for Safari.
++        let store = try json("store.json")
++        let domains = store.allValues.compactMap { ($0 as? [String: Any])?["SupplementalMatchDomains"] as? [String] }.joined()
++        XCTAssertEqual(Set(domains), zones)
++        // The firewall.
++        XCTAssertTrue(read("rules").contains("block return quick from any to 198.51.100.0/24\nblock drop quick from 198.51.100.0/24 to any\n"))
++        XCTAssertTrue(plan.isLoaded(session: "SESSION"))
++        XCTAssertFalse(plan.isLoaded(session: "ANOTHER"))
++        XCTAssertFalse(plan.isLoaded(session: ""))
++        XCTAssertEqual(try json("pf.json")["tokens"] as? [String], ["1001"])
++        XCTAssertTrue(read("log").contains("launchctl bootstrap system"))
++
++        // Twice is the same as once, and the first settings are not forgotten.
++        XCTAssertEqual(try shell(["-c", plan.script(list)]).status, 0)
++        XCTAssertEqual(plan.current(), list)
++        XCTAssertEqual(try json("pf.json")["tokens"] as? [String], ["1001"], "One reference is enough")
++
++        XCTAssertEqual(try shell(["-c", plan.script(BlockList())]).status, 0)
++        XCTAssertTrue(plan.current().isEmpty)
++        XCTAssertEqual(try json("prefs.json"), prefs)
++        XCTAssertEqual(read("hosts"), hosts)
++        XCTAssertEqual(try json("store.json"), [:])
++        XCTAssertEqual(try json("pf.json")["tokens"] as? [String], [])
++        XCTAssertEqual(try json("pf.json")["anchors"] as? [String: String], [:])
++        for name in ["rules", "item.plist", "tools", "hosts.before-brisa"] { XCTAssertFalse(exists(name), name) }
++        XCTAssertTrue(read("log").hasSuffix("launchctl bootout system/org.brisa.blocker\n"), "It is also what ends the program")
++        XCTAssertEqual(try f.fm.contentsOfDirectory(atPath: home).filter { $0.hasPrefix("hosts") }, ["hosts"])
++    }
++
++    func testAfterARestartAndWithANewNetwork() throws {
++        let plan = try mac()
++        XCTAssertEqual(try shell(["-c", plan.script(BlockList(sites: ["example.com"], addresses: ["1.1.1.1"]))]).status, 0)
++        // macOS forgets the domains and the firewall. A new adapter appears, and the person turned one file off.
++        try write("{}", "store.json")
++        try write(#"{"tokens": [], "anchors": {}}"#, "pf.json")
++        var all = try XCTUnwrap(try json("prefs.json") as? [String: [String: [String: Any]]])
++        all["NetworkServices"]?["EEEE-5"] = ["UserDefinedName": "New"]
++        var wifi = try XCTUnwrap(all["NetworkServices"]?["AAAA-1"]?["Proxies"] as? [String: Any])
++        wifi["ProxyAutoConfigEnable"] = 0
++        all["NetworkServices"]?["AAAA-1"]?["Proxies"] = wifi
++        try JSONSerialization.data(withJSONObject: all).write(to: URL(fileURLWithPath: home + "/prefs.json"))
++
++        XCTAssertEqual(try shell([home + "/tools/brisa/Brisa", "keep"]).status, 0)
++        XCTAssertEqual(try json("store.json").count, 1)
++        XCTAssertNotNil((try json("pf.json")["anchors"] as? [String: String])?[BlockPlan.anchor])
++        XCTAssertEqual(try proxies("EEEE-5")?["ProxyAutoConfigEnable"] as? Int, 1)
++        XCTAssertEqual(try proxies("AAAA-1")?["ProxyAutoConfigEnable"] as? Int, 0, "Only the person turns it on again")
++        XCTAssertEqual(try shell(["-c", plan.script(BlockList(sites: ["example.com"]))]).status, 0)
++        XCTAssertEqual(try proxies("AAAA-1")?["ProxyAutoConfigEnable"] as? Int, 1)
++        XCTAssertFalse(exists("rules"))
++        XCTAssertEqual(try shell(["-c", plan.script(BlockList())]).status, 0)
++        XCTAssertNil(try proxies("EEEE-5"))
++        XCTAssertNil(try proxies("AAAA-1")?["ProxyAutoConfigURLString"])
++    }
++
++    func testWhatIsOverLeavesByItself() throws {
++        let plan = try mac()
++        let now = Date(timeIntervalSince1970: 1_800_000_000)
++        try write("1800000000", "now")
++        var list = BlockList()
++        try list.add("example.com", until: now.addingTimeInterval(3600))
++        try list.add("youtube.com", until: now.addingTimeInterval(7200))
++        try list.add("1.1.1.1", until: now.addingTimeInterval(3600))
++        XCTAssertEqual(try shell(["-c", plan.script(list)]).status, 0)
++        XCTAssertEqual(plan.current(at: now), list)
++        XCTAssertEqual(plan.current(at: now.addingTimeInterval(3601)).entries, ["youtube.com"], "Even before the item runs")
++        let item = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(read("item.plist").utf8), format: nil) as? [String: Any])
++        XCTAssertEqual((item["StartCalendarInterval"] as? [[String: Int]])?.count, 2)
++        XCTAssertEqual(item["ProgramArguments"] as? [String], [home + "/tools/brisa/Brisa", "keep"])
++
++        try write("1800003601", "now")
++        XCTAssertEqual(try shell([home + "/tools/brisa/Brisa", "keep"]).status, 0)
++        XCTAssertFalse(plan.named().contains("example.com"))
++        XCTAssertTrue(plan.named().contains("www.youtube.com"))
++        XCTAssertFalse(exists("rules"))
++        let file = try XCTUnwrap(try proxies("AAAA-1")?["ProxyAutoConfigURLString"] as? String)
++        XCTAssertEqual(BlockPlan.zones(ofAutomaticFile: file), Set(BlockList.zones("youtube.com")))
++
++        try write("1800007300", "now")
++        XCTAssertEqual(try shell([home + "/tools/brisa/Brisa", "keep"]).status, 0)
++        XCTAssertFalse(exists("tools"))
++        XCTAssertFalse(exists("item.plist"))
++        XCTAssertEqual(read("hosts"), "##\n127.0.0.1\tlocalhost\n10.0.0.5 printer # mine")
++        XCTAssertEqual(try json("store.json"), [:])
++    }
++
++    /// The program of macOS that writes the domains cuts long lines.
++    func testALongListGoesInParts() throws {
++        let plan = try mac()
++        let sites = (0..<400).map { "site-number-\($0).example.org" }.sorted()
++        XCTAssertEqual(try shell(["-c", plan.script(BlockList(sites: sites))]).status, 0)
++        let store = try json("store.json")
++        XCTAssertGreaterThan(store.count, 3)
++        let domains = store.allValues.compactMap { ($0 as? [String: Any])?["SupplementalMatchDomains"] as? [String] }.joined()
++        XCTAssertEqual(domains.sorted(), sites)
++        XCTAssertEqual(try shell(["-c", plan.script(BlockList(sites: Array(sites.prefix(3))))]).status, 0)
++        XCTAssertEqual(try json("store.json").count, 1, "Parts that are not needed leave")
++    }
++
++    func testOnlyTheConnectionsOfSafariWithTheSiteEnd() throws {
++        let plan = try mac()
++        try write(
++            """
++            ,state,
++            com.apple.WebKi.812,,
++            tcp4 192.168.1.5:50001<->142.251.1.9:443,Established,
++            tcp4 192.168.1.5:50002<->17.1.1.1:443,Established,
++            udp6 2001:db8::5.50003<->2607:f8b0:4005:80b::200e.443,,
++            tcp4 *:5000<->*:*,Listen,
++            Google Chrome H.900,,
++            tcp4 192.168.1.5:50004<->142.251.1.9:443,Established,
++            """, "open")
++        let near = ["142.251.1.", "2607:f8b0:4005:", "bad'; id", ""]
++        XCTAssertEqual(try shell(["-c", plan.script(BlockList(sites: ["youtube.com"]), near: near)]).status, 0)
++        let cut = try XCTUnwrap((try json("pf.json")["anchors"] as? [String: String])?[BlockPlan.anchor + ".open"])
++        XCTAssertEqual(
++            cut,
++            "block return quick proto tcp from any port 50001 to 142.251.1.9 port 443\n"
++                + "block return quick proto udp from any port 50003 to 2607:f8b0:4005:80b::200e port 443\n")
++        XCTAssertFalse(read("tools/brisa/list").contains("near"), "They serve only once")
++    }
++
++    // MARK: What was there before
++
++    func testListOfTheFirstVersionIsReadUpgradedAndRemoved() throws {
++        let plan = try mac()
++        let original = read("hosts")
++        try write(original, "hosts.before-brisa")
++        try write(
++            original + "\n# Brisa blocked sites, begin\n# site youtube.com\n0.0.0.0 youtube.com\n:: youtube.com\n0.0.0.0 www.youtube.com\n:: www.youtube.com\n# Brisa blocked sites, end\n",
++            "hosts")
++        try write("block drop quick from any to 1.1.1.1\nblock drop quick from 1.1.1.1 to any\n", "rules")
++        try write("<plist/>", "item.plist")
++        XCTAssertTrue(plan.isOld)
++        XCTAssertEqual(plan.current(), BlockList(sites: ["youtube.com"], addresses: ["1.1.1.1"]))
++        XCTAssertEqual(try shell(["-c", plan.script(plan.current())]).status, 0)
++        XCTAssertFalse(plan.isOld)
++        XCTAssertEqual(plan.current(), BlockList(sites: ["youtube.com"], addresses: ["1.1.1.1"]))
++        XCTAssertEqual(read("hosts").components(separatedBy: BlockPlan.begin).count, 2)
++        XCTAssertTrue(plan.named().contains("studio.youtube.com"))
++        XCTAssertEqual(try shell(["-c", plan.script(BlockList())]).status, 0)
++        XCTAssertEqual(read("hosts"), original)
++        for name in ["rules", "item.plist", "tools", "hosts.before-brisa"] { XCTAssertFalse(exists(name), name) }
++    }
++
++    /// One layer that cannot be put in place does not stop the others.
++    func testAFileEditedByHandStopsOnlyItsLayer() throws {
++        let plan = try mac()
++        let broken = "127.0.0.1 localhost\n" + BlockPlan.begin + "\n0.0.0.0 a.com\n"
++        try write(broken, "hosts")
++        let answer = try shell(["-c", plan.script(BlockList(sites: ["example.com"]))])
++        XCTAssertEqual(answer.status, 3)
++        XCTAssertTrue(answer.error.contains("edited by hand"))
++        XCTAssertEqual(read("hosts"), broken)
++        XCTAssertEqual(try json("store.json").count, 1)
++        XCTAssertEqual(try proxies("AAAA-1")?["ProxyAutoConfigEnable"] as? Int, 1)
++        // Taking out works for the rest, and what is needed to try again stays.
++        XCTAssertEqual(try shell(["-c", plan.script(BlockList())]).status, 3)
++        XCTAssertEqual(try json("store.json"), [:])
++        XCTAssertTrue(exists("tools/brisa/Brisa"))
++        try write("127.0.0.1 localhost\n", "hosts")
++        XCTAssertEqual(try shell(["-c", plan.script(BlockList())]).status, 0)
++        XCTAssertFalse(exists("tools"))
++    }
++
++    /// Writes the scripts for `Tools/check_block.py`, which runs them on a disposable machine.
++    func testScriptsForTheSystem() throws {
++        guard let folder = ProcessInfo.processInfo.environment["BRISA_SCRIPTS"] else { throw XCTSkip("Only in the validation") }
++        func save(_ text: String, _ name: String) throws {
++            try text.write(toFile: folder + "/" + name + ".sh", atomically: true, encoding: .utf8)
++        }
++        let plan = BlockPlan.system
++        try save(plan.script(BlockList(sites: ["youtube.com"], addresses: ["1.1.1.1"]), near: near("www.youtube.com")), "apply")
++        try save(plan.script(BlockList()), "remove")
++        var timed = BlockList()
++        try timed.add("youtube.com", until: Date().addingTimeInterval(TimeInterval(ProcessInfo.processInfo.environment["BRISA_TIMED"] ?? "") ?? 900))
++        try save(plan.script(timed), "timed")
++        // What the first version of Brisa left on the Mac.
++        let names = ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"].flatMap { ["0.0.0.0 " + $0, ":: " + $0] }
++        try save(
++            """
++            set -e
++            cp -p /etc/hosts /etc/hosts.before-brisa
++            cat >> /etc/hosts <<'BRISA'
++            # Brisa blocked sites, begin
++            # site youtube.com
++            \(names.joined(separator: "\n"))
++            # Brisa blocked sites, end
++            BRISA
++            printf 'block drop quick from any to 1.1.1.1\nblock drop quick from 1.1.1.1 to any\n' > \(plan.rules)
++            cat > \(plan.daemon) <<'BRISA'
++            <?xml version="1.0" encoding="UTF-8"?>
++            <plist version="1.0"><dict><key>Label</key><string>org.brisa.blocker</string>
++            <key>ProgramArguments</key><array><string>/sbin/pfctl</string><string>-q</string><string>-E</string><string>-a</string><string>\(BlockPlan.anchor)</string><string>-f</string><string>\(plan.rules)</string></array>
++            <key>RunAtLoad</key><true/></dict></plist>
++            BRISA
++            pfctl -q -E -a \(BlockPlan.anchor) -f \(plan.rules)
++            dscacheutil -flushcache; killall -HUP mDNSResponder
++
++            """, "first")
++    }
++
++    /// As the app does it: where the site lives now.
++    private func near(_ name: String) -> [String] {
++        var hints = addrinfo()
++        hints.ai_socktype = 1
++        var list: UnsafeMutablePointer<addrinfo>?
++        guard getaddrinfo(name, nil, &hints, &list) == 0 else { return [] }
++        defer { freeaddrinfo(list) }
++        var found = [String]()
++        var next = list
++        while let item = next {
++            var text = [CChar](repeating: 0, count: 128)
++            if getnameinfo(item.pointee.ai_addr, item.pointee.ai_addrlen, &text, 128, nil, 0, NI_NUMERICHOST) == 0 {
++                found.append(String(decoding: text.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self))
++            }
++            next = item.pointee.ai_next
++        }
++        return BlockPlan.near(found)
++    }
++
++    // MARK: Safety
++
++    /// The script runs as the administrator. Only letters, digits and a few signs reach it, whatever is asked for.
++    func testNothingBecomesACommand() throws {
++        let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789-.:/ ")
++        var list = BlockList()
++        for text in ["youtube.com", "xn--80ak6aa92e.com", "1.2.3.0/24", "2001:DB8::/33"] { try list.add(text, until: Date(timeIntervalSince1970: 2e9)) }
++        for text in ["a.com\nroot", "a.com;id", "a.com`id`", "$HOME.com", "a'b.com", "a\"b.com", "a.com BRISA", "ａ.com", "a.com\0", "é.com", "a_b.com", "*.com"] {
++            XCTAssertThrowsError(try list.add(text), text)
++        }
++        XCTAssertEqual(list.entries, ["xn--80ak6aa92e.com", "youtube.com", "1.2.3.0/24", "2001:db8::/33"])
++        let near = ["1.2.3.", "$(id)", "1.2.3.\nsite evil.com 0", "'", "2607:"]
++        for line in BlockPlan.system.lines(list, near: near) {
++            XCTAssertTrue(line.allSatisfy(allowed.contains), line)
++            XCTAssertTrue(["site", "address", "name", "zone", "near"].contains(line.prefix { $0 != " " }), line)
++        }
++        XCTAssertEqual(
++            BlockPlan.near(["142.251.1.9", "142.251.1.10", "2607:f8b0:4005:80b::200e", "0.0.0.0", "::", "x"]), ["142.251.1.", "2607:f8b0:4005:"])
++        // The program that stays is the same for every list.
++        XCTAssertFalse(BlockPlan.system.program.contains("youtube"))
++        XCTAssertFalse(BlockPlan.system.program.contains("\nBRISA\n"))
++        // Everything known by Brisa passes the same check as what the person writes.
++        for site in ["youtube.com", "facebook.com", "instagram.com", "tiktok.com", "x.com", "twitter.com", "reddit.com", "netflix.com", "whatsapp.com", "discord.com", "twitch.tv", "linkedin.com", "pinterest.com", "telegram.org"] {
++            for name in BlockList.names(site) + BlockList.zones(site) {
++                var one = BlockList()
++                XCTAssertNoThrow(try one.add(name), name)
++            }
++        }
++    }
++
++    func testAFolderPreparedBySomebodyElseIsNotTrusted() throws {
++        let plan = try mac()
++        try f.fm.createDirectory(atPath: home + "/tools", withIntermediateDirectories: true)
++        try f.fm.createDirectory(atPath: home + "/trap", withIntermediateDirectories: true)
++        try write("mine", "trap/list")
++        try f.fm.createSymbolicLink(atPath: home + "/tools/brisa", withDestinationPath: home + "/trap")
++        XCTAssertEqual(try shell(["-c", plan.script(BlockList(sites: ["example.com"]))]).status, 0)
++        XCTAssertEqual(read("trap/list"), "mine")
++        XCTAssertEqual(try f.fm.contentsOfDirectory(atPath: home + "/trap"), ["list"])
++        XCTAssertEqual(try f.fm.attributesOfItem(atPath: home + "/tools/brisa")[.type] as? FileAttributeType, .typeDirectory)
++        XCTAssertEqual(try shell(["-c", plan.script(BlockList())]).status, 0)
++        XCTAssertTrue(exists("tools"), "It was there before")
++    }
++
++    func testAutomaticFileKnowsWhereANameEnds() throws {
++        let plan = try mac()
++        XCTAssertEqual(try shell(["-c", plan.script(BlockList(sites: ["example.com"]))]).status, 0)
++        let address = try XCTUnwrap(try proxies("AAAA-1")?["ProxyAutoConfigURLString"] as? String)
++        XCTAssertTrue(address.hasPrefix(BlockPlan.signature))
++        let text = String(decoding: try XCTUnwrap(Data(base64Encoded: String(address.split(separator: ",")[1]))), as: UTF8.self)
++        try write(
++            text + "\nvar out=[];[\"example.com\",\"WWW.Example.com.\",\"a.b.example.com\",\"notexample.com\",\"example.com.evil.org\",\"com\",\"\"].forEach(function(h){out.push(FindProxyForURL(\"https://\"+h,h)==\"DIRECT\"?0:1)});console.log(out.join(\"\"))",
++            "file.js")
++        guard let node = ["/usr/bin/node", "/usr/local/bin/node", "/opt/homebrew/bin/node", "/opt/node22/bin/node"].first(where: f.fm.isExecutableFile)
++        else { throw XCTSkip("Needs node to run the file") }
++        let task = Process()
++        let pipe = Pipe()
++        task.executableURL = URL(fileURLWithPath: node)
++        task.arguments = [home + "/file.js"]
++        task.standardOutput = pipe
++        try task.run()
++        XCTAssertEqual(String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self), "1110000\n")
++        XCTAssertNil(BlockPlan.zones(ofAutomaticFile: "http://example.com/proxy.pac"))
++    }
++
++    private static let tools = #"""
++        #!/usr/bin/python3
++        # False programs of macOS. Each keeps its state in a file beside the test.
++        import json, os, re, shlex, sys, time
++        home = "HOME"; me = os.path.basename(sys.argv[0]); args = sys.argv[1:]
++        def load(n, d):
++            p = home + "/" + n
++            return json.load(open(p)) if os.path.exists(p) else d
++        def save(n, v): json.dump(v, open(home + "/" + n, "w"))
++        with open(home + "/log", "a") as f: f.write(" ".join([me] + args)[:200] + "\n")
++        if me == "install":
++            keep = []; i = 0
++            while i < len(args):
++                if args[i] in ("-o", "-g"): i += 2; continue
++                keep.append(args[i]); i += 1
++            os.execv("/usr/bin/install", ["install"] + keep)
++        elif me == "date":
++            print(open(home + "/now").read().strip() if os.path.exists(home + "/now") else int(time.time()))
++        elif me == "sysctl": print("SESSION")
++        elif me == "nettop":
++            if os.path.exists(home + "/open"): print(open(home + "/open").read())
++        elif me == "networksetup":
++            prefs = load("prefs.json", {})
++            for s in prefs["NetworkServices"].values():
++                if s.get("UserDefinedName") == args[1]:
++                    s.setdefault("Proxies", {}).update(ProxyAutoConfigEnable=1, ProxyAutoConfigURLString=args[2]); save("prefs.json", prefs); sys.exit(0)
++            sys.exit(4)
++        elif me == "pfctl":
++            pf = load("pf.json", {"tokens": [], "anchors": {}})
++            a = args[args.index("-a") + 1] if "-a" in args else ""
++            if "-E" in args:
++                t = str(1001 + len(pf["tokens"])); pf["tokens"].append(t); sys.stderr.write("pf enabled\nToken : %s\n" % t)
++            elif "-X" in args: pf["tokens"].remove(args[args.index("-X") + 1])
++            elif "-f" in args: pf["anchors"][a] = open(args[args.index("-f") + 1]).read()
++            elif "-F" in args: pf["anchors"].pop(a, None)
++            elif args[-1] == "References": print("\n".join("1 pfctl %s 0 days" % t for t in pf["tokens"]))
++            elif args[-1] == "info": print("Status: " + ("Enabled" if pf["tokens"] else "Disabled"))
++            save("pf.json", pf)
++        elif me == "scutil":
++            prefs = load("prefs.json", {}); store = load("store.json", {}); d = {}; real = "--prefs" in args
++            def find(path, make=False):
++                at = prefs; keys = path.strip("/").split("/")
++                for k in keys[:-1]: at = at[k]
++                return at, keys[-1]
++            for line in sys.stdin:
++                line = line.rstrip("\n")
++                if len(line) > 2000: line = line[:2000]
++                w = shlex.split(line)
++                if not w: continue
++                if w[0] == "list" and real:
++                    for i, k in enumerate(prefs[w[1].strip("/")]): print("  path [%d] = %s/%s" % (i, w[1], k))
++                elif w[0] == "list":
++                    for i, k in enumerate(k for k in store if re.fullmatch(line.split(" ", 1)[1], k)): print("  subKey [%d] = %s" % (i, k))
++                elif w[0] == "get":
++                    at, k = find(w[1])
++                    if k in at: d = dict(at[k])
++                    else: d = None; print("  No such key")
++                elif w[0] == "d.init": d = {}
++                elif w[0] == "d.show" and d is not None:
++                    print("<dictionary> {")
++                    for k, v in d.items():
++                        if isinstance(v, list): print("  %s : <array> {" % k); [print("    %d : %s" % (i, x)) for i, x in enumerate(v)]; print("  }")
++                        elif isinstance(v, dict): print("  %s : <dictionary> {\n  }" % k)
++                        else: print("  %s : %s" % (k, v))
++                    print("}")
++                elif w[0] == "d.remove": d.pop(w[1], None)
++                elif w[0] == "d.add": d[w[1]] = int(w[3]) if w[2] == "#" else w[3:] if w[2] == "*" else w[2]
++                elif w[0] == "set" and real: at, k = find(w[1]); at[k] = d
++                elif w[0] == "set": store[w[1]] = d
++                elif w[0] == "remove" and real: at, k = find(w[1]); at.pop(k)
++                elif w[0] == "remove": store.pop(w[1])
++                elif w[0] == "commit": save("prefs.json", prefs)
++            save("store.json", store)
++        """#
++}
+diff --git a/BrisaCore/Tests/BrisaCoreTests/ReachTests.swift b/BrisaCore/Tests/BrisaCoreTests/ReachTests.swift
+index a129600..e93472c 100644
+--- a/BrisaCore/Tests/BrisaCoreTests/ReachTests.swift
++++ b/BrisaCore/Tests/BrisaCoreTests/ReachTests.swift
+@@ -66,13 +66,16 @@ final class ReachTests: XCTestCase {
+         XCTAssertEqual(text.components(separatedBy: BlockPlan.begin).count, 2)
+         let daemon = try XCTUnwrap(f.fm.contents(atPath: f.home + "/daemon.plist"))
+         let property = try PropertyListSerialization.propertyList(from: daemon, format: nil) as? [String: Any]
+-        XCTAssertEqual((property?["ProgramArguments"] as? [String])?.last, f.home + "/rules")
++        XCTAssertEqual(property?["ProgramArguments"] as? [String], [f.home + "/org.brisa.blocker/Brisa", "keep"])
++        XCTAssertEqual(try String(contentsOfFile: hosts + ".before-brisa", encoding: .utf8), original)
+         XCTAssertEqual(try run(BlockList(sites: ["other.org"])), 0)
+         XCTAssertEqual(plan.current(), BlockList(sites: ["other.org"]))
+         XCTAssertFalse(f.fm.fileExists(atPath: f.home + "/rules"))
+         XCTAssertEqual(try run(BlockList()), 0)
+-        XCTAssertEqual(try String(contentsOfFile: hosts, encoding: .utf8), original + "\n")
+-        XCTAssertEqual(try String(contentsOfFile: hosts + ".before-brisa", encoding: .utf8), original)
++        XCTAssertEqual(try String(contentsOfFile: hosts, encoding: .utf8), original, "Letter by letter")
++        for left in ["hosts.before-brisa", "daemon.plist", "org.brisa.blocker"] {
++            XCTAssertFalse(f.fm.fileExists(atPath: f.home + "/" + left), left)
++        }
+         // Windows line endings and a byte that is not text, as other tools leave them.
+         var odd = Data("127.0.0.1 localhost\r\n# caf".utf8)
+         odd.append(contentsOf: [0xE9, 13, 10])
+@@ -88,14 +91,6 @@ final class ReachTests: XCTestCase {
+         XCTAssertEqual(try String(contentsOfFile: hosts, encoding: .utf8), broken)
+     }
+ 
+-    /// Writes the scripts for the validation, which runs them on a disposable machine.
+-    func testScriptsForTheSystem() throws {
+-        guard let folder = ProcessInfo.processInfo.environment["BRISA_SCRIPTS"] else { throw XCTSkip("Only in the validation") }
+-        let list = BlockList(sites: ["example.com"], addresses: ["1.1.1.1"])
+-        try BlockPlan.system.script(list).write(toFile: folder + "/apply.sh", atomically: true, encoding: .utf8)
+-        try BlockPlan.system.script(BlockList()).write(toFile: folder + "/remove.sh", atomically: true, encoding: .utf8)
+-    }
+-
+     // MARK: Assistants
+ 
+     func testConnectorKeepsTheRestOfTheFile() throws {
+diff --git a/Tools/check_block.py b/Tools/check_block.py
+new file mode 100644
+index 0000000..02bf000
+--- /dev/null
++++ b/Tools/check_block.py
+@@ -0,0 +1,190 @@
++#!/usr/bin/env python3
++"""Proves Block on the real files, network and browsers of a disposable Mac.
++
++    Tools/check_block.py FOLDER
++
++FOLDER has the scripts written by `BlockPlanTests.testScriptsForTheSystem`: apply.sh, remove.sh, first.sh and timed.sh.
++They run with sudo and change the machine, so this program refuses to start outside a test machine. It speaks with the
++browsers through their own drivers, which the test machines have, and needs nothing else.
++"""
++import base64, json, os, plistlib, socket, subprocess, sys, tempfile, time, urllib.request
++
++SITE, OTHER = "https://www.youtube.com/", "https://example.com/"
++DOORS = ["https://www.youtube.com/", "https://youtube.com/", "https://studio.youtube.com/", "https://music.youtube.com/",
++         "https://youtu.be/jNQXAC9IVRw", "https://i.ytimg.com/vi/jNQXAC9IVRw/default.jpg"]
++DNS = {"dns_over_https.mode": "secure", "dns_over_https.templates": "https://cloudflare-dns.com/dns-query"}
++PREFERENCES = "/Library/Preferences/SystemConfiguration/preferences.plist"
++STORE = "State:/Network/Service/org.brisa.blocker.1/Proxies"
++failures = []
++
++
++def run(command, check=False):
++    answer = subprocess.run(command, shell=True, capture_output=True, text=True)
++    if check and answer.returncode: raise SystemExit("%s\n%s%s" % (command, answer.stdout, answer.stderr))
++    return answer.stdout.strip()
++
++
++def expect(what, passed, detail=""):
++    print("  %s %s%s" % ("ok  " if passed else "FAIL", what, "  " + str(detail)[:160] if detail else ""), flush=True)
++    if not passed: failures.append(what)
++
++
++class Browser:
++    """One window of a real browser. A plus after the name turns secure DNS on."""
++    drivers = {"chrome": ("CHROMEWEBDRIVER", "chromedriver", "--port=%d"), "edge": ("EDGEWEBDRIVER", "msedgedriver", "--port=%d"),
++               "firefox": ("GECKOWEBDRIVER", "geckodriver", "--port=%d"), "safari": ("", "safaridriver", "-p %d")}
++
++    def __init__(self, name):
++        self.name, kind = name, name.rstrip("+")
++        variable, program, option = self.drivers[kind]
++        with socket.socket() as free: free.bind(("127.0.0.1", 0)); port = free.getsockname()[1]
++        path = os.path.join(os.environ.get(variable, ""), program) if os.environ.get(variable) else program
++        self.driver = subprocess.Popen([path] + (option % port).split(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++        self.root, self.session = "http://127.0.0.1:%d" % port, None
++        wanted = {"pageLoadStrategy": "eager", "timeouts": {"pageLoad": 25000, "script": 12000}}
++        if kind in ("chrome", "edge"):
++            options = {"args": ["--user-data-dir=" + tempfile.mkdtemp(), "--no-first-run"]}
++            if name.endswith("+"): options["localState"] = DNS
++            wanted.update({"browserName": "chrome", "goog:chromeOptions": options} if kind == "chrome"
++                          else {"browserName": "MicrosoftEdge", "ms:edgeOptions": options})
++        elif kind == "firefox":
++            # The driver turns the proxy of the system off. People have it on.
++            options = {"network.proxy.type": 5}
++            if name.endswith("+"): options.update({"network.trr.mode": 3, "network.trr.uri": DNS["dns_over_https.templates"]})
++            wanted.update({"browserName": "firefox", "moz:firefoxOptions": {"prefs": options}})
++        else: wanted["browserName"] = "safari"
++        for attempt in range(8):
++            time.sleep(1 + attempt)
++            try:
++                self.session = self.ask("POST", "/session", {"capabilities": {"alwaysMatch": wanted}}, 100)["sessionId"]
++                return
++            except Exception as error: last = error
++        self.close()
++        raise RuntimeError("%s did not open: %s" % (name, str(last)[:200]))
++
++    def ask(self, method, path, body=None, wait=45):
++        base = self.root + (("/session/" + self.session) if self.session else "") + path
++        request = urllib.request.Request(base, None if body is None else json.dumps(body).encode(), {"Content-Type": "application/json"}, method=method)
++        # Straight to the driver, whatever the proxy of the machine.
++        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
++        try:
++            with opener.open(request, timeout=wait) as answer: return json.load(answer)["value"]
++        except urllib.error.HTTPError as error:
++            raise RuntimeError(json.loads(error.read() or b"{}").get("value", {}).get("message", "error")[:200])
++
++    def fetch(self):
++        """A new request from the page that is open. Nothing saved by the site can answer it."""
++        try:
++            return self.ask("POST", "/execute/async", {"args": [], "script": """const done = arguments[arguments.length - 1];
++                fetch('/robots.txt?' + Date.now(), {cache: 'no-store'}).then(r => done('HTTP ' + r.status), e => done('no answer'))"""})
++        except Exception as error: return "no answer: " + str(error)[:80]
++
++    def visit(self, address):
++        """Whether the site answered. A page that the site saved in the browser may still appear, and says that it is offline."""
++        try: self.ask("POST", "/url", {"url": address + ("&" if "?" in address else "?") + "b=%d" % (time.time() * 1000)})
++        except Exception: pass
++        try:
++            href, title = self.ask("POST", "/execute/sync", {"script": "return [location.href, document.title]", "args": []})
++        except Exception as error: return False, str(error)[:80]
++        if not href.startswith("http") or "Problem loading" in title: return False, "error page"
++        answer = self.fetch()
++        return answer.startswith("HTTP"), "%s, %s" % (title[:30], answer)
++
++    def close(self):
++        try: self.ask("DELETE", "", wait=15)
++        except Exception: pass
++        self.driver.terminate()
++        time.sleep(1)
++
++
++def snapshot():
++    """What the removal has to give back."""
++    status = os.stat("/etc/hosts")
++    with open(PREFERENCES, "rb") as file: services = plistlib.load(file)["NetworkServices"]
++    return {
++        "hosts": open("/etc/hosts", "rb").read(), "file": (oct(status.st_mode), status.st_uid, status.st_gid, status.st_mtime),
++        "networks": services, "proxies": run("scutil --proxy"), "store": run("echo 'list .*brisa.*' | scutil"),
++        "firewall": run("sudo pfctl -s References 2>/dev/null; sudo pfctl -a com.apple -s Anchors 2>/dev/null; sudo pfctl -s info 2>/dev/null | grep -o 'Status: [A-Za-z]*'"),
++        "files": run("ls -d /Library/PrivilegedHelperTools /Library/PrivilegedHelperTools/* /Library/LaunchDaemons/org.brisa* /etc/pf.anchors/org.brisa* /etc/hosts* 2>/dev/null"),
++        "item": run("launchctl print system/org.brisa.blocker 2>&1 | head -1 | cut -c1-20")}
++
++
++def same(before, tag):
++    after = snapshot()
++    for key in before: expect("%s: %s as before" % (tag, key), before[key] == after[key], "" if before[key] == after[key] else "%s -> %s" % (before[key], after[key]))
++
++
++def each(names, closed, tag):
++    for name in names:
++        try: browser = Browser(name)
++        except Exception as error: expect("%s opens" % name, False, error); continue
++        look(browser, closed, tag)
++        browser.close()
++
++
++def look(browser, closed, tag):
++    for address in DOORS if closed else DOORS[:1]:
++        opened, detail = browser.visit(address)
++        expect("%s, %s: %s is %s" % (tag, browser.name, address.split("/")[2], "closed" if closed else "open"), opened != closed, detail)
++    opened, detail = browser.visit(OTHER)
++    expect("%s, %s: another site opens" % (tag, browser.name), opened, detail)
++
++
++def main():
++    if not os.environ.get("CI"): raise SystemExit("Only for a disposable test machine.")
++    folder, names = sys.argv[1], os.environ.get("BRISA_BROWSERS", "chrome edge firefox safari").split()
++    script = lambda name: run("sudo sh '%s/%s.sh' 2>&1" % (folder, name))
++    run("sudo safaridriver --enable")
++    before = snapshot()
++
++    print("== Browsers with the site open", flush=True)
++    live = []
++    for name in names:
++        try: browser = Browser(name)
++        except Exception as error: expect("%s opens" % name, False, error); continue
++        opened, detail = browser.visit(SITE)
++        expect("before, %s: the site opens" % name, opened, detail)
++        live.append(browser)
++    start = time.time(); print(script("apply"), "applied in %.1f s" % (time.time() - start))
++    for browser in live:
++        expect("the page that was open, %s: no new request" % browser.name, not browser.fetch().startswith("HTTP"))
++        look(browser, True, "was open")
++        browser.close()
++
++    print("== Browsers opened after, with secure DNS where there is one", flush=True)
++    each([name + "+" if name != "safari" else name for name in names], True, "after")
++    expect("Apple still answers", run("curl -m 8 -so /dev/null -w '%{http_code}' https://www.apple.com") == "200")
++
++    print("== As after a restart", flush=True)
++    run("sudo launchctl bootout system/org.brisa.blocker; printf 'remove %s\\nquit\\n' | sudo scutil; sudo pfctl -q -a com.apple/org.brisa.blocker -F rules" % STORE)
++    expect("macOS forgot", "No such key" in run("echo 'get %s' | scutil" % STORE))
++    run("sudo launchctl bootstrap system /Library/LaunchDaemons/org.brisa.blocker.plist"); time.sleep(4)
++    each(names, True, "restarted")
++
++    print("== Taken out", flush=True)
++    print(script("remove")); time.sleep(2)
++    same(before, "removed")
++    each(names, False, "removed")
++
++    print("== A list of the first version", flush=True)
++    script("first")
++    expect("the first version blocks", run("dscacheutil -q host -a name www.youtube.com | grep -c 0.0.0.0") == "1")
++    before["firewall"] = snapshot()["firewall"].replace("\n  com.apple/org.brisa.blocker", "")
++    script("apply"); script("remove"); time.sleep(2)
++    same({key: before[key] for key in before if key not in ("firewall", "file")}, "upgraded and removed")
++
++    if os.path.exists(folder + "/timed.sh"):
++        print("== A list that ends by itself", flush=True)
++        print(script("timed"))
++        expect("the timed list blocks", run("dscacheutil -q host -a name www.youtube.com | grep -c 0.0.0.0") == "1")
++        for _ in range(50):
++            if not os.path.exists("/Library/PrivilegedHelperTools/org.brisa.blocker"): break
++            time.sleep(5)
++        time.sleep(2)
++        same({key: before[key] for key in before if key not in ("firewall", "file")}, "over")
++
++    print("Everything holds" if not failures else "error: %d checks failed: %s" % (len(failures), "; ".join(failures)))
++    sys.exit(1 if failures else 0)
++
++
++if __name__ == "__main__": main()
