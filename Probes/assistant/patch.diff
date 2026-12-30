@@ -3267,7 +3267,7 @@ index b8330a7..020dfe8 100644
  
      /// The choice of what goes belongs to the conversation, not to the screen.
 diff --git a/BrisaTests/TalkTests.swift b/BrisaTests/TalkTests.swift
-index d325a7e..eff4818 100644
+index d325a7e..52fbc9f 100644
 --- a/BrisaTests/TalkTests.swift
 +++ b/BrisaTests/TalkTests.swift
 @@ -1,4 +1,384 @@
@@ -3279,17 +3279,17 @@ index d325a7e..eff4818 100644
 -final class TalkTests: XCTestCase {}
 +final class TalkTests: XCTestCase {
 +    private var folder = URL(fileURLWithPath: "/")
-+    private var name = ""
++    private var suite = ""
 +    private var store = UserDefaults.standard
 +
 +    override func setUp() async throws {
 +        folder = FileManager.default.temporaryDirectory.appendingPathComponent("Brisa-" + UUID().uuidString)
 +        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-+        name = "org.brisa.test." + UUID().uuidString
-+        store = try XCTUnwrap(UserDefaults(suiteName: name))
++        suite = "org.brisa.test." + UUID().uuidString
++        store = try XCTUnwrap(UserDefaults(suiteName: suite))
 +    }
 +    override func tearDown() async throws {
-+        store.removePersistentDomain(forName: name)
++        store.removePersistentDomain(forName: suite)
 +        try? FileManager.default.removeItem(at: folder)
 +    }
 +
