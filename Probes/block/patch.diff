@@ -788,10 +788,10 @@ index 093a075..3afcc66 100644
  }
 diff --git a/BrisaCore/Sources/BrisaCore/BlockPlan.swift b/BrisaCore/Sources/BrisaCore/BlockPlan.swift
 new file mode 100644
-index 0000000..9c27856
+index 0000000..682cbd0
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/BlockPlan.swift
-@@ -0,0 +1,407 @@
+@@ -0,0 +1,411 @@
 +import Foundation
 +
 +/// What has to be written so that macOS blocks the list, in layers, because each one alone has a way around it:
@@ -946,8 +946,11 @@ index 0000000..9c27856
 +            lines.append("cat > \"$T\" <<'BRISA'\n" + text + "\nBRISA")
 +            lines.append("chmod \(mode) \"$T\" && mv -f \"$T\" \(file) || exit 5")
 +        }
-+        write((["# What Brisa blocks. Change it in Brisa, Network, Block."] + self.lines(list, near: near)).joined(separator: "\n"),
-+            to: "\"$F/list\"", mode: "644")
++        let head = [
++            "# What Brisa blocks. Change it in Brisa, Network, Block. Without Brisa, this takes everything out:",
++            "# sudo sh -c ': > \(folder)/list; sh \(folder)/Brisa apply'",
++        ]
++        write((head + self.lines(list, near: near)).joined(separator: "\n"), to: "\"$F/list\"", mode: "644")
 +        write(program, to: "\"$F/Brisa\"", mode: "755")
 +        if !list.isEmpty { write(property(list, calendar: calendar), to: "'\(daemon)'", mode: "644") }
 +        lines.append("exec /bin/sh \"$F/Brisa\" apply")
@@ -1003,6 +1006,7 @@ index 0000000..9c27856
 +        i=0; while ! mkdir "$F/busy" 2>/dev/null; do i=$((i + 1)); [ $i -gt 30 ] && break; sleep 1; done
 +        W=$(mktemp -d "$F/work.XXXXXX") || exit 5
 +        trap 'rm -rf "$W" "$F/busy"' EXIT
++        trap 'exit 1' HUP INT TERM
 +
 +        # The list without what is over.
 +        awk -v now="$(date +%s)" '
@@ -1634,10 +1638,10 @@ index edb8ca6..8446e7b 100644
 -}
 diff --git a/BrisaCore/Tests/BrisaCoreTests/BlockPlanTests.swift b/BrisaCore/Tests/BrisaCoreTests/BlockPlanTests.swift
 new file mode 100644
-index 0000000..dd3c33c
+index 0000000..f531a6b
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/BlockPlanTests.swift
-@@ -0,0 +1,548 @@
+@@ -0,0 +1,562 @@
 +import XCTest
 +
 +@testable import BrisaCore
@@ -1804,6 +1808,20 @@ index 0000000..dd3c33c
 +        XCTAssertEqual(try json("store.json"), [:])
 +    }
 +
++    /// The line written in the list works for who threw Brisa away.
++    func testEverythingComesOutWithoutBrisa() throws {
++        let plan = try mac()
++        let prefs = try json("prefs.json")
++        let hosts = read("hosts")
++        XCTAssertEqual(try shell(["-c", plan.script(BlockList(sites: ["example.com"], addresses: ["1.1.1.1"]))]).status, 0)
++        let line = try XCTUnwrap(read("tools/brisa/list").split(separator: "\n").first { $0.hasPrefix("# sudo ") })
++        XCTAssertEqual(try shell(["-c", String(line.dropFirst("# sudo ".count))]).status, 0)
++        XCTAssertEqual(read("hosts"), hosts)
++        XCTAssertEqual(try json("prefs.json"), prefs)
++        XCTAssertEqual(try json("store.json"), [:])
++        for name in ["rules", "item.plist", "tools", "hosts.before-brisa"] { XCTAssertFalse(exists(name), name) }
++    }
++
 +    /// The program of macOS that writes the domains cuts long lines.
 +    func testALongListGoesInParts() throws {
 +        let plan = try mac()
@@ -1893,7 +1911,7 @@ index 0000000..dd3c33c
 +            try text.write(toFile: folder + "/" + name + ".sh", atomically: true, encoding: .utf8)
 +        }
 +        let plan = BlockPlan.system
-+        try save(plan.script(BlockList(sites: ["youtube.com"], addresses: ["1.1.1.1"]), near: near("www.youtube.com")), "apply")
++        try save(plan.script(BlockList(sites: ["youtube.com"], addresses: ["1.1.1.1", "2001:db8::/32"]), near: near("www.youtube.com")), "apply")
 +        try save(plan.script(BlockList()), "remove")
 +        var timed = BlockList()
 +        try timed.add("youtube.com", until: Date().addingTimeInterval(TimeInterval(ProcessInfo.processInfo.environment["BRISA_TIMED"] ?? "") ?? 900))
@@ -2226,7 +2244,7 @@ index a129600..e93472c 100644
  
      func testConnectorKeepsTheRestOfTheFile() throws {
 diff --git a/BrisaTests/BlockTests.swift b/BrisaTests/BlockTests.swift
-index 20fbd28..45e2dd5 100644
+index 20fbd28..54a4879 100644
 --- a/BrisaTests/BlockTests.swift
 +++ b/BrisaTests/BlockTests.swift
 @@ -1,4 +1,202 @@
@@ -2420,7 +2438,7 @@ index 20fbd28..45e2dd5 100644
 +    func testTheRealTestSeesTheRealBlock() async throws {
 +        guard ProcessInfo.processInfo.environment["BRISA_BLOCKED"] != nil else { throw XCTSkip("Only in the validation") }
 +        let blocker = Blocker(store: store)
-+        XCTAssertEqual(blocker.current, BlockList(sites: ["youtube.com"], addresses: ["1.1.1.1"]))
++        XCTAssertEqual(blocker.current, BlockList(sites: ["youtube.com"], addresses: ["1.1.1.1", "2001:db8::/32"]))
 +        let facts = await BlockProbe().facts(blocker.current, .system)
 +        XCTAssertEqual(facts.named, ["youtube.com"])
 +        XCTAssertEqual(facts.routed, ["youtube.com"])
