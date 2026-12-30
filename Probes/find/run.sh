@@ -43,6 +43,6 @@ extension FindFlowTests {
 S
 sw_vers; mdutil -s /
 build || { grep -E "error:" -A3 out/build.log | grep -v ScanDep | head -60; exit 0; }
-tests BrisaTests/FindTests BrisaUITests/FindFlowTests
+tests BrisaTests/FindTests BrisaTests/ServiceTests BrisaTests/MacIntegrationTests BrisaTests/LibraryFlowTests BrisaUITests/FindFlowTests BrisaUITests/CleanupFlowTests/testReviewCleanAndUndo BrisaUITests/CleanupFlowTests/testChoosingInTheExplorer BrisaUITests/CleanupFlowTests/testMissingFoldersShowAnError BrisaUITests/CleanupFlowTests/testAnalysisCanBeFollowedAndCancelled BrisaUITests/CleanupFlowTests/testMenuBarPanelWithoutTheWindow BrisaUITests/NavigationTests
 grep -E "^Form|Index |First results|Learned|Apps outside|Without the index" out/tests.log | cut -c1-200
 sudo mdutil -i off / > /dev/null 2>&1; tests BrisaTests/FindTests/testWithoutTheIndexTheFoldersAnswer; grep "Without the index" out/tests.log
