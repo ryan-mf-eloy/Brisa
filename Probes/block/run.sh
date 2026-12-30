@@ -1,3 +1,4 @@
+WHICH=long,safari,killed,firefox,chrome,edge,new,403
 sw_vers; sysctl -n machdep.cpu.brand_string
 for a in "Google Chrome" "Microsoft Edge" Firefox Safari; do echo "$a $(defaults read "/Applications/$a.app/Contents/Info" CFBundleShortVersionString)"; done
 python3 -m venv /tmp/v && /tmp/v/bin/pip -q install selenium 2>&1 | grep -v notice
@@ -42,7 +43,9 @@ def start(name, folder=None):
             try: d = webdriver.Safari(options=o); break
             except Exception as e: last = e; sh("pkill -x safaridriver"); time.sleep(3)
         else: raise last
-    d.set_page_load_timeout(20); d.set_script_timeout(15)
+    try: d.command_executor.client_config.timeout = 45
+    except Exception: pass
+    d.set_page_load_timeout(25); d.set_script_timeout(15)
     return d
 
 def visit(d, url):
@@ -78,8 +81,13 @@ def sh(c, **k):
 
 def shot(name): os.makedirs("out/pictures", exist_ok=True); sh("screencapture -x out/pictures/%s.png" % name)
 def quit(d):
+    name = d.capabilities.get("browserName", "").lower() if hasattr(d, "capabilities") else ""
     try: d.quit()
     except Exception: pass
+    time.sleep(1); sh({"chrome": "pkill -9 -f 'Google Chrome'", "msedge": "pkill -9 -f 'Microsoft Edge'", "microsoftedge": "pkill -9 -f 'Microsoft Edge'", "firefox": "pkill -9 -x firefox", "safari": "pkill -9 -x Safari"}.get(name, "true"))
+def body(d, n=260):
+    try: return " ".join(d.execute_script("return document.body.innerText.slice(0,%d)" % n).split())
+    except Exception as e: return "?" + str(e)[:80]
 
 LIB
 cat > /tmp/py/tool.swift <<'TOOL'
@@ -181,51 +189,72 @@ print("==== both"); put({**base, "ProxyAutoConfigEnable": 1, "ProxyAutoConfigURL
 print(sh("/tmp/py/tool for %s; /tmp/py/tool url %s %s %s" % (Y, Y, S, E)))
 put(base); off(); time.sleep(2)
 print(sh("/tmp/py/tool url %s" % Y))
-print("==== open browsers, then both layers, no hosts file")
-live = {}
-folders = {}
-for n in ("chrome", "edge", "firefox", "safari"):
-    try: live[n] = start(n); visit(live[n], SITES[0]); time.sleep(3); visit(live[n], "https://www.youtube.com/watch?v=jNQXAC9IVRw"); time.sleep(4); print("   before", n, proto(live[n]), live[n].execute_script("const v=document.querySelector('video'); return v ? [v.readyState, v.currentTime, v.paused] : 'no video'"), flush=True)
-    except Exception as e: print("cannot start", n, str(e)[:200])
-print("addresses", sh("dig +short www.youtube.com A | sort | tr '\\n' ' '"))
-print("lsof", sh("sudo lsof -nP -iTCP -sTCP:ESTABLISHED | awk '{print $1,$2,$9}' | grep 443 | head -40"))
-print("nettop", sh("sudo nettop -L 1 -n -x -J state 2>/dev/null | grep -E '443|WebKit|Safari' | head -40"))
-print("procs", sh("ps -axo pid,ppid,user,comm | grep -i 'WebKit.Networking' ; pgrep -fl 'NetworkService' | cut -c1-120"))
-put({**base, "ProxyAutoConfigEnable": 1, "ProxyAutoConfigURLString": data(9)}); supplemental(9); time.sleep(3)
-for i in range(3): print("   ", {n: fetch(x) for n, x in live.items()}, flush=True); time.sleep(4)
-for n, x in live.items():
-    print("   video", n, x.execute_script("const v=document.querySelector('video'); return v ? [v.readyState, v.currentTime, v.paused, v.error && v.error.message] : 'no video'"))
-s = live["safari"]
+def layers(on, port=9):
+    if on: put({**base, "ProxyAutoConfigEnable": 1, "ProxyAutoConfigURLString": data(port)}); supplemental(port)
+    else: put(base); off()
+    time.sleep(3)
+def flows():
+    out = []
+    for l in sh("sudo nettop -L 1 -n -x -J state 2>/dev/null").split("\n"):
+        m = re.search(r"(tcp|udp)([46]) ([0-9a-fA-F.:%a-z]+?)[:.](\d+)<->([0-9a-fA-F.:]+?)[:.](443)\b", l)
+        if m: out.append((m[1], m[4], m[5], m[6]))
+    return out
 def cut(rows):
-    rules = "\n".join("block return quick proto %s from any port %s to %s port %s" % r for r in rows)
-    open("/tmp/py/cut", "w").write(rules + "\n"); print("   rules", len(rows), sh("sudo pfctl -q -E -a com.apple/org.brisa.cut -f /tmp/py/cut; sudo pfctl -q -a com.apple/org.brisa.cut -sr | head -5"))
-flows = []
-for l in sh("sudo nettop -L 1 -n -x -J state 2>/dev/null").split("\n"):
-    m = re.search(r"(tcp|udp)[46] ([0-9a-fA-F.:]+)[:.](\d+)<->([0-9a-fA-F.:]+?)[:.](443)\b", l)
-    if m: flows.append((m[1], m[3], m[4], m[5]))
-print("flows", len(flows), flows[:6])
-cut(flows); time.sleep(1)
-for i in range(3): print("   after the cut", {n: fetch(x) for n, x in live.items()}, flush=True); time.sleep(2)
-print("   safari other site in a tab", visit(s, OTHER[0])["open"])
-show("cut safari", visit(s, SITES[0])); time.sleep(2); shot("e-safari-cached")
-print("       ", s.execute_script("return document.body.innerText.slice(0,300)").replace("\n", " "))
-sh("sudo pfctl -q -a com.apple/org.brisa.cut -F rules")
-for n in ("chrome", "edge", "firefox"):
-    x = live[n]; r = visit(x, SITES[0]); show("open " + n, r); time.sleep(3); x.maximize_window() if n != "edge" else None; time.sleep(1); shot("e-cached-" + n); print("       ", x.execute_script("return document.body.innerText.slice(0,300)").replace("\n", " "))
-    r = visit(x, "https://music.youtube.com/"); show("open " + n, r); time.sleep(1); shot("e-error-" + n); print("       ", " ".join(r["body"].split()))
-for x in live.values(): quit(x)
-put(base); off(); time.sleep(2)
-print("==== kill the network process of safari")
-s = start("safari"); visit(s, SITES[0]); print("   ", fetch(s)); supplemental(9); time.sleep(1); print("   ", fetch(s))
-print(sh("pgrep -fl com.apple.WebKit.Networking; pkill -f com.apple.WebKit.Networking; sleep 1; pgrep -fl com.apple.WebKit.Networking"))
-for i in range(3): print("   after", fetch(s), s.current_url); time.sleep(1)
-show("killed safari", visit(s, OTHER[0])); show("killed safari", visit(s, SITES[0])); time.sleep(2); shot("e-killed-safari"); show("killed safari", visit(s, SITES[3])); shot("e-error-safari")
-quit(s); off()
-print("==== answers with 403 in chrome and firefox")
-put({**base, "ProxyAutoConfigEnable": 1, "ProxyAutoConfigURLString": data(47200)}); time.sleep(2)
-for n in ("chrome", "firefox"):
-    x = start(n); show("403 " + n, visit(x, SITES[0])); time.sleep(1); shot("e-403-" + n); quit(x)
-put(base); print(sh("scutil --proxy"))
+    open("/tmp/py/cut", "w").write("".join("block return quick proto %s from any port %s to %s port %s\n" % r for r in rows))
+    print("   rules", len(rows), sh("sudo pfctl -q -E -a com.apple/org.brisa.cut -f /tmp/py/cut; sudo pfctl -q -a com.apple/org.brisa.cut -sr 2>/dev/null | head -4"))
+def heal(): sh("sudo pfctl -q -a com.apple/org.brisa.cut -F rules; sudo pfctl -q -a com.apple/org.brisa.cut -F states")
+which = sys.argv[2].split(",")
+def guarded(name, f):
+    print("==== " + name, flush=True); t = time.time()
+    try: f()
+    except Exception as e: print("FAILED", name, str(e)[:300])
+    finally: heal(); layers(False); print("     (%d s)" % (time.time() - t), flush=True)
+def long():
+    # Does scutil cut a long line?
+    for n in (1500, 5000, 20000):
+        v = "data:x," + "a" * n
+        print(sh("""printf 'get /NetworkServices/%s/Proxies\nd.add ProxyAutoConfigURLString %s\nset /NetworkServices/%s/Proxies\ncommit\napply\nquit\n' | sudo scutil --prefs; sudo /tmp/py/tool get %s | wc -c""" % (ID, v, ID, ID)))
+    put(base)
+    layers(True); print(sh("/tmp/py/tool url https://www.youtube.com./ https://YOUTUBE.com/ https://notyoutube.com/")); print(sh("scutil --prefs <<< $'get /NetworkServices/%s/Proxies\nd.show\nquit'; networksetup -getautoproxyurl Ethernet" % ID))
+def safari():
+    s = start("safari"); r = visit(s, SITES[0]); print("   before", r["open"], proto(s), fetch(s)); time.sleep(4)
+    print("   nettop", len(flows()), flows()[:12]); print("   lsof", sh("sudo lsof -nP -iTCP -sTCP:ESTABLISHED | grep -i webkit | awk '{print $1,$2,$9}' | head; ps -axo pid,ppid,user,comm | grep 'WebKit.Networking' | grep -v grep | cut -c1-60"))
+    layers(True)
+    for i in range(2): print("   layers", fetch(s), flush=True); time.sleep(2)
+    cut(flows()); time.sleep(1)
+    for i in range(3): print("   after the cut", fetch(s), flush=True); time.sleep(2)
+    show("other site", visit(s, OTHER[0])); show("cut safari", visit(s, SITES[0])); time.sleep(3); shot("f-safari-cached"); print("       ", body(s))
+    show("cut safari", visit(s, SITES[3])); time.sleep(1); shot("f-safari-error"); print("       ", body(s)); quit(s)
+def killed():
+    s = start("safari"); visit(s, SITES[0]); print("   ", fetch(s)); layers(True); print("   ", fetch(s))
+    print(sh("pgrep -fl com.apple.WebKit.Networking | cut -c1-40; pkill -f com.apple.WebKit.Networking; sleep 1; pgrep -fl com.apple.WebKit.Networking | cut -c1-40"))
+    for i in range(3): print("   after", fetch(s), s.current_url[:50]); time.sleep(1)
+    show("killed safari", visit(s, OTHER[0])); show("killed safari", visit(s, SITES[0])); time.sleep(2); print("       ", body(s)); shot("f-killed-safari"); quit(s)
+def chromium(n):
+    def f():
+        x = start(n); r = visit(x, SITES[0]); print("   before", r["open"], proto(x), fetch(x)); time.sleep(5); layers(True)
+        for i in range(2): print("   layers", fetch(x), flush=True); time.sleep(2)
+        show("open " + n, visit(x, SITES[0])); time.sleep(4); shot("f-cached-" + n); print("       ", body(x))
+        show("open " + n, visit(x, SITES[3])); time.sleep(1); shot("f-error-" + n); print("       ", body(x))
+        show("open " + n, visit(x, OTHER[0])); quit(x)
+    return f
+def fresh(n, port=9):
+    def f():
+        layers(True, port); x = start(n)
+        for u in (SITES[0], SITES[6], SITES[9], OTHER[0]): show("new " + n, visit(x, u)); 
+        visit(x, SITES[0]); time.sleep(1); shot("f-new-%s-%d" % (n, port)); print("       ", body(x)); quit(x)
+    return f
+if "long" in which: guarded("long lines and odd hosts", long)
+sh("open -a Safari; sleep 8; osascript -e 'quit app \"Safari\"'")
+if "safari" in which: guarded("safari open", safari)
+if "killed" in which: guarded("safari network process", killed)
+for n in ("firefox", "chrome", "edge"):
+    if n in which: guarded("open " + n, chromium(n))
+for n in ("safari", "chrome+doh", "firefox+doh"):
+    if "new" in which: guarded("new " + n, fresh(n))
+for n in ("chrome", "firefox", "safari"):
+    if "403" in which: guarded("403 " + n, fresh(n, 47200))
+print(sh("scutil --proxy; sudo pfctl -s info 2>/dev/null | head -2"))
 A
-cd "$GITHUB_WORKSPACE"; PYTHONPATH=/tmp/py PYTHONUNBUFFERED=1 /tmp/v/bin/python /tmp/py/e.py $ID
+cd "$GITHUB_WORKSPACE"; PYTHONPATH=/tmp/py PYTHONUNBUFFERED=1 /tmp/v/bin/python /tmp/py/e.py $ID $WHICH
 kill %1
