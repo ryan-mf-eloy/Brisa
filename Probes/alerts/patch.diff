@@ -1484,10 +1484,10 @@ index d22870a..627ed53 100644
      private nonisolated static func readsFolders() async -> Bool {
 diff --git a/BrisaCore/Sources/BrisaCore/AlertRules.swift b/BrisaCore/Sources/BrisaCore/AlertRules.swift
 new file mode 100644
-index 0000000..5fee403
+index 0000000..317ea05
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/AlertRules.swift
-@@ -0,0 +1,519 @@
+@@ -0,0 +1,521 @@
 +import Foundation
 +
 +/// A program at work, as an average since the look before.
@@ -1618,6 +1618,8 @@ index 0000000..5fee403
 +        public static let slow: TimeInterval = 1, quick: TimeInterval = 0.5
 +        public static let poorFor: TimeInterval = 3 * 60
 +        public static let tunnelFor: TimeInterval = 20
++        /// The same strain of the Mac again, as on a day of heavy work.
++        public static func strain(_ level: AlertLevel) -> TimeInterval { level == .urgent ? 2 * 3600 : 6 * 3600 }
 +    }
 +
 +    private enum State { case bad(AlertLevel), between, good }
@@ -1702,7 +1704,7 @@ index 0000000..5fee403
 +    ///   - pace: how fast the time counts.
 +    private mutating func follow(
 +        _ key: String, _ state: State, _ look: MacLook, wait: (AlertLevel) -> TimeInterval, calm: TimeInterval,
-+        rest: TimeInterval, whole: Bool = false, pace: Double = 1, _ out: inout [AlertChange],
++        rest: (AlertLevel) -> TimeInterval, whole: Bool = false, pace: Double = 1, _ out: inout [AlertChange],
 +        over: (TimeInterval) -> AlertFact? = { _ in nil }, say: (AlertLevel) -> AlertFact?
 +    ) {
 +        var episode = episodes[key] ?? Episode()
@@ -1726,7 +1728,7 @@ index 0000000..5fee403
 +            if episode.began != nil || whole { episode.bad += seconds * pace }
 +            if episode.began == nil { episode.began = look.date.addingTimeInterval(whole ? -seconds : 0) }
 +            guard episode.bad >= wait(level), episode.told.map({ level > $0 }) ?? true, !muted.contains(key),
-+                rested(key, level, look.date, rest), let fact = say(level)
++                rested(key, level, look.date, rest(level)), let fact = say(level)
 +            else { return }
 +            episode.told = level
 +            memory.told[key] = .init(date: look.date, level: level, open: true)
@@ -1753,7 +1755,7 @@ index 0000000..5fee403
 +        let known = top.map { muted.contains("program:" + $0.name) } ?? false
 +        let state: State = cpu < Limit.idle ? .good : cpu < Limit.busy || known ? .between : .bad(.warning)
 +        follow(
-+            "processor", state, look, wait: { _ in Limit.busyFor }, calm: 60, rest: 2 * 3600, whole: true,
++            "processor", state, look, wait: { _ in Limit.busyFor }, calm: 60, rest: Limit.strain, whole: true,
 +            pace: front ? 1 / Limit.front : 1, &out
 +        ) { _ in
 +            // Without the list there is no name yet. The next look brings it.
@@ -1813,7 +1815,7 @@ index 0000000..5fee403
 +        guard let pressure = look.pressure else { return }
 +        let state: State = pressure == .critical ? .bad(.urgent) : pressure == .warning ? .bad(.warning) : .good
 +        follow(
-+            "memory", state, look, wait: { $0 == .urgent ? 0 : Limit.pressureFor }, calm: 60, rest: 2 * 3600, &out
++            "memory", state, look, wait: { $0 == .urgent ? 0 : Limit.pressureFor }, calm: 60, rest: Limit.strain, &out
 +        ) { level in
 +            guard let programs = look.programs else { return nil }
 +            let first = Self.groups(programs, by: { Double($0.bytes) }).first
@@ -1833,7 +1835,7 @@ index 0000000..5fee403
 +        let low = Limit.low(total)
 +        let state: State =
 +            free < Limit.scarce(total) ? .bad(.urgent) : free < low ? .bad(.warning) : free > low / 4 * 5 ? .good : .between
-+        follow("space", state, look, wait: { _ in Limit.spaceFor }, calm: 60, rest: 3 * 86400, &out) { level in
++        follow("space", state, look, wait: { _ in Limit.spaceFor }, calm: 60, rest: { _ in 3 * 86400 }, &out) { level in
 +            level == .urgent
 +                ? AlertFact(
 +                    key: "space", kind: .space, level: level, title: "The disk is almost full",
@@ -1847,7 +1849,7 @@ index 0000000..5fee403
 +    private mutating func heat(_ look: MacLook, _ out: inout [AlertChange]) {
 +        guard let heat = look.heat else { return }
 +        let state: State = heat == .critical ? .bad(.urgent) : heat == .serious ? .bad(.warning) : .good
-+        follow("heat", state, look, wait: { $0 == .urgent ? 0 : Limit.hotFor }, calm: 120, rest: 2 * 3600, &out) { level in
++        follow("heat", state, look, wait: { $0 == .urgent ? 0 : Limit.hotFor }, calm: 120, rest: Limit.strain, &out) { level in
 +            level == .urgent
 +                ? AlertFact(
 +                    key: "heat", kind: .heat, level: level, title: "Your Mac is too hot",
@@ -1891,7 +1893,7 @@ index 0000000..5fee403
 +        let linked = link.linked
 +        let state: State = trouble != nil ? .bad(.warning) : online || !linked ? .good : .between
 +        follow(
-+            "internet", state, look, wait: { _ in Limit.offlineFor }, calm: linked ? 5 : 0, rest: 600, &out,
++            "internet", state, look, wait: { _ in Limit.offlineFor }, calm: linked ? 5 : 0, rest: { _ in 600 }, &out,
 +            over: { length in
 +                guard linked else { return nil }
 +                return AlertFact(
@@ -1903,7 +1905,7 @@ index 0000000..5fee403
 +        }
 +
 +        let shaky: State = falls.count >= Limit.drops ? .bad(.warning) : falls.isEmpty && online ? .good : .between
-+        follow("drops", shaky, look, wait: { _ in 0 }, calm: 60, rest: 6 * 3600, &out) { [falls] _ in
++        follow("drops", shaky, look, wait: { _ in 0 }, calm: 60, rest: { _ in 6 * 3600 }, &out) { [falls] _ in
 +            AlertFact(
 +                key: "drops", kind: .connection, level: .warning, title: "The connection keeps dropping",
 +                text: "It went away \(falls.count) times in 10 minutes. The router or the cable may need a look.")
@@ -1918,7 +1920,7 @@ index 0000000..5fee403
 +        let fine = (link.signal ?? 0) >= Limit.audible && (link.delay ?? 0) <= Limit.quick
 +        follow(
 +            "quality", faint || slow ? .bad(.warning) : fine ? .good : .between, look, wait: { _ in Limit.poorFor },
-+            calm: 120, rest: 12 * 3600, &out
++            calm: 120, rest: { _ in 12 * 3600 }, &out
 +        ) { _ in
 +            faint
 +                ? AlertFact(
@@ -2254,7 +2256,7 @@ index 0000000..872b923
 +}
 diff --git a/BrisaCore/Tests/BrisaCoreTests/AlertTests.swift b/BrisaCore/Tests/BrisaCoreTests/AlertTests.swift
 new file mode 100644
-index 0000000..44f5d53
+index 0000000..80e7645
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/AlertTests.swift
 @@ -0,0 +1,513 @@
@@ -2346,7 +2348,7 @@ index 0000000..44f5d53
 +            mac.run(300) { $0.cpu = 5; $0.programs = [] }
 +        }
 +        XCTAssertEqual(mac.titles.count, 1)
-+        mac.run(2 * 3600) { $0.cpu = 5; $0.programs = [] }
++        mac.run(6 * 3600) { $0.cpu = 5; $0.programs = [] }
 +        mac.run(400) { $0.cpu = 99; $0.programs = list }
 +        XCTAssertEqual(mac.titles.count, 2)
 +    }
@@ -3170,7 +3172,7 @@ index 783985c..8665e5d 100644
 +    func stop() { listener.cancel() }
 +}
 diff --git a/BrisaUITests/AlertsFlowTests.swift b/BrisaUITests/AlertsFlowTests.swift
-index d9c84e7..5ba8349 100644
+index d9c84e7..f2b6cff 100644
 --- a/BrisaUITests/AlertsFlowTests.swift
 +++ b/BrisaUITests/AlertsFlowTests.swift
 @@ -1,4 +1,157 @@
@@ -3326,9 +3328,9 @@ index d9c84e7..5ba8349 100644
 +        sleep(1)
 +        screen("b5-notification")
 +        news.click()
-+        XCTAssertTrue(again.staticTexts["Processes"].waitForExistence(timeout: 10), "The click opens the right place, with the window closed")
-+        sleep(1)
++        let place = again.staticTexts["Processes"].waitForExistence(timeout: 10)
 +        screen("b6-after-click")
++        XCTAssertTrue(place, "The click opens the right place, with the window closed")
 +        again.terminate()
 +    }
 +}
