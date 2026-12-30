@@ -70,6 +70,8 @@ enum MenuValue: String, CaseIterable, Identifiable {
         health.sensor = { [heat] in heat.reading?.typical(.battery) }
         health.alert = { [alerts] in alerts.raise($0, $1, $2, $3) }
         monitor.visible = false
+        sentinel.guardian = guardian
+        sentinel.raise = { [alerts] level, title, text in alerts.raise(.threat, level, title, text) }
     }
 
     /// The number in the menu bar is a setting, so it follows the settings.

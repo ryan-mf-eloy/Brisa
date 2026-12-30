@@ -35,6 +35,7 @@ enum Destination: String, CaseIterable, Identifiable {
     var everySensor = false
     var assistantPane = AssistantPane.chat
     var networkPane = NetworkPane.status
+    var securityPane = SecurityPane.protection
     /// The sheet with what Brisa may do on this Mac.
     var permissions = false
     var previous: [Destination] = []
@@ -299,6 +300,7 @@ private struct WorkFeedback: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onChange(of: guardian.busy) { _, busy in
+                guard !guardian.unattended else { return }
                 let end: Cue = guardian.stopped ? .stop : guardian.findings.isEmpty ? .scanDone : .notice
                 Soundboard.shared.play(busy ? .scanStart : end)
             }
