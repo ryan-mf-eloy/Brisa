@@ -86,7 +86,7 @@ Brisa is a native macOS app. It follows CPU, memory, temperature, battery, disks
 <br><b>Battery and disks</b><br>How much the battery still holds, its cycles, and the life left in each disk.
 </td>
 <td valign="top">
-<img src="docs/images/alerts.png" alt="List of alerts under the bell, each with its reason and the time">
+<img src="docs/images/alerts.png" alt="An alert that has just arrived beside the bell, over the overview">
 <br><b>Know what cannot wait</b><br>A program that never stops, heat, little space, no internet or a threat. Once, with the way to solve it.
 </td>
 </tr>

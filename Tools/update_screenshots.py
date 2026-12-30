@@ -30,7 +30,7 @@ PICTURES = {
     "sensors": "09-sensors-real",
     "processes": "05-processes-detail",
     "health": "97-health-good",
-    "alerts": "a1-alert-list",
+    "alerts": "a0-alert-toast",
     "network": "04-network",
     "speed": "78-speed-result",
     "block": "70-block",
