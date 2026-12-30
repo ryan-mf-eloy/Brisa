@@ -4942,7 +4942,7 @@ index d49f836..9f5b3fa 100644
 +    }
 +#endif
 diff --git a/Brisa/Services/Assistant.swift b/Brisa/Services/Assistant.swift
-index 14cdd12..deca81e 100644
+index 14cdd12..d5190c4 100644
 --- a/Brisa/Services/Assistant.swift
 +++ b/Brisa/Services/Assistant.swift
 @@ -27,6 +27,20 @@ enum Machine {
@@ -4992,7 +4992,7 @@ index 14cdd12..deca81e 100644
 +        let health = Health()
 +        // What the app leaves on this Mac is read again for each question, because this one stays open for as long as the
 +        // assistant. The alerts do not start here: this one may not warn anybody.
-+        @MainActor @Sendable func reader(_ guardian: Guardian? = nil) -> Reader {
++        let reader: @MainActor @Sendable (Guardian?) -> Reader = { guardian in
 +            Reader(
 +                monitor: monitor, heat: heat, network: network, guardian: guardian, speed: SpeedTest(), blocker: Blocker(),
 +                health: { health.summary }, alerts: { Alerts().notes })
@@ -5009,9 +5009,9 @@ index 14cdd12..deca81e 100644
              await MainActor.run {
 -                subjects.map { subject in "\(subject.rawValue)\n" + reader.lines(subject).map { "- " + $0 }.joined(separator: "\n") }
 -                    .joined(separator: "\n\n")
-+                let reader = reader(guardian)
++                let now = reader(guardian)
 +                return subjects.map { subject in
-+                    let lines = reader.lines(subject)
++                    let lines = now.lines(subject)
 +                    // Silence is not good news: it only means that there is nothing to read.
 +                    let none = subject == .alerts ? "No alert is kept from the last 7 days" : "No reading available now"
 +                    let said = lines.isEmpty ? [none] : lines
@@ -5025,7 +5025,7 @@ index 14cdd12..deca81e 100644
                      await fresh(processes: true)
                      return await MainActor.run {
 -                        reader.processes(byCPU: sort != "memory", limit: 15).joined(separator: "\n")
-+                        reader().processes(byCPU: sort != "memory", limit: 15).joined(separator: "\n")
++                        reader(nil).processes(byCPU: sort != "memory", limit: 15).joined(separator: "\n")
                      }
                  },
                  .init(
