@@ -1,5 +1,5 @@
 mkdir -p out/scripts; sw_vers -productVersion
-build || { grep -E 'error' -A6 out/build.log | head -60; return 1; }
+build || { grep -E 'error' -A6 out/build.log | grep -v "^--" | head -80; return 1; }
 tests BrisaTests/BlockTests BrisaTests/ServiceTests/testBlockerBlocksAndUnblocksInOneStep BrisaUITests/BlockFlowTests
 echo "=== the real block"
 BRISA_SCRIPTS="$PWD/out/scripts" swift test --package-path BrisaCore --filter 'testScriptsForTheSystem' 2>&1 | grep -E 'error|Executed' | tail -1

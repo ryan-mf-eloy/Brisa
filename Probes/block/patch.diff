@@ -2223,15 +2223,13 @@ index a129600..e93472c 100644
  
      func testConnectorKeepsTheRestOfTheFile() throws {
 diff --git a/BrisaTests/BlockTests.swift b/BrisaTests/BlockTests.swift
-index 20fbd28..cbc3bcf 100644
+index 20fbd28..8cb42dd 100644
 --- a/BrisaTests/BlockTests.swift
 +++ b/BrisaTests/BlockTests.swift
-@@ -1,4 +1,162 @@
+@@ -1,4 +1,160 @@
 +import BrisaCore
  import XCTest
  
-+@testable import Brisa
-+
 +/// What Brisa says about the list, and when it calls the person. The changes are made on copies of the files.
  @MainActor
 -final class BlockTests: XCTestCase {}
