@@ -130,6 +130,27 @@ final class BlockTests: XCTestCase {
         XCTAssertFalse(Blocker.reason("").isEmpty)
     }
 
+    /// What could not be taken out is told until it is, and one click tries again.
+    func testWhatStaysAfterUnblockingIsTold() async throws {
+        let blocker = Blocker(plan: plan, store: store)
+        _ = await blocker.block("example.com")
+        let whole = try String(contentsOfFile: home + "/hosts", encoding: .utf8)
+        try whole.replacingOccurrences(of: "# Brisa blocked sites, end\n", with: "").write(toFile: home + "/hosts", atomically: true, encoding: .utf8)
+        await blocker.unblock(["example.com"])
+        XCTAssertTrue(blocker.current.isEmpty)
+        XCTAssertEqual(blocker.problem, "The file of hosts was edited by hand.")
+        XCTAssertFalse(blocker.unfinished, "It has just been asked")
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -60)], ofItemAtPath: plan.folder + "/list")
+        await blocker.check()
+        XCTAssertTrue(blocker.unfinished)
+        try whole.write(toFile: home + "/hosts", atomically: true, encoding: .utf8)
+        await blocker.repair()
+        XCTAssertNil(blocker.problem)
+        XCTAssertFalse(blocker.unfinished)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home), ["hosts"])
+        XCTAssertEqual(try String(contentsOfFile: home + "/hosts", encoding: .utf8), "127.0.0.1 localhost\n")
+    }
+
     /// Only reads and tries. On a Mac where nothing is blocked, everything has to say that it is open.
     func testTheRealTestSeesAnOpenSite() async throws {
         let probe = BlockProbe()

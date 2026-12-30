@@ -84,6 +84,16 @@ public struct BlockPlan: Sendable {
         return sites + firewall.filter { $0.hasPrefix(start) }.map { String($0.dropFirst(start.count)) }
     }
 
+    /// The person took everything out and a part stayed, because macOS or another program did not let it go. The item of the
+    /// system tries again. Right after the change it is still working, so that is not yet a problem.
+    public func isUnfinished(at now: Date = Date()) -> Bool {
+        let path = folder + "/list"
+        guard let text = Self.text(path), !text.split(separator: "\n").contains(where: { $0.hasPrefix("site ") || $0.hasPrefix("address ") }),
+            let date = try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date
+        else { return false }
+        return now.timeIntervalSince(date) > 15
+    }
+
     /// The names of the list that are in the file of hosts now.
     public func named() -> Set<String> {
         let text = Self.text(hosts) ?? ""
@@ -167,7 +177,10 @@ public struct BlockPlan: Sendable {
     /// The item of the system. It runs when the Mac starts, when its networks change and when an entry is over.
     private func property(_ list: BlockList, calendar: Calendar) -> String {
         var extra = ""
-        if !list.ends.isEmpty {
+        if list.isEmpty {
+            // It is only there when a part could not be taken out, and leaves as soon as it can.
+            extra = "\n<key>StartInterval</key><integer>300</integer>"
+        } else if !list.ends.isEmpty {
             // On the next whole minute, so that it is never early.
             let moments = Set(list.ends.values.map { Date(timeIntervalSince1970: ($0.timeIntervalSince1970 / 60).rounded(.up) * 60) })
             let items = moments.sorted().map { moment -> String in
@@ -305,59 +318,114 @@ public struct BlockPlan: Sendable {
             [ ! -s "$W/set" ] || scutil < "$W/set" > /dev/null
         }
 
-        # The automatic file of each network. Who already has a proxy keeps it.
-        show() { printf 'get /NetworkServices/%s\nd.show\n' "$1" | scutil --prefs; }
+        # The automatic file of each network, in every location. Who already has a proxy keeps it. Networks of two locations
+        # may have the same name, so each one is found by its number.
+        show() { printf 'd.init\nget %s\nd.show\n' "$1" | scutil --prefs 2>&1; }
         key() { printf '%s\n' "$I" | sed -n "s/^  $1 : //p"; }
+        read_state() {
+            url=$(key ProxyAutoConfigURLString); on=$(key ProxyAutoConfigEnable)
+            case $I in *'No such key'*) had=0;; *) had=1;; esac
+            case $url in "$S"*) ours=1;; *) ours=;; esac
+        }
+        look() { p="/NetworkServices/$id/Proxies"; I=$(show "$p"); read_state; }
+        busy() { printf '%s\n' "$I" | grep -qE '^  (ProxyAutoConfig|ProxyAutoDiscovery|HTTP|HTTPS|SOCKS)Enable : 1$'; }
+        place() { I=$(show /); key CurrentSet; }
         networks() {
-            : > "$W/undo"; [ -e "$F/networks" ] || : > "$F/networks"
+            [ -e "$F/networks" ] || : > "$F/networks"
+            cp "$F/networks" "$W/known"
             V=$( { printf '// Brisa\nfunction FindProxyForURL(u,h){h="."+h.toLowerCase().replace(/[.]$/,"");var b="|'
                 sed 's/^/./' "$W/zones" | tr '\n' '|'
                 printf '";for(var i=0;i>=0;i=h.indexOf(".",i+1))if(b.indexOf("|"+h.substring(i)+"|")>=0)return"PROXY 127.0.0.1:9";return"DIRECT"}'
             } | base64 | tr -d '\n')
             V="data:application/x-ns-proxy-autoconfig;base64,$V"
             echo 'list /NetworkServices' | scutil --prefs | sed -n 's|.*/NetworkServices/\([0-9A-Za-z-]*\)$|\1|p' > "$W/services"
+            LONG=; SET=; MOVED=
+            if [ ${#V} -gt 2000 ]; then
+                # The lines of scutil are short. The other program writes any length, but only where the Mac is now, and by
+                # name. The other locations get theirs when the Mac goes there.
+                LONG=1; SET=$(place)
+                echo "list $SET/Network/Service" | scutil --prefs | sed -n 's|.*/Network/Service/\([0-9A-Za-z-]*\)$|\1|p' > "$W/here"
+                while read -r id; do look; echo "$id $had ${on:--} ${url:--}"; done < "$W/services" > "$W/seen"
+            fi
             while read -r id; do
-                I=$(show "$id"); name=$(key UserDefinedName)
-                I=$(show "$id/Proxies"); url=$(key ProxyAutoConfigURLString); on=$(key ProxyAutoConfigEnable)
-                known=$(grep "^$id " "$F/networks")
-                case $url in "$S"*) ours=1;; *) ours=;; esac
-                if [ ! -s "$W/zones" ]; then
-                    [ -z "$ours" ] || undo
-                    continue
+                n=0
+                # A change that macOS refuses says nothing. Only looking again tells.
+                while look; wants; do
+                    [ $n -lt 4 ] && { [ $n = 0 ] || [ $CODE != 7 ]; } || { refused; break; }
+                    [ $n = 0 ] || sleep 1
+                    $DO; n=$((n + 1))
+                done
+                # It did not work, or somebody chose another one in the meantime. There is nothing to give back.
+                if [ -z "$ours" ] && ! grep -q "^$id " "$W/known" && grep -q "^$id " "$F/networks"; then
+                    if [ -n "$LONG" ] && [ "$had" = 1 ] && grep -q "^$id 0 " "$F/networks"; then undo; fi
+                    remember ''
                 fi
-                if [ -n "$ours" ]; then
-                    # Somebody turned it off in System Settings. Only the person turns it on again.
-                    [ "$on" = 1 ] || [ "$MODE" = apply ] || continue
-                    [ "$url" = "$V" ] && [ "$on" = 1 ] || networksetup -setautoproxyurl "$name" "$V" > /dev/null 2>&1
-                    continue
-                fi
-                [ -z "$known" ] || [ "$MODE" = apply ] || continue
-                if printf '%s\n' "$I" | grep -qE '^  (ProxyAutoConfig|ProxyAutoDiscovery|HTTP|HTTPS|SOCKS)Enable : 1$'; then continue; fi
-                # What cannot be put back letter by letter is not touched.
-                case $url in *[!A-Za-z0-9._~:/?#@!\$\&\(\)*+,\;=%-]*) continue;; esac
-                [ ${#url} -lt 1500 ] || continue
-                case $I in *'<dictionary>'*) had=1;; *) had=0;; esac
-                # Written down first, so that nothing is lost if the Mac turns off in between.
-                remember "$had ${on:--} ${url:--}" || continue
-                networksetup -setautoproxyurl "$name" "$V" > /dev/null 2>&1
-                I=$(show "$id/Proxies"); url=$(key ProxyAutoConfigURLString)
-                case $url in "$S"*) ;; *) remember '';; esac
             done < "$W/services"
-            if [ -s "$W/undo" ]; then { cat "$W/undo"; echo commit; echo apply; } | scutil --prefs > /dev/null; fi
-            [ -s "$W/zones" ] || rm -f "$F/networks"
+            [ -s "$W/zones" ] || [ $CODE = 7 ] || rm -f "$F/networks"
+        }
+        refused() {
+            if [ "$DO" = undo ]; then fail 7 'macOS refused to give a network its settings back. Brisa tries again in a few minutes.'
+            else fail 7 'macOS refused a change in the settings of a network.'; fi
+        }
+        # What this network needs, if anything.
+        wants() {
+            DO=
+            if [ ! -s "$W/zones" ]; then [ -z "$ours" ] || DO=undo
+            elif [ -n "$ours" ]; then
+                # Somebody turned it off in System Settings. Only the person turns it on again.
+                if [ "$on" = 1 ]; then [ "$url" = "$V" ] || DO=put; elif [ "$MODE" = apply ]; then DO=put; fi
+            elif [ "$MODE" != apply ] && grep -q "^$id " "$W/known"; then :
+            elif busy; then :
+            else
+                # What cannot be put back letter by letter is not touched.
+                case $url in *[!A-Za-z0-9._~:/?#@!\$\&\(\)*+,\;=%-]*) ;; *) [ ${#url} -ge 1500 ] || DO=put;; esac
+            fi
+            if [ "$DO" = put ] && [ -n "$LONG" ]; then [ -z "$MOVED" ] && grep -qx "$id" "$W/here" || DO=; fi
+            [ -n "$DO" ]
+        }
+        put() {
+            # Written down first, so that nothing is lost if the Mac turns off in between.
+            [ -n "$ours" ] || remember "$had ${on:--} ${url:--}"
+            if [ -n "$LONG" ]; then named; return; fi
+            I=$( { echo d.init; echo "get $p"; echo d.show; echo 'd.add ProxyAutoConfigEnable # 1'
+                echo "d.add ProxyAutoConfigURLString $V"; echo "set $p"; echo commit; echo apply; } | scutil --prefs 2>&1)
+            # The same step says what was there at that very moment. Somebody may have changed it right before.
+            read_state
+            if [ -z "$ours" ]; then remember "$had ${on:--} ${url:--}"; if busy; then undo; fi; fi
+        }
+        named() {
+            I=$(show "/NetworkServices/$id"); name=$(key UserDefinedName)
+            [ "$(place)" = "$SET" ] || { MOVED=1; return; }
+            # Without this, the other program would also write settings of its own.
+            [ "$had" = 1 ] || printf 'd.init\nd.add ProxyAutoConfigEnable # 0\nset %s\ncommit\napply\n' "$p" | scutil --prefs > /dev/null 2>&1
+            networksetup -setautoproxyurl "$name" "$V" > /dev/null 2>&1
+            [ "$(place)" != "$SET" ] || return
+            # The Mac went to another location in that moment, and a network with the same name may have it instead.
+            MOVED=1; this=$id
+            while read -r id old; do
+                look
+                case "$old" in *"$S"*) continue;; esac
+                [ -n "$ours" ] && [ "$id" != "$this" ] || continue
+                remember "$old"; undo; remember ''
+            done < "$W/seen"
+            id=$this
         }
         remember() {
             { grep -v "^$id " "$F/networks"; [ -z "$1" ] || echo "$id $1"; } > "$W/taken"
             cp "$W/taken" "$F/new" && mv -f "$F/new" "$F/networks"
         }
+        # Takes out only what Brisa wrote, whatever else the person changed since.
         undo() {
-            set -- $known
-            p="/NetworkServices/$id/Proxies"
-            if [ "${2:-1}" = 0 ]; then echo "remove $p" >> "$W/undo"; return; fi
-            { echo "get $p"; echo 'd.remove ProxyAutoConfigEnable'; echo 'd.remove ProxyAutoConfigURLString'
-              [ "${3:--}" = - ] || echo "d.add ProxyAutoConfigEnable # $3"
-              [ "${4:--}" = - ] || echo "d.add ProxyAutoConfigURLString $4"
-              echo "set $p"; } >> "$W/undo"
+            set -- $(grep "^$id " "$F/networks")
+            others=$(printf '%s\n' "$I" | grep -E '^  [A-Za-z]' | grep -vE '^  ProxyAutoConfig(Enable|URLString) : ')
+            if [ "${2:-1}" = 0 ] && [ -z "$others" ]; then echo "remove $p"
+            else
+                echo d.init; echo "get $p"; echo 'd.remove ProxyAutoConfigEnable'; echo 'd.remove ProxyAutoConfigURLString'
+                [ "${3:--}" = - ] || echo "d.add ProxyAutoConfigEnable # $3"
+                [ "${4:--}" = - ] || echo "d.add ProxyAutoConfigURLString $4"
+                echo "set $p"
+            fi > "$W/undo"
+            { cat "$W/undo"; echo commit; echo apply; } | scutil --prefs > /dev/null 2>&1
         }
 
         # The connections Safari has open with the sites that were just closed, one by one. The others go on.
@@ -392,19 +460,18 @@ public struct BlockPlan: Sendable {
 
         if [ -n "$LIVE" ]; then networks; domains; fi
         names; firewall
-        if [ -z "$EMPTY" ]; then
-            [ "$MODE" != apply ] || [ ! -f "$F/item" ] || mv -f "$F/item" "$D"
-            if [ -n "$LIVE" ]; then
-                cut
-                if [ "$MODE" = apply ]; then
+        # While something is blocked, or could not be taken out, the item of the system stays to try again.
+        if [ -z "$EMPTY" ] || [ $CODE != 0 ]; then
+            [ -n "$EMPTY" ] || [ -z "$LIVE" ] || cut
+            if [ "$MODE" = apply ]; then
+                [ ! -f "$F/item" ] || mv -f "$F/item" "$D"
+                if [ -n "$LIVE" ]; then
                     launchctl bootout "system/$L" 2>/dev/null
                     i=0; until launchctl bootstrap system "$D" 2>/dev/null; do i=$((i + 1)); [ $i -gt 4 ] && break; sleep 1; done
                 fi
             fi
             exit $CODE
         fi
-        # Nothing is blocked. If a part could not be taken out, what is needed to try again stays.
-        [ $CODE = 0 ] || exit $CODE
         # Somebody asked for something new in the meantime. That one goes on from here.
         [ ! -f "$F/wanted" ] || exit 0
         if [ -n "$LIVE" ]; then
