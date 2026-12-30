@@ -85,6 +85,8 @@ What changed since `main` at `3981b11`, keeping the architecture, the identity a
 - The first time it opens, Brisa explains what each permission is for, with a button for each. It works without them, and reminds in the overview until the person says otherwise.
 - For Full Disk Access and App Management, a card stays beside System Settings with Brisa ready to be dragged into the list. A drawing shows the way, waits longer each time and stops with Reduce Motion.
 - After Brisa is built again, macOS keeps the old entry with its switch on, and it does nothing. Before the guide opens, Brisa takes that entry of its own out with `tccutil`, and nothing of other apps.
+- **A permission that was given is recognized.** Brisa asks macOS itself. Before, App Management could only be read with full access to the disk and went on asking without it, the three folders were forgotten each time Brisa opened, and a permission that waits for Brisa to open again looked like a refusal. The screen says each of these now, with a button to open again.
+- **One signature for all the builds** of a Mac, with `Tools/keep_permissions.sh`, keeps the permissions from one build to the next. Without it, the screen says when a permission belongs to the build before.
 
 ## Menu bar
 
@@ -105,6 +107,7 @@ The rules are in the [visual language](DESIGN_SYSTEM.md).
 
 - **The logo is the gauge.** Lines of wind curl with the use of the Mac, show work in progress and rest on empty screens.
 - **New type.** Outfit for titles and figures and Figtree for reading, with one job for each size.
+- **A larger sidebar.** The tabs share the height of the window, all of them in sight and without scrolling. The background stretches from one to the other, the screen arrives from the same side, and ⌥⌘↓ and ⌥⌘↑ go to the next one.
 - **Less text.** Choices are cards, advice and heat are meters, the confirmation shows the steps ahead and the network is drawn as a way from the Mac. Explanations wait in the information button.
 - **Motion with meaning.** Screens arrive in order, figures run to their value, checks are drawn, the folder chart unrolls and items leave as small leaves on the way to the Trash. Reduce Motion turns it off.
 - **Ten soft sounds**, made for Brisa by a script in the repository, follow the actions. They can be turned off in the app or in macOS.

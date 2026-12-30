@@ -12,7 +12,7 @@ struct PermissionSheet: ViewModifier {
                 await permissions.refresh()
                 let returning = UserDefaults.standard.bool(forKey: Guide.returning)
                 if returning { UserDefaults.standard.removeObject(forKey: Guide.returning) }
-                if permissions.first || returning {
+                if permissions.never || returning {
                     UserDefaults.standard.set(true, forKey: Permissions.seen)
                     router.permissions = true
                 }
@@ -59,10 +59,15 @@ struct PermissionsView: View {
                     permissions.notices, permissions.notices == .off ? "Open Settings" : "Allow", "notifications"
                 ) { Task { await permissions.askNotices() } }
             }.padding(8).card()
-            if permissions.disk != .on {
+            if permissions.disk == .old || permissions.apps == .old {
+                Note(
+                    Signature.passing
+                        ? "macOS ties a permission to the signature of the app, and each build of this copy has a new one. The list shows the old one turned on. To keep them, run Tools/keep_permissions.sh of the project once and build again."
+                        : "The list of macOS still shows the build before this one, turned on. The guide takes it out and puts this one in.",
+                    symbol: "signature", tint: Ink.gold
+                ).accessibilityIdentifier("permissions-note")
+            } else if !permissions.disk.given {
                 Note("A guide opens beside System Settings. Drag Brisa from it into the list.", symbol: "hand.draw", tint: Ink.gold)
-            } else if permissions.apps == .old {
-                Note("App Management was given to an older build of Brisa. Open it to give it to this one.", symbol: "hand.draw", tint: Ink.gold)
             }
             HStack(spacing: 10) {
                 if permissions.missing { Toggle("Do not remind me", isOn: $quiet).toggleStyle(MarkToggle()).font(Face.text(13)) }
@@ -79,15 +84,22 @@ struct PermissionsView: View {
         run: @escaping () -> Void
     ) -> some View {
         HStack(spacing: 14) {
-            TileIcon(symbol: symbol, size: 38).foregroundStyle(state == .on ? Ink.mint : Ink.muted)
+            TileIcon(symbol: symbol, size: 38).foregroundStyle(state?.given == true ? Ink.mint : Ink.muted)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(Face.text(14, .bold))
-                Text(reason).secondaryText(12).fixedSize(horizontal: false, vertical: true)
+                Text(state == .later ? "Allowed. It counts from the next time Brisa opens." : state == .old ? "Allowed for the build before this one. This one needs it too." : reason)
+                    .secondaryText(12).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
             if state == .on {
                 Label("Allowed", systemImage: "checkmark.circle.fill").font(Face.text(12, .medium)).foregroundStyle(Ink.mint)
                     .fixedSize()
+            } else if state == .later {
+                Button("Reopen Brisa") {
+                    // It comes back to this same place.
+                    UserDefaults.standard.set(true, forKey: Guide.returning)
+                    guide.reopen()
+                }.buttonStyle(ActionStyle(primary: true)).accessibilityIdentifier("reopen-" + id)
             } else {
                 Button(action, action: run).buttonStyle(ActionStyle(primary: id == "disk")).disabled(permissions.asking || id == "notifications" && permissions.askingNotices)
                     .accessibilityIdentifier("allow-" + id)

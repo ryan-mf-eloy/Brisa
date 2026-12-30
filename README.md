@@ -178,6 +178,20 @@ If `xcodebuild` is not found, choose the full Xcode in **Xcode → Settings → 
 
 </details>
 
+### Keep the permissions between builds
+
+macOS ties each permission to the signature of the app. Built this way, Brisa has a new signature each time, so the permission given to the build before does not count for the next one, although System Settings goes on showing it turned on. Run this once on your Mac, in the project folder:
+
+```bash
+Tools/keep_permissions.sh
+```
+
+It makes a certificate only for this Mac, in your login keychain, and every build is signed with it from then on. Build again and give the permissions one last time. If macOS asks whether `codesign` may use the key, type your password and choose **Always Allow**. To take it back:
+
+```bash
+Tools/keep_permissions.sh --undo
+```
+
 ## How to use
 
 ### Clean up
@@ -379,7 +393,7 @@ For Full Disk Access and App Management, Brisa goes with you into System Setting
 2. Drag Brisa from the card into the list. macOS asks for your password.
 3. Press **Quit & Reopen**. Brisa comes back and shows what is allowed.
 
-Your password is asked by macOS itself, only for these lists, to block a site or to remove an app of the administrator. If you build Brisa again from the source, give the permissions once more in the same way. Brisa takes its old entry out of the list first.
+Your password is asked by macOS itself, only for these lists, to block a site or to remove an app of the administrator. The screen says when a permission counts only after Brisa opens again, and when it belongs to a build before this one. In that case the guide takes the old entry out of the list first. To give them only once, [keep the permissions between builds](#keep-the-permissions-between-builds).
 
 The app uses the Hardened Runtime and runs outside the App Sandbox, because it reads processes and the folders you choose. The list of files lives in a temporary database, discarded when the app closes.
 

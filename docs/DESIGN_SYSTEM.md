@@ -46,8 +46,8 @@ Outfit is round like the logo, and only appears where the eye should land first.
 
 | Element | Measure |
 |---|---|
-| First and smallest window | 1200 × 800 and 960 × 640 pt, without a visible title bar |
-| Sidebar | 92 pt, without a divider |
+| First and smallest window | 1200 × 800 and 980 × 640 pt, without a visible title bar |
+| Sidebar | 112 pt, without a divider. The nine tabs share its height, from 46 to 76 pt each, and never scroll. The symbol grows from 16 to 22 pt and the name from 11 to 13 pt |
 | Margin of the content | 32 pt |
 | Panel | Radius 20, filled, without an outline |
 | Buttons, search and menus | Capsule of 34 pt |
@@ -104,6 +104,7 @@ Movement has a meaning, is short and stops with Reduce Motion.
 | Items are moved | The lines fill and the leaves end in the Trash. The screen stays for at least a second, so that a small batch can be seen |
 | A cleanup ends | The ring closes, the check is drawn and the rows arrive |
 | Readings are refreshed | One gust runs along the gauge |
+| Another tab is chosen | Its background stretches on the way and closes when it arrives. The screen comes from the side of the new tab: from below going down, from above going up |
 | An alert arrives | The bell moves twice and the card slides in beside it |
 | Something is checked as it arrives | A gust runs around the shield |
 | There is a network route | The wind runs from the Mac to the network |

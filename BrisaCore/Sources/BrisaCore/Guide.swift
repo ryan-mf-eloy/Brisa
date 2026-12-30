@@ -37,6 +37,37 @@ public struct GuidePlace: Equatable, Sendable {
     }
 }
 
+/// Whether a permission counts for this copy of Brisa, from what macOS answers and from what this copy already does.
+public enum Grant: Sendable, Equatable {
+    case on, off, ask
+    /// Allowed while Brisa was open. macOS gives it from the next time it opens.
+    case later
+    /// Allowed, but for another build of Brisa. macOS keeps the signature together with the answer, and the list goes on
+    /// showing it turned on.
+    case old
+
+    public enum Answer: Sendable { case given, refused, unknown }
+
+    /// - `answer`: of macOS now, and nil when it does not say.
+    /// - `first`: the same, when this copy opened.
+    /// - `works`: what the permission allows was tried, when that asks nothing.
+    /// - `last`: the signature of the last build that had it, and `mine`, the one of this copy.
+    public static func read(answer: Answer?, first: Answer?, works: Bool? = nil, last: Data? = nil, mine: Data? = nil) -> Grant? {
+        if works == true { return .on }
+        // Once allowed from the beginning, macOS knows better than a file that did not open.
+        if answer == .given { return first == .given ? .on : .later }
+        if let last, let mine, last != mine { return .old }
+        switch answer {
+        case .refused: return .off
+        case .unknown: return .ask
+        default: return works == false ? .off : nil
+        }
+    }
+
+    /// Whether macOS already said yes to this copy, even if it has to open again.
+    public var given: Bool { self == .on || self == .later }
+}
+
 /// What the register of permissions of macOS says about one app. It opens only for apps with full access to the disk.
 public enum Register {
     public struct Entry: Equatable, Sendable {

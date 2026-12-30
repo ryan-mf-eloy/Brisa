@@ -29,14 +29,25 @@ struct MotionSetting: ViewModifier {
     func body(content: Content) -> some View { content.environment(\.still, reduced && !forced) }
 }
 
+private struct ArrivalKey: EnvironmentKey { static let defaultValue = 1.0 }
+
+extension EnvironmentValues {
+    /// 1 when a screen comes from below, and -1 from above. Its parts come from the same side.
+    var arrival: Double {
+        get { self[ArrivalKey.self] }
+        set { self[ArrivalKey.self] = newValue }
+    }
+}
+
 private struct Entrance: ViewModifier {
     let index: Int
     @Environment(\.still) private var still
+    @Environment(\.arrival) private var arrival
     @State private var shown = false
     /// Rows far down a list are already there when the person scrolls to them.
     private var settled: Bool { shown || still || index > 12 }
     func body(content: Content) -> some View {
-        content.opacity(settled ? 1 : 0).offset(y: settled ? 0 : 14)
+        content.opacity(settled ? 1 : 0).offset(y: settled ? 0 : 14 * arrival)
             .onAppear {
                 guard !settled else { return }
                 withAnimation(Motion.flow.delay(Double(index) * 0.035)) { shown = true }

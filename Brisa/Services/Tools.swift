@@ -196,13 +196,61 @@ enum Administrator {
     }
 }
 
+/// Asks macOS what it would answer to this copy of Brisa. Nothing opens and nothing is read. Apple does not document this
+/// function, so without it the answer is nil and the other ways go on.
+enum Consent {
+    static let disk = "kTCCServiceSystemPolicyAllFiles"
+    static let apps = "kTCCServiceSystemPolicyAppBundles"
+    static let folders = ["Downloads", "Documents", "Desktop"].map { "kTCCServiceSystemPolicy\($0)Folder" }
+
+    private typealias Ask = @convention(c) @Sendable (CFString, CFDictionary?) -> Int32
+    private static let ask: Ask? = {
+        guard let framework = dlopen("/System/Library/PrivateFrameworks/TCC.framework/TCC", RTLD_LAZY),
+            let function = dlsym(framework, "TCCAccessPreflight")
+        else { return nil }
+        return unsafeBitCast(function, to: Ask.self)
+    }()
+
+    static func answer(_ service: String) -> Grant.Answer? {
+        guard let ask else { return nil }
+        switch ask(service as CFString, nil) {
+        case 0: return .given
+        case 1: return .refused
+        default: return .unknown
+        }
+    }
+
+    /// One answer for several: given when all are, refused when one is.
+    static func answer(_ services: [String]) -> Grant.Answer? {
+        let all = services.compactMap { answer($0) }
+        guard all.count == services.count else { return nil }
+        return all.allSatisfy { $0 == .given } ? .given : all.contains(.refused) ? .refused : .unknown
+    }
+}
+
+/// How this copy of Brisa was signed.
+enum Signature {
+    /// What macOS keeps with a permission when the app has no identity. It changes in each build.
+    static let mine: Data? = facts()[kSecCodeInfoUnique as String] as? Data
+    /// Without an identity, the permissions last only until the next build.
+    static let passing = (facts()[kSecCodeInfoFlags as String] as? NSNumber).map { $0.uint32Value & 2 != 0 } ?? false
+
+    private static func facts() -> [String: Any] {
+        var code: SecCode?
+        var file: SecStaticCode?
+        var facts: CFDictionary?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code, SecCodeCopyStaticCode(code, [], &file) == errSecSuccess,
+            let file, SecCodeCopySigningInformation(file, [], &facts) == errSecSuccess
+        else { return [:] }
+        return facts as? [String: Any] ?? [:]
+    }
+}
+
 /// What Brisa may do on this Mac, as macOS tells it. Nothing here opens a question by itself.
 @MainActor @Observable final class Permissions {
-    enum State {
-        case on, off, ask
-        /// Allowed, but for another build of Brisa. macOS keeps the signature together with the answer.
-        case old
-    }
+    typealias State = Grant
+    /// The signature of the last build that had each permission.
+    private static let builds = "permissionsBuilds"
     static let seen = "permissionsSeen"
     /// The person knows and does not want to be reminded.
     static let quiet = "permissionsQuiet"
@@ -215,6 +263,8 @@ enum Administrator {
     private(set) var notices = State.ask
     private(set) var askingNotices = false
     private(set) var asking = false
+    /// What macOS answered when this copy opened.
+    @ObservationIgnored private var first: [String: Grant.Answer]?
     private let isolated: Bool
 
     init() {
@@ -226,25 +276,53 @@ enum Administrator {
     }
 
     /// The most useful one. Without it, macOS hides folders of other apps, the Trash and more.
-    var missing: Bool { disk != .on }
+    var missing: Bool { !disk.given }
 
     /// Shown by itself only the first time the app opens.
-    var first: Bool { !isolated && missing && !UserDefaults.standard.bool(forKey: Self.seen) }
+    var never: Bool { !isolated && missing && !UserDefaults.standard.bool(forKey: Self.seen) }
 
     func refresh() async {
-        let (disk, finder, apps) = await Task.detached(priority: .utility) {
-            (Self.readsEverything(), Self.finder(ask: false), Self.managesApps())
+        let (reads, finder, register, answers) = await Task.detached(priority: .utility) {
+            var answers = [String: Grant.Answer]()
+            for name in [Consent.disk, Consent.apps] { answers[name] = Consent.answer(name) }
+            return (Self.readsEverything(), Self.finder(ask: false), Self.managesApps(), answers)
         }.value
-        self.disk = disk ? .on : .off
-        self.apps = apps
+        let first = self.first ?? answers
+        self.first = first
+        disk = grant(Consent.disk, answers, first, works: reads) ?? .off
+        apps = answers[Consent.apps] == nil ? register : grant(Consent.apps, answers, first)
         self.finder = finder
-        if disk {
+        if disk == .on {
             folders = .on
+        } else if let answer = await Task.detached(priority: .utility, operation: { Consent.answer(Consent.folders) }).value {
+            // These count at once, also for the copy that is open.
+            folders = Grant.read(answer: answer, first: answer) ?? .ask
         } else if folders == .off {
             // Already decided once, so reading again asks nothing and shows a change made in System Settings.
             folders = await Self.readsFolders() ? .on : .off
         }
+        #if DEBUG
+            // For the pictures of what a test machine does not have.
+            switch ProcessInfo.processInfo.environment["BRISA_TEST_PERMISSIONS"] {
+            case "later": (disk, apps, folders) = (.later, .old, .ask)
+            case "old": (disk, apps, folders) = (.old, .old, .on)
+            default: break
+            }
+        #endif
         await refreshNotices()
+    }
+
+    /// Remembers which build had the permission, to tell a refusal from a build that macOS does not know yet.
+    private func grant(_ name: String, _ answers: [String: Grant.Answer], _ first: [String: Grant.Answer], works: Bool? = nil) -> State? {
+        var builds = UserDefaults.standard.dictionary(forKey: Self.builds) as? [String: Data] ?? [:]
+        let state = Grant.read(answer: answers[name], first: first[name], works: works, last: builds[name], mine: Signature.mine)
+        guard !isolated, let state, state != .old else { return state }
+        let new = state.given ? Signature.mine : nil
+        if builds[name] != new {
+            builds[name] = new
+            UserDefaults.standard.set(builds, forKey: Self.builds)
+        }
+        return state
     }
 
     /// While its question is open, macOS already answers "no", and that is not the answer of the person.
@@ -326,7 +404,9 @@ enum Administrator {
     func askFolders() async {
         if folders == .off { return PrivacyPane.files.open() }
         asking = true
-        folders = await Self.readsFolders() ? .on : .off
+        let reads = await Self.readsFolders()
+        let answer = await Task.detached(priority: .utility) { Consent.answer(Consent.folders) }.value
+        folders = reads ? .on : Grant.read(answer: answer, first: answer, works: false) ?? .off
         asking = false
     }
 }

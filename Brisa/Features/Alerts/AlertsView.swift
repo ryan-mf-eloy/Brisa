@@ -64,7 +64,7 @@ struct AlertBell: View {
     var body: some View {
         ZStack {
             Image(systemName: !alerts.on ? "bell.slash" : alerts.unread > 0 ? "bell.fill" : "bell")
-                .font(.system(size: 14)).foregroundStyle(alerts.unread > 0 ? Ink.text : Ink.muted.opacity(0.8)).steady()
+                .font(.system(size: 16)).foregroundStyle(alerts.unread > 0 ? Ink.text : Ink.muted.opacity(0.8)).steady()
                 .rotationEffect(.degrees(ring), anchor: .top)
                 .overlay(alignment: .topTrailing) { AlertCount(count: alerts.unread).offset(x: 9, y: -6) }
                 .animation(still ? nil : Motion.touch, value: alerts.unread)
@@ -73,7 +73,7 @@ struct AlertBell: View {
                 alerts.hide()
                 open.toggle()
             } label: {
-                Color.clear.frame(width: 44, height: 30).contentShape(Rectangle())
+                Color.clear.frame(width: 44, height: 34).contentShape(Rectangle())
             }
             .buttonStyle(.plain).help("Alerts").accessibilityLabel("Alerts").accessibilityValue(spoken)
             .accessibilityIdentifier("alerts")
