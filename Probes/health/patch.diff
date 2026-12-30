@@ -74,7 +74,7 @@ index 8dae050..87de760 100644
      }
  
 diff --git a/Brisa/Features/Health/HealthCards.swift b/Brisa/Features/Health/HealthCards.swift
-index e73a2a8..2f699e0 100644
+index e73a2a8..402e0d9 100644
 --- a/Brisa/Features/Health/HealthCards.swift
 +++ b/Brisa/Features/Health/HealthCards.swift
 @@ -1,2 +1,167 @@
@@ -157,12 +157,12 @@ index e73a2a8..2f699e0 100644
 +        }.lineLimit(1)
 +    }
 +
-+    /// Fifty dots, two percent each. The faint ones were still there when the record began.
++    /// One dot is two percent, or one in a wide card. The faint ones were still there when the record began.
 +    private func scale(_ life: Int) -> some View {
 +        let first = log.life(drive.key)?.first
 +        return VStack(alignment: .leading, spacing: 7) {
 +            DotScale(
-+                value: Double(life) / 100, peak: first.map { Double($0.value) / 100 }, count: 50,
++                value: Double(life) / 100, peak: first.map { Double($0.value) / 100 }, count: wide ? 100 : 50,
 +                color: life <= 100 - Drive.late ? Ink.gold : Ink.mint)
 +            if let first, first.value != life {
 +                Text("\(first.value)% in " + When.month(first.date)).secondaryText(11).monospacedDigit()
@@ -246,10 +246,10 @@ index e73a2a8..2f699e0 100644
 +    }
 +}
 diff --git a/Brisa/Features/Health/HealthView.swift b/Brisa/Features/Health/HealthView.swift
-index 3ddd4d3..c78b481 100644
+index 3ddd4d3..8d0175d 100644
 --- a/Brisa/Features/Health/HealthView.swift
 +++ b/Brisa/Features/Health/HealthView.swift
-@@ -1,13 +1,263 @@
+@@ -1,13 +1,264 @@
 +import AppKit
  import BrisaCore
  import SwiftUI
@@ -320,7 +320,7 @@ index 3ddd4d3..c78b481 100644
 +            WindRest(symbol: "powerplug", tint: Ink.muted).frame(width: 170, height: 84)
 +            VStack(alignment: .leading, spacing: 5) {
 +                Text("No battery").font(Face.display(21))
-+                Text("This Mac works from the power outlet.").secondaryText(14)
++                Text("This Mac runs on wall power.").secondaryText(14)
 +            }.accessibilityElement(children: .combine).accessibilityIdentifier("no-battery")
 +        }.entrance(1)
 +    }
@@ -383,7 +383,8 @@ index 3ddd4d3..c78b481 100644
 +                }.padding(.leading, 2)
 +                condition.padding(.top, large ? 14 : 8)
 +                if let step = battery.judgement.step {
-+                    Text(battery.judgement.reason + " " + step).secondaryText(13).lineLimit(3)
++                    // The condition above already says that it needs service.
++                    Text(battery.condition == .service ? step : battery.judgement.reason + " " + step).secondaryText(13).lineLimit(3)
 +                        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 520, alignment: .leading)
 +                        .padding(.top, 2).accessibilityIdentifier("battery-advice")
 +                }
@@ -519,7 +520,7 @@ index 3ddd4d3..c78b481 100644
      }
  }
 diff --git a/Brisa/Services/Health.swift b/Brisa/Services/Health.swift
-index 67e4ca8..2059c00 100644
+index 67e4ca8..c203ab6 100644
 --- a/Brisa/Services/Health.swift
 +++ b/Brisa/Services/Health.swift
 @@ -1,12 +1,400 @@
@@ -844,7 +845,7 @@ index 67e4ca8..2059c00 100644
 +            let worn = name == "worn"
 +            let battery = name == "desktop" ? nil : battery(worn)
 +            let drives = worn ? [Self.inside(12), Self.fast, Self.silent, Self.failing] : [Self.inside(3)]
-+            return HealthReading(date: Date(), battery: battery, drives: drives, sample: true, log: whole ? past(battery, drives) : nil)
++            return HealthReading(date: Date(), battery: battery, drives: drives, sample: true, log: whole && name != "fresh" ? past(battery, drives) : nil)
 +        }
 +
 +        private func battery(_ worn: Bool) -> Battery {
@@ -929,7 +930,7 @@ index 67e4ca8..2059c00 100644
 +#endif
 diff --git a/BrisaCore/Sources/BrisaCore/Health.swift b/BrisaCore/Sources/BrisaCore/Health.swift
 new file mode 100644
-index 0000000..4bd4ed8
+index 0000000..917fda3
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/Health.swift
 @@ -0,0 +1,492 @@
@@ -1304,7 +1305,7 @@ index 0000000..4bd4ed8
 +    public var judgement: Judgement {
 +        let found = [failure, reserve, wear, damage].compactMap { $0 }
 +        if let worst = found.compactMap(\.verdict).max(), let first = found.first(where: { $0.verdict == worst }) { return first }
-+        if smart == .verified { return Judgement(.good, "The disk says that it is well.") }
++        if smart == .verified { return Judgement(.good, "The disk reports no problem.") }
 +        if used != nil { return Judgement(.good, "Nothing wrong in what the disk reports.") }
 +        return Judgement(
 +            nil, bus == "USB" ? "Most USB disks do not pass their health to macOS." : "This disk does not report its health to macOS.",
@@ -1427,7 +1428,7 @@ index 0000000..4bd4ed8
 +}
 diff --git a/BrisaCore/Tests/BrisaCoreTests/HealthTests.swift b/BrisaCore/Tests/BrisaCoreTests/HealthTests.swift
 new file mode 100644
-index 0000000..7968255
+index 0000000..6b80749
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/HealthTests.swift
 @@ -0,0 +1,410 @@
@@ -1702,7 +1703,7 @@ index 0000000..7968255
 +        XCTAssertEqual(drive.cuts, 17)
 +        XCTAssertEqual(drive.errors, 0)
 +        XCTAssertEqual(try XCTUnwrap(drive.celsius), 28.85, accuracy: 0.001)
-+        XCTAssertEqual(drive.judgement, Judgement(.good, "The disk says that it is well."))
++        XCTAssertEqual(drive.judgement, Judgement(.good, "The disk reports no problem."))
 +    }
 +
 +    /// The two machines of the validation, exactly as they answer.
@@ -1842,7 +1843,7 @@ index 0000000..7968255
 +    }
 +}
 diff --git a/BrisaTests/HealthTests.swift b/BrisaTests/HealthTests.swift
-index 06b872a..ac98262 100644
+index 06b872a..943028e 100644
 --- a/BrisaTests/HealthTests.swift
 +++ b/BrisaTests/HealthTests.swift
 @@ -1,4 +1,113 @@
@@ -1929,7 +1930,7 @@ index 06b872a..ac98262 100644
 +        XCTAssertEqual(
 +            health.summary[0],
 +            "Battery: 91% of its capacity when new, 287 of 1000 cycles, condition normal, 76% charged, charging, 31\u{00A0}°C")
-+        XCTAssertTrue(health.summary[1].hasPrefix("Disk FAST SSD: SSD, 2 TB, Thunderbolt, The disk says that it is well"), health.summary[1])
++        XCTAssertTrue(health.summary[1].hasPrefix("Disk FAST SSD: SSD, 2 TB, Thunderbolt, The disk reports no problem"), health.summary[1])
 +        XCTAssertFalse(health.summary.joined().contains("Family"), "The name of a volume may be the name of a person")
 +    }
 +}
@@ -1981,10 +1982,10 @@ index d0c70ce..c74fa6f 100644
          app.launch()
          XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 15))
 diff --git a/BrisaUITests/HealthFlowTests.swift b/BrisaUITests/HealthFlowTests.swift
-index eea801f..ddd029a 100644
+index eea801f..10c3b63 100644
 --- a/BrisaUITests/HealthFlowTests.swift
 +++ b/BrisaUITests/HealthFlowTests.swift
-@@ -1,4 +1,94 @@
+@@ -1,4 +1,108 @@
  import XCTest
  
  @MainActor
@@ -2047,6 +2048,20 @@ index eea801f..ddd029a 100644
 +        XCTAssertFalse(any(app, "capacity-history").exists)
 +        sleep(1)
 +        capture(app, "89-health-desktop")
++        app.terminate()
++    }
++
++    /// The first day: there is no past to show yet, and the page fits in the smallest window.
++    func testTheFirstDayOfALaptop() throws {
++        let app = launch(try temporaryHome(), health: "fresh")
++        open(app)
++        XCTAssertTrue(any(app, "battery-capacity").waitForExistence(timeout: 10))
++        XCTAssertFalse(any(app, "capacity-history").exists)
++        sleep(1)
++        capture(app, "87-health-first-day")
++        shrink(app)
++        capture(app, "88-health-first-day-small")
++        XCTAssertTrue(app.buttons["Power cuts"].firstMatch.isHittable)
 +        app.terminate()
 +    }
 +
