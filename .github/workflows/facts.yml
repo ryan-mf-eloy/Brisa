@@ -1,5 +1,5 @@
 name: Facts
-# Temporary. The complete path of the guide on two versions of macOS, with both ways to reopen, one app at the end.
+# Temporary. The complete path of the guide on two versions of macOS, with both ways to reopen, one app at the end, quickly.
 on:
   push:
     branches: [claude/friendly-hawking-en6a9e]
@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        machine: [macos-15-intel, macos-26]
+        machine: [macos-15-intel]
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 25
     steps:
@@ -21,14 +21,13 @@ jobs:
           sudo sysadminctl -addUser brisatest -password brisa-test -admin 2>&1 | tail -1
           cat > stage.sh <<'END'
           mkdir -p look/$1
-          screencapture -x -v -V 50 look/$1/screen.mov &
+          ( for i in $(seq 1 120); do if [ "$(pgrep -x Brisa | wc -l)" -ge 2 ]; then sudo sample $(pgrep -ox Brisa) 3 -file look/$1/old.txt; break; fi; sleep 1; done ) > /dev/null 2>&1 &
           TEST_RUNNER_BRISA_ADMIN=brisatest:brisa-test xcodebuild -project Brisa.xcodeproj -scheme Brisa -destination 'platform=macOS' -derivedDataPath DerivedData \
             -resultBundlePath $1.xcresult -only-testing:BrisaUITests/CleanupFlowTests/$2 test-without-building > look/$1/test.log 2>&1
           grep -E "error: -|Test Case|Executed" look/$1/test.log | head -20
           xcrun xcresulttool export attachments --path $1.xcresult --output-path look/$1/screenshots
           for DB in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do sudo sqlite3 "$DB" "select service, client, auth_value, hex(csreq) from access where client like '%risa%'"; done
           END
-      - { if: always(), timeout-minutes: 5, run: bash stage.sh beside testGuideStaysBesideSystemSettings }
       - { if: always(), timeout-minutes: 5, run: bash stage.sh added testTheListOfMacOSTakesTheApp }
       - if: always()
         timeout-minutes: 5

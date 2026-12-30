@@ -115,27 +115,24 @@ import SwiftUI
         if let window = AppDelegate.window, window.isVisible || window.isMiniaturized { window.makeKeyAndOrderFront(nil) }
     }
 
-    /// macOS gives these permissions to the app from the next time it opens.
+    /// macOS gives these permissions to the app from the next time it opens. A small script waits for this copy to end and
+    /// opens Brisa again, so that there are never two of them.
     func reopen() {
-        let options = NSWorkspace.OpenConfiguration()
-        options.createsNewApplicationInstance = true
-        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: options) { app, _ in
-            guard app != nil else { return }
-            Task { @MainActor in await Self.quit() }
-        }
-    }
-
-    /// An app with a sheet open refuses to quit, and then there would be two of them.
-    private static func quit() async {
-        Engine.shared.guide.end()
+        let script = "n=0; while kill -0 \"$1\" 2>/dev/null && [ $n -lt 100 ]; do sleep 0.1; n=$((n+1)); done; exec /usr/bin/open \"$2\""
+        let after = Process()
+        after.executableURL = URL(fileURLWithPath: "/bin/sh")
+        after.arguments = ["-c", script, "sh", String(getpid()), Bundle.main.bundlePath]
+        guard (try? after.run()) != nil else { return }
+        end()
+        // An app with a sheet open refuses to quit.
         for window in NSApp.windows {
             if let sheet = window.attachedSheet { window.endSheet(sheet) }
         }
-        // Not inside this task, which would hold the end of the app.
-        DispatchQueue.main.async { NSApp.terminate(nil) }
-        try? await Task.sleep(for: .seconds(2))
         Engine.shared.guardian.leave()
-        exit(0)
+        UserDefaults.standard.synchronize()
+        // Whatever still holds the app does not keep the person waiting.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) { _exit(0) }
+        NSApp.terminate(nil)
     }
 
     // MARK: Following the window

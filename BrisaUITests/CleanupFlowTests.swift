@@ -483,7 +483,7 @@ final class CleanupFlowTests: XCTestCase {
             spot(app.buttons["guide-reopen"], in: settings).click()
         }
         // Brisa closes with its sheet open, comes back by itself and shows the sheet again.
-        XCTAssertTrue(app.wait(for: .notRunning, timeout: 15) || app.state == .runningForeground)
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 15))
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
         let done = app.buttons["permissions-done"]
         XCTAssertTrue(done.waitForExistence(timeout: 15))
