@@ -158,6 +158,7 @@ private struct Shell: View {
     @Environment(HeatMonitor.self) private var heat
     @Environment(Guardian.self) private var guardian
     @Environment(\.still) private var still
+    @Environment(\.openWindow) private var openWindow
     @State private var settings = false
 
     /// Screens that need to know what is running.
@@ -181,7 +182,9 @@ private struct Shell: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .entrance().id(router.current)
         }
-        .background(Ink.background).foregroundStyle(Ink.text).tint(Ink.pink)
+        .background(Ink.background)
+        .overlay(alignment: .bottomLeading) { AlertToast().padding(.leading, 86).padding(.bottom, 16) }
+        .foregroundStyle(Ink.text).tint(Ink.pink)
         .modifier(Feedback()).modifier(WorkFeedback())
         .modifier(PermissionSheet())
         .task(id: monitor.visible && listsProcesses) {
@@ -199,6 +202,7 @@ private struct Shell: View {
             AppDelegate.dock(false)
         }
         .onAppear {
+            Engine.shared.openMain = { [openWindow] in openWindow(id: "main") }
             Engine.shared.window = true
             AppDelegate.dock(true)
         }
@@ -289,7 +293,10 @@ private struct Feedback: ViewModifier {
                 if library.canReview { board.tap(new > old ? .mark : .unmark) }
             }
             .onChange(of: heat.reading?.state) { old, new in
-                if let new, new >= .serious, new > (old ?? .nominal) { board.play(.notice) }
+                // With alerts on, the alert has the sound.
+                if let new, new >= .serious, new > (old ?? .nominal), !Engine.shared.alerts.hears(.performance) {
+                    board.play(.notice)
+                }
             }
     }
 }

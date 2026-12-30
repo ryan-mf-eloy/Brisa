@@ -54,6 +54,10 @@ struct PermissionsView: View {
                     "app.dashed", "App Management", "macOS asks the first time Brisa moves an app to the Trash.",
                     permissions.apps, "Open Settings", "apps"
                 ) { guide.start(.apps) }
+                row(
+                    "bell", "Notifications", permissions.askingNotices ? "Answer at the top of the screen." : "Tells you what cannot wait, also with the window closed.",
+                    permissions.notices, permissions.notices == .off ? "Open Settings" : "Allow", "notifications"
+                ) { Task { await permissions.askNotices() } }
             }.padding(8).card()
             if permissions.disk != .on {
                 Note("A guide opens beside System Settings. Drag Brisa from it into the list.", symbol: "hand.draw", tint: Ink.gold)
@@ -85,7 +89,7 @@ struct PermissionsView: View {
                 Label("Allowed", systemImage: "checkmark.circle.fill").font(Face.text(12, .medium)).foregroundStyle(Ink.mint)
                     .fixedSize()
             } else {
-                Button(action, action: run).buttonStyle(ActionStyle(primary: id == "disk")).disabled(permissions.asking)
+                Button(action, action: run).buttonStyle(ActionStyle(primary: id == "disk")).disabled(permissions.asking || id == "notifications" && permissions.askingNotices)
                     .accessibilityIdentifier("allow-" + id)
             }
         }.padding(.horizontal, 12).frame(minHeight: 64).rowSurface().accessibilityElement(children: .contain)
