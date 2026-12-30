@@ -38,7 +38,7 @@ index 74eee08..e40a526 100644
  
      /// The number in the menu bar is a setting, so it follows the settings.
 diff --git a/Brisa/DesignSystem/Controls.swift b/Brisa/DesignSystem/Controls.swift
-index edf9e63..7432d19 100644
+index edf9e63..10c8206 100644
 --- a/Brisa/DesignSystem/Controls.swift
 +++ b/Brisa/DesignSystem/Controls.swift
 @@ -16,6 +16,14 @@ struct PageHeader<Actions: View>: View {
@@ -50,26 +50,27 @@ index edf9e63..7432d19 100644
 +    /// The field was entered, by a click or by the keyboard.
 +    var enter: () -> Void = {}
 +    /// Down or return goes on to the results.
-+    var next: () -> Void = {}
-+    /// Escape, or the button at the end when there is nothing to erase.
-+    var leave: () -> Void = {}
++    var next: (() -> Void)?
++    /// Escape.
++    var leave: (() -> Void)?
      @Environment(Router.self) private var router
      @FocusState private var searching: Bool
      var body: some View {
-@@ -24,6 +32,12 @@ struct SearchField: View {
+@@ -24,6 +32,13 @@ struct SearchField: View {
              Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.muted)
              TextField("", text: $router.search, prompt: Text(verbatim: "")).textFieldStyle(.plain)
                  .font(Face.text(13)).focused($searching).accessibilityLabel(placeholder)
 +                .accessibilityIdentifier("search-field")
-+                .onSubmit(next).onExitCommand(perform: leave)
++                .onSubmit { next?() }.onExitCommand(perform: leave)
 +                .onKeyPress(.downArrow) {
++                    guard let next else { return .ignored }
 +                    next()
 +                    return .handled
 +                }
                  .background(alignment: .leading) {
                      // The system draws its own placeholder too dark for this background.
                      if router.search.isEmpty {
-@@ -38,11 +52,12 @@ struct SearchField: View {
+@@ -38,11 +53,12 @@ struct SearchField: View {
                  }.buttonStyle(.plain).accessibilityLabel("Clear search")
              }
          }
@@ -165,7 +166,7 @@ index dbc252f..6f3eb0c 100644
  struct MoveProgress: View {
      @Environment(LibraryModel.self) private var model
 diff --git a/Brisa/Features/Cleanup/CleanupView.swift b/Brisa/Features/Cleanup/CleanupView.swift
-index f223aa3..a2543a0 100644
+index f223aa3..0003398 100644
 --- a/Brisa/Features/Cleanup/CleanupView.swift
 +++ b/Brisa/Features/Cleanup/CleanupView.swift
 @@ -2,13 +2,19 @@ import BrisaCore
@@ -270,7 +271,7 @@ index f223aa3..a2543a0 100644
      private var places: String {
          if model.deep { return "In the whole internal disk" }
          let names = model.chosen.sorted().map { ($0 as NSString).lastPathComponent }
-@@ -229,33 +242,58 @@ struct CleanupView: View {
+@@ -229,33 +242,62 @@ struct CleanupView: View {
  
      // MARK: Toolbar and advice
  
@@ -283,7 +284,11 @@ index f223aa3..a2543a0 100644
 -                Button("Clear filters") { clear() }.buttonStyle(ActionStyle(quiet: true))
 -                    .accessibilityIdentifier("clear-filters")
 +            SearchField(
-+                placeholder: "Search apps, files and folders", limit: .infinity, enter: { seeking = true },
++                placeholder: "Search apps, files and folders", limit: .infinity,
++                enter: {
++                    seeking = true
++                    seeker.prepare()
++                },
 +                next: { entering += 1 }, leave: leave)
 +            if seeking {
 +                Button("Done") { finish() }.buttonStyle(ActionStyle(quiet: true)).accessibilityIdentifier("end-search")
@@ -345,7 +350,7 @@ index f223aa3..a2543a0 100644
      private var advice: some View {
          let tiers = tiers.isEmpty ? model.tiers : tiers
          let whole = Tier.allCases.reduce(Int64(0)) { $0 + (tiers[$1]?[.all]?.bytes ?? 0) }
-@@ -430,7 +468,7 @@ struct CleanupView: View {
+@@ -430,7 +472,7 @@ struct CleanupView: View {
                      toggle(group)
                  } else {
                      guard let item = focusedItem, item.canSelect else { return .ignored }
@@ -354,7 +359,7 @@ index f223aa3..a2543a0 100644
                  }
                  return .handled
              }
-@@ -524,65 +562,32 @@ struct CleanupView: View {
+@@ -524,65 +566,32 @@ struct CleanupView: View {
  
      @ViewBuilder private func itemDetail(_ item: Entry) -> some View {
          ItemIcon(item: item, size: 60)
@@ -432,7 +437,7 @@ index f223aa3..a2543a0 100644
      }
  
      // MARK: Footer
-@@ -608,13 +613,13 @@ struct CleanupView: View {
+@@ -608,13 +617,13 @@ struct CleanupView: View {
              if count > 0 {
                  Button("Clear") { model.unmarkAll() }.buttonStyle(ActionStyle(quiet: true))
                      .accessibilityIdentifier("clear-selection").transition(.opacity)
@@ -449,10 +454,10 @@ index f223aa3..a2543a0 100644
              .animation(still ? nil : Motion.touch, value: count == 0)
      }
 diff --git a/Brisa/Features/Cleanup/FindView.swift b/Brisa/Features/Cleanup/FindView.swift
-index e73a2a8..78f00ba 100644
+index e73a2a8..f3a80dc 100644
 --- a/Brisa/Features/Cleanup/FindView.swift
 +++ b/Brisa/Features/Cleanup/FindView.swift
-@@ -1,2 +1,482 @@
+@@ -1,2 +1,485 @@
  import BrisaCore
  import SwiftUI
 +
@@ -490,6 +495,9 @@ index e73a2a8..78f00ba 100644
 +            guard let first = items.first else { return }
 +            focused = first.id
 +            listFocused = true
++        }
++        .onChange(of: seeker.stage) { _, stage in
++            if stage == .done { AccessibilityNotification.Announcement(count).post() }
 +        }
 +        .onChange(of: items.map(\.id)) { _, ids in
 +            if let focused, !ids.contains(focused) { self.focused = nil }
@@ -1182,10 +1190,10 @@ index 91cfa49..5f7eca0 100644
          else { return }
          cleaning = true
 diff --git a/Brisa/Services/Seeker.swift b/Brisa/Services/Seeker.swift
-index d491bf6..6461e27 100644
+index d491bf6..f794351 100644
 --- a/Brisa/Services/Seeker.swift
 +++ b/Brisa/Services/Seeker.swift
-@@ -1,6 +1,455 @@
+@@ -1,6 +1,476 @@
 +import AppKit
  import BrisaCore
 -import Foundation
@@ -1349,6 +1357,7 @@ index d491bf6..6461e27 100644
 +    @ObservationIgnored private var due = false
 +    /// Asking macOS about its index takes a moment, and the answer is good for a while.
 +    @ObservationIgnored private var health: (good: Bool, time: ContinuousClock.Instant)?
++    @ObservationIgnored private var checking: Task<Bool, Never>?
 +
 +    /// - Parameter indexed: whether the index of macOS is asked. A disposable home is not in it.
 +    init(home: String? = nil, indexed: Bool? = nil) {
@@ -1401,7 +1410,8 @@ index d491bf6..6461e27 100644
 +        stage = .looking
 +        let wanted = wanted
 +        let home = home
-+        policy.withLock { $0 = AppPolicy(caches: home + "/Library/Caches") }
++        let apps = AppPolicy(caches: home + "/Library/Caches")
++        policy.withLock { $0 = apps }
 +        task = Task { [self] in
 +            // Letters come in groups. The last one of each group asks.
 +            try? await Task.sleep(for: .milliseconds(80))
@@ -1412,18 +1422,19 @@ index d491bf6..6461e27 100644
 +            let turn = await hunter.start(wanted, terms)
 +            guard !Task.isCancelled else { return }
 +            self.turn = turn
-+            let good = indexed ? await indexIsGood() : false
-+            if indexed && !good { gaps.insert(.index) }
++            var good = false
 +            if indexed {
-+                // Without the index the same question makes macOS read the whole disk, so only the apps are asked.
-+                let list = Spotlight.questions(terms, wanted)
-+                for question in good ? list : list.count > 1 ? Array(list.prefix(1)) : [] {
-+                    let largest = terms.words.isEmpty && terms.endings.isEmpty
-+                    let sights = await Self.away {
-+                        Spotlight.find(question, in: terms.place, limit: Hunter.most, largest: largest)
-+                    }
-+                    guard await take(sights, turn, began) else { return }
++                async let health = indexIsGood()
++                var list = Spotlight.questions(terms, wanted)[...]
++                // Apps are few, and macOS tells about them in a moment even without its index.
++                if wanted.genre == .apps || (wanted.genre == .all && !terms.words.isEmpty), let apps = list.popFirst() {
++                    guard await ask(apps, terms, turn, began) else { return }
 +                }
++                good = await health
++                guard !Task.isCancelled else { return }
++                // Without the index the other questions would make macOS read the whole disk each time.
++                if !good { gaps.insert(.index) }
++                for question in good ? list : [] { guard await ask(question, terms, turn, began) else { return } }
 +            }
 +            stage = .deeper
 +            guard await stroll(terms, wanted, good, turn, began) else { return }
@@ -1435,6 +1446,17 @@ index d491bf6..6461e27 100644
 +        }
 +    }
 +
++    private func ask(
++        _ question: String, _ terms: Terms, _ turn: Int, _ began: ContinuousClock.Instant
++    ) async -> Bool {
++        let largest = terms.words.isEmpty && terms.endings.isEmpty
++        let sights = await Self.away { Spotlight.find(question, in: terms.place, limit: Hunter.most, largest: largest) }
++        return await take(sights, turn, began)
++    }
++
++    /// The person is about to type. What is slow to know can be known before the first letter.
++    func prepare() { if indexed { Task { _ = await indexIsGood() } } }
++
 +    private nonisolated static func isFolder(_ path: String) -> Bool {
 +        var folder: ObjCBool = false
 +        return FileManager.default.fileExists(atPath: path, isDirectory: &folder) && folder.boolValue
@@ -1442,8 +1464,12 @@ index d491bf6..6461e27 100644
 +
 +    private func indexIsGood() async -> Bool {
 +        if let health, health.time.duration(to: .now) < .seconds(60) { return health.good }
-+        let good = await Self.away { Spotlight.isOn() && Spotlight.knows("/Applications") }
++        if let checking { return await checking.value }
++        let work = Task { await Self.away { Spotlight.isOn() && Spotlight.knows("/Applications") } }
++        checking = work
++        let good = await work.value
 +        health = (good, .now)
++        checking = nil
 +        return good
 +    }
 +
@@ -1481,7 +1507,8 @@ index d491bf6..6461e27 100644
 +            if good || !indexed { skip.remove(home + "/Applications") }
 +            if !access.everything { gaps.insert(.closed) }
 +        }
-+        guard !roots.isEmpty else { return true }
++        // With too many already, more of them help nobody.
++        guard !roots.isEmpty, await !hunter.full else { return !Task.isCancelled }
 +        let walk = Stroll(roots: roots, skip: skip)
 +        let (stream, line) = AsyncStream.makeStream(of: [String].self)
 +        let work = Task.detached(priority: .utility) {
@@ -1493,7 +1520,9 @@ index d491bf6..6461e27 100644
 +        return await withTaskCancellationHandler {
 +            for await batch in stream {
 +                guard await take(batch.map { Sighting($0) }, turn, began) else { return false }
++                if await hunter.full { break }
 +            }
++            work.cancel()
 +            return !Task.isCancelled
 +        } onCancel: {
 +            work.cancel()
@@ -1918,7 +1947,7 @@ index 0000000..3fbc27c
 +    }
 +}
 diff --git a/BrisaCore/Sources/BrisaCore/Inventory.swift b/BrisaCore/Sources/BrisaCore/Inventory.swift
-index d52ab5e..930a5d8 100644
+index d52ab5e..ff2a29e 100644
 --- a/BrisaCore/Sources/BrisaCore/Inventory.swift
 +++ b/BrisaCore/Sources/BrisaCore/Inventory.swift
 @@ -67,23 +67,28 @@ public enum Tier: Int, Sendable, CaseIterable, Identifiable {
@@ -1997,7 +2026,7 @@ index d52ab5e..930a5d8 100644
          guard path.hasPrefix(scope.home + "/") else {
              // Extras beside an app, as manuals and samples. Outside, the disk belongs to macOS and to installed tools.
 -            guard applications else { return .system }
-+            guard applications else { return outside(path) }
++            guard applications else { return outside(path, scope.home) }
              return mine && writable ? (kind == .directory && !empty ? .folder : .none) : .others
          }
          guard mine else { return .others }
@@ -2011,13 +2040,14 @@ index d52ab5e..930a5d8 100644
              let owner = parts[2]
              if owner.hasPrefix("org.brisa.") { return .brisa }
              switch parts[1] {
-@@ -356,4 +375,11 @@ public enum CleanupPolicy {
+@@ -356,4 +375,12 @@ public enum CleanupPolicy {
          if kind == .package || (kind == .directory && !empty) { return .folder }
          return .none
      }
 +
 +    /// What is outside the personal folder stays, and this says whose it is.
-+    private static func outside(_ path: String) -> Care {
++    private static func outside(_ path: String, _ home: String) -> Care {
++        if Scope.inside(home, path) { return path == home ? .account : .system }
 +        if path.hasPrefix("/Users/") { return .others }
 +        let shared = ["/usr/local", "/opt", "/Library", "/private"].contains { Scope.inside(path, $0) }
 +        return shared && !Scope.inside(path, "/Library/Apple") ? .tools : .system
@@ -2369,10 +2399,10 @@ index 3edeeaa..5bfbda8 100644
          _ bytes: Int64, _ empty: Bool, _ cache: Bool, _ verdict: (risk: Risk, care: Care), _ incomplete: Bool
 diff --git a/BrisaCore/Sources/BrisaCore/Seek.swift b/BrisaCore/Sources/BrisaCore/Seek.swift
 new file mode 100644
-index 0000000..84cd1ba
+index 0000000..9adbbb7
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/Seek.swift
-@@ -0,0 +1,442 @@
+@@ -0,0 +1,448 @@
 +import FileProbe
 +import Foundation
 +
@@ -2636,7 +2666,7 @@ index 0000000..84cd1ba
 +    }
 +    public var parts = [Part]()
 +    public var total = 0
-+    /// Folders and apps that hide until somebody knows their size, because the person asked for a size.
++    /// Folders and apps without a size yet, when the size decides whether or where they appear.
 +    public var waiting = [Found]()
 +    public init() {}
 +    public var items: [Found] { parts.flatMap(\.items) }
@@ -2761,9 +2791,9 @@ index 0000000..84cd1ba
 +    public func answer(order: Wanted.Order, short: Int, long: Int) -> Answer {
 +        var answer = Answer()
 +        var items = Array(found.values)
-+        if wanted.size != .any {
-+            answer.waiting = items.filter(\.entry.glance).sorted { $0.score > $1.score }
-+            items.removeAll(where: \.entry.glance)
++        if wanted.size != .any || order == .size {
++            answer.waiting = items.filter { $0.entry.glance && $0.entry.mayGo }.sorted { $0.score > $1.score }
++            if wanted.size != .any { items.removeAll(where: \.entry.glance) }
 +        }
 +        answer.total = items.count
 +        func part(_ genre: Genre, _ own: [Found], _ limit: Int) {
@@ -2793,9 +2823,15 @@ index 0000000..84cd1ba
 +            guard terms.words.isEmpty && terms.endings.isEmpty else {
 +                return items.sorted { $0.score == $1.score ? name($0, $1) : $0.score > $1.score }
 +            }
++            // macOS has hundreds of small apps that nobody opens. The ones of the person come before them.
++            func rank(_ item: Found) -> Int {
++                item.entry.mayGo ? 0 : item.path.hasPrefix("/System/Applications/") ? 1 : 2
++            }
 +            return items.sorted { a, b in
-+                let files = a.genre != .apps && a.genre != .folders && a.entry.bytes != b.entry.bytes
-+                return files ? a.entry.bytes > b.entry.bytes : name(a, b)
++                guard a.genre == .apps || a.genre == .folders else {
++                    return a.entry.bytes == b.entry.bytes ? name(a, b) : a.entry.bytes > b.entry.bytes
++                }
++                return rank(a) == rank(b) ? name(a, b) : rank(a) < rank(b)
 +            }
 +        case .size:
 +            return items.sorted { $0.entry.bytes == $1.entry.bytes ? name($0, $1) : $0.entry.bytes > $1.entry.bytes }
@@ -3047,10 +3083,10 @@ index a5f8c12..e7e300f 100644
  int br_rename(int from, const char *name, int to, const char *target);
 diff --git a/BrisaCore/Tests/BrisaCoreTests/SeekTests.swift b/BrisaCore/Tests/BrisaCoreTests/SeekTests.swift
 new file mode 100644
-index 0000000..852de2a
+index 0000000..714a1e7
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/SeekTests.swift
-@@ -0,0 +1,475 @@
+@@ -0,0 +1,495 @@
 +@testable import BrisaCore
 +import XCTest
 +
@@ -3287,6 +3323,26 @@ index 0000000..852de2a
 +            XCTAssertFalse(item.entry.impact.isEmpty)
 +        }
 +        XCTAssertTrue(items.first { $0.path.hasSuffix("/Documents/target.txt") }!.entry.canSelect)
++    }
++
++    func testTheFoldersEverybodyHasStay() async throws {
++        for name in ["Library", "Documents", "Pictures", "Applications", ".Trash"] {
++            try f.fm.createDirectory(atPath: f.home + "/" + name, withIntermediateDirectories: true)
++        }
++        let inspector = Inspector(home: f.home, allowed: { _, _ in .free })
++        var memory = Inspector.Memory()
++        let above = (f.home as NSString).deletingLastPathComponent
++        let places = ["", "/Library", "/Documents", "/Downloads", "/Pictures", "/Applications", "/.Trash"].map { f.home + $0 }
++        for path in places + [above, "/usr", "/etc"] {
++            let entry = try XCTUnwrap(inspector.glance(path, id: -1, memory: &memory), path)
++            XCTAssertFalse(entry.mayGo, path)
++            XCTAssertNil(inspector.read(path, id: -1), "What stays is not read")
++        }
++        XCTAssertEqual(inspector.glance(f.home, id: -1, memory: &memory)?.care, .account)
++        XCTAssertNil(inspector.glance("/", id: -1, memory: &memory))
++        XCTAssertNil(inspector.glance(f.home + "/nothing", id: -1, memory: &memory))
++        XCTAssertNil(inspector.glance(f.home + "/../" + "x", id: -1, memory: &memory))
++        XCTAssertEqual(Inspector.plain("/System/Volumes/Data/Users/a/b"), "/Users/a/b")
 +    }
 +
 +    func testNothingIsReachedThroughALinkOrInsideAnApp() async throws {
@@ -3527,7 +3583,7 @@ index 0000000..852de2a
 +    }
 +}
 diff --git a/BrisaTests/FindTests.swift b/BrisaTests/FindTests.swift
-index 4be3fd4..f5aa651 100644
+index 4be3fd4..74fab96 100644
 --- a/BrisaTests/FindTests.swift
 +++ b/BrisaTests/FindTests.swift
 @@ -1,4 +1,254 @@
@@ -3718,7 +3774,7 @@ index 4be3fd4..f5aa651 100644
 +            XCTAssertFalse(seeker.gaps.contains(.index))
 +            if text == "safari" {
 +                let app = try XCTUnwrap(seeker.answer.parts.first { $0.genre == .apps }?.items.first)
-+                XCTAssertEqual(app.title, "Safari")
++                XCTAssertEqual(app.entry.name, "Safari.app")
 +                XCTAssertFalse(app.entry.mayGo, "Safari belongs to macOS")
 +            } else {
 +                try await wait(20) { seeker.answer.items.contains { $0.path.hasSuffix(mark + ".txt") } }
