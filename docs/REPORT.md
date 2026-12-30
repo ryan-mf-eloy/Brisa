@@ -105,7 +105,7 @@ The rules are in the [visual language](DESIGN_SYSTEM.md).
 | Malware engine against YARA 4.5.4, with 558 random rules on 480 random files | Ubuntu 24.04 | The same answer in every file |
 | Scan of 302 thousand synthetic items | Ubuntu 24.04 | 13 s to read. Each query in up to 0.35 s |
 
-The macOS lines are valid for Apple Silicon and Intel, both on virtual machines. Latest complete runs: Intel in [52620976951](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52620976951), at commit `eb2a31d`, and Apple Silicon in [52616080089](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52616080089), at commit `47030d1`. Between them only the priority of the malware scan and two waits of the tests changed.
+The macOS lines are valid for Apple Silicon and Intel, both on virtual machines. Latest complete run on Intel: [52663477769](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52663477769), at commit `9fc7934`. The latest one on Apple Silicon is [52627200086](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52627200086), at commit `1e1e753`, before the guide. The guide itself passed on Apple Silicon, with macOS 26, in [52663477752](https://github.com/ryan-mf-eloy/Brisa/actions/runs/52663477752).
 
 The screens are in the [visual review](VISUAL_REVIEW.md). Every cleanup test uses files created by the test in temporary folders. The items sent to the Trash came back by restoring. No personal file was scanned or removed.
 
