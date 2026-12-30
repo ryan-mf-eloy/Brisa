@@ -66,13 +66,16 @@ final class ReachTests: XCTestCase {
         XCTAssertEqual(text.components(separatedBy: BlockPlan.begin).count, 2)
         let daemon = try XCTUnwrap(f.fm.contents(atPath: f.home + "/daemon.plist"))
         let property = try PropertyListSerialization.propertyList(from: daemon, format: nil) as? [String: Any]
-        XCTAssertEqual((property?["ProgramArguments"] as? [String])?.last, f.home + "/rules")
+        XCTAssertEqual(property?["ProgramArguments"] as? [String], [f.home + "/org.brisa.blocker/Brisa", "keep"])
+        XCTAssertEqual(try String(contentsOfFile: hosts + ".before-brisa", encoding: .utf8), original)
         XCTAssertEqual(try run(BlockList(sites: ["other.org"])), 0)
         XCTAssertEqual(plan.current(), BlockList(sites: ["other.org"]))
         XCTAssertFalse(f.fm.fileExists(atPath: f.home + "/rules"))
         XCTAssertEqual(try run(BlockList()), 0)
-        XCTAssertEqual(try String(contentsOfFile: hosts, encoding: .utf8), original + "\n")
-        XCTAssertEqual(try String(contentsOfFile: hosts + ".before-brisa", encoding: .utf8), original)
+        XCTAssertEqual(try String(contentsOfFile: hosts, encoding: .utf8), original, "Letter by letter")
+        for left in ["hosts.before-brisa", "daemon.plist", "org.brisa.blocker"] {
+            XCTAssertFalse(f.fm.fileExists(atPath: f.home + "/" + left), left)
+        }
         // Windows line endings and a byte that is not text, as other tools leave them.
         var odd = Data("127.0.0.1 localhost\r\n# caf".utf8)
         odd.append(contentsOf: [0xE9, 13, 10])
@@ -86,14 +89,6 @@ final class ReachTests: XCTestCase {
         try broken.write(toFile: hosts, atomically: true, encoding: .utf8)
         XCTAssertEqual(try run(BlockList()), 3)
         XCTAssertEqual(try String(contentsOfFile: hosts, encoding: .utf8), broken)
-    }
-
-    /// Writes the scripts for the validation, which runs them on a disposable machine.
-    func testScriptsForTheSystem() throws {
-        guard let folder = ProcessInfo.processInfo.environment["BRISA_SCRIPTS"] else { throw XCTSkip("Only in the validation") }
-        let list = BlockList(sites: ["example.com"], addresses: ["1.1.1.1"])
-        try BlockPlan.system.script(list).write(toFile: folder + "/apply.sh", atomically: true, encoding: .utf8)
-        try BlockPlan.system.script(BlockList()).write(toFile: folder + "/remove.sh", atomically: true, encoding: .utf8)
     }
 
     // MARK: Assistants

@@ -15,28 +15,60 @@ public struct BlockList: Sendable, Equatable {
     }
     public private(set) var sites: [String]
     public private(set) var addresses: [String]
+    /// When an entry opens again by itself. The others stay until the person takes them out.
+    public private(set) var ends = [String: Date]()
+    public var entries: [String] { sites + addresses }
     public var isEmpty: Bool { sites.isEmpty && addresses.isEmpty }
     public init(sites: [String] = [], addresses: [String] = []) {
         self.sites = sites
         self.addresses = addresses
     }
 
+    /// Adding an entry again changes only its limit of time.
     /// - Parameter needed: addresses the connection uses now, which may not be blocked.
-    public mutating func add(_ text: String, needed: [String] = []) throws {
+    /// - Returns: the entry as it is kept, clean and always written in the same way.
+    @discardableResult
+    public mutating func add(_ text: String, until end: Date? = nil, needed: [String] = []) throws -> String {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let entry: String
         if let block = Block(text) {
             guard !block.isLocal else { throw Problem.local }
             guard !block.isWide else { throw Problem.tooWide }
             guard !needed.compactMap(Block.init).contains(where: block.contains) else { throw Problem.needed }
-            if !addresses.contains(block.text) { addresses = (addresses + [block.text]).sorted() }
-            return
+            entry = block.text
+            if !addresses.contains(entry) { addresses = (addresses + [entry]).sorted() }
+        } else {
+            entry = try Self.site(text)
+            if !sites.contains(entry) { sites = (sites + [entry]).sorted() }
         }
-        let site = try Self.site(text)
-        if !sites.contains(site) { sites = (sites + [site]).sorted() }
+        // Whole seconds, as they are written in the file.
+        ends[entry] = end.map { Date(timeIntervalSince1970: $0.timeIntervalSince1970.rounded()) }
+        return entry
     }
     public mutating func remove(_ entry: String) {
         sites.removeAll { $0 == entry }
         addresses.removeAll { $0 == entry }
+        ends[entry] = nil
+    }
+    /// Without what is over.
+    public func at(_ now: Date) -> BlockList {
+        var list = self
+        for (entry, end) in ends where end <= now { list.remove(entry) }
+        return list
+    }
+
+    /// Several entries at once, as people paste them.
+    public static func parts(_ text: String) -> [String] {
+        text.split { $0.isWhitespace || ",;".contains($0) }.map(String.init)
+    }
+
+    /// One address of an entry, to try it. In a range, the first that a machine may have.
+    public static func sample(_ entry: String) -> String? {
+        guard let block = Block(entry) else { return nil }
+        guard block.length < block.bytes.count * 8 else { return block.text }
+        var bytes = block.bytes
+        bytes[bytes.count - 1] |= 1
+        return Block(bytes: bytes, length: bytes.count * 8).text
     }
 
     /// Accepts what people paste: with "https://", a path or "www.".
@@ -57,33 +89,68 @@ public struct BlockList: Sendable, Equatable {
         return String(host)
     }
 
-    /// Names in the file of hosts. It has no wildcards, so the other doors of the same site go along: the usual ones,
+    /// Names for the file of hosts. It has no wildcards, so the other doors of the same site go along: the usual ones,
     /// and the ones known for the sites people block the most.
+    public static func names(_ site: String) -> [String] {
+        var seen = Set<String>()
+        return ([site] + others(site)).filter { seen.insert($0).inserted }
+    }
+    /// All of them for the whole list, each one once.
     var hosts: [String] {
         var seen = Set<String>()
-        return sites.flatMap { [$0] + Self.others($0) }.filter { seen.insert($0).inserted }
+        return sites.flatMap(Self.names).filter { seen.insert($0).inserted }
     }
+    /// Domains for the settings that understand "this one and everything below it".
+    public static func zones(_ site: String) -> [String] { [site] + (family[site] ?? []) }
 
     public static func others(_ site: String) -> [String] {
         let usual = ["www.", "m.", "mobile.", "web.", "app.", "login."]
-        let known: [String: [String]] = [
-            "youtube.com": ["youtu.be", "music.youtube.com", "youtubei.googleapis.com", "youtube-nocookie.com", "www.youtube-nocookie.com"],
-            "facebook.com": ["fb.com", "www.fb.com", "messenger.com", "www.messenger.com", "static.xx.fbcdn.net", "graph.facebook.com"],
-            "instagram.com": ["i.instagram.com", "graph.instagram.com", "static.cdninstagram.com"],
-            "tiktok.com": ["vm.tiktok.com", "webcast.tiktok.com", "v16-webapp.tiktok.com"],
-            "x.com": ["twitter.com", "www.twitter.com", "mobile.twitter.com", "api.x.com", "abs.twimg.com"],
-            "twitter.com": ["x.com", "www.x.com", "api.x.com", "abs.twimg.com"],
-            "reddit.com": ["old.reddit.com", "new.reddit.com", "oauth.reddit.com", "redd.it", "www.redditstatic.com"],
-            "netflix.com": ["api-global.netflix.com", "assets.nflxext.com"],
-            "whatsapp.com": ["whatsapp.net", "static.whatsapp.net", "wa.me"],
-            "discord.com": ["discordapp.com", "gateway.discord.gg", "discord.gg", "cdn.discordapp.com"],
-            "twitch.tv": ["static.twitchcdn.net", "gql.twitch.tv", "player.twitch.tv"],
-            "linkedin.com": ["static.licdn.com"], "pinterest.com": ["pin.it", "i.pinimg.com"],
-            "telegram.org": ["t.me", "web.telegram.org"],
-        ]
         guard site.split(separator: ".").count == 2 || known[site] != nil else { return ["www." + site] }
         return usual.map { $0 + site } + (known[site] ?? [])
     }
+
+    private static let known: [String: [String]] = [
+        "youtube.com": [
+            "youtu.be", "www.youtu.be", "music.youtube.com", "studio.youtube.com", "tv.youtube.com", "consent.youtube.com",
+            "accounts.youtube.com", "s.youtube.com", "gaming.youtube.com", "kids.youtube.com", "youtubekids.com",
+            "www.youtubekids.com", "youtubei.googleapis.com", "youtube.googleapis.com", "youtubeembeddedplayer.googleapis.com",
+            "youtube-nocookie.com", "www.youtube-nocookie.com", "i.ytimg.com", "s.ytimg.com", "redirector.googlevideo.com",
+            "manifest.googlevideo.com",
+        ],
+        "facebook.com": ["fb.com", "www.fb.com", "messenger.com", "www.messenger.com", "static.xx.fbcdn.net", "graph.facebook.com"],
+        "instagram.com": ["i.instagram.com", "graph.instagram.com", "static.cdninstagram.com"],
+        "tiktok.com": ["vm.tiktok.com", "webcast.tiktok.com", "v16-webapp.tiktok.com"],
+        "x.com": ["twitter.com", "www.twitter.com", "mobile.twitter.com", "api.x.com", "abs.twimg.com"],
+        "twitter.com": ["x.com", "www.x.com", "api.x.com", "abs.twimg.com"],
+        "reddit.com": ["old.reddit.com", "new.reddit.com", "oauth.reddit.com", "redd.it", "www.redditstatic.com"],
+        "netflix.com": ["api-global.netflix.com", "assets.nflxext.com"],
+        "whatsapp.com": ["whatsapp.net", "static.whatsapp.net", "wa.me"],
+        "discord.com": ["discordapp.com", "gateway.discord.gg", "discord.gg", "cdn.discordapp.com"],
+        "twitch.tv": ["static.twitchcdn.net", "gql.twitch.tv", "player.twitch.tv"],
+        "linkedin.com": ["static.licdn.com"], "pinterest.com": ["pin.it", "i.pinimg.com"],
+        "telegram.org": ["t.me", "web.telegram.org"],
+    ]
+
+    /// Other domains of the same service, which serve nothing else.
+    private static let family: [String: [String]] = [
+        "youtube.com": [
+            "youtu.be", "youtube-nocookie.com", "youtubekids.com", "ytimg.com", "googlevideo.com", "youtubei.googleapis.com",
+            "youtube.googleapis.com", "youtubeembeddedplayer.googleapis.com",
+        ],
+        "facebook.com": ["fb.com", "messenger.com", "static.xx.fbcdn.net"],
+        "instagram.com": ["cdninstagram.com"],
+        "tiktok.com": ["tiktokv.com", "tiktokcdn.com", "ttwstatic.com"],
+        "x.com": ["twitter.com", "twimg.com"],
+        "twitter.com": ["x.com", "twimg.com"],
+        "reddit.com": ["redd.it", "redditstatic.com", "redditmedia.com"],
+        "netflix.com": ["nflxext.com", "nflximg.net", "nflxvideo.net", "nflxso.net"],
+        "whatsapp.com": ["whatsapp.net", "wa.me"],
+        "discord.com": ["discordapp.com", "discordapp.net", "discord.gg"],
+        "twitch.tv": ["twitchcdn.net", "ttvnw.net", "jtvnw.net"],
+        "linkedin.com": ["licdn.com"],
+        "pinterest.com": ["pin.it", "pinimg.com"],
+        "telegram.org": ["t.me"],
+    ]
 }
 
 /// One address or a range, as in 203.0.113.0/24.
@@ -122,7 +189,7 @@ struct Block {
         return Block(other.address + "/\(length)")?.bytes == bytes
     }
     private var address: String { Block(bytes: bytes, length: bytes.count * 8).text }
-    private init(bytes: [UInt8], length: Int) {
+    fileprivate init(bytes: [UInt8], length: Int) {
         self.bytes = bytes
         self.length = length
     }
@@ -141,104 +208,5 @@ struct Block {
         // Multicast, addresses of one link and the Mac itself.
         if first == 0xFF || (first == 0xFE && second & 0xC0 == 0x80) { return true }
         return length == 128 && bytes.dropLast().allSatisfy { $0 == 0 }
-    }
-}
-
-/// What has to be written so that macOS blocks the list: the file of hosts for sites and its own firewall for addresses.
-/// Both belong to the administrator, so the person types the password for each change.
-public struct BlockPlan: Sendable {
-    public static let anchor = "com.apple/org.brisa.blocker"
-    static let begin = "# Brisa blocked sites, begin"
-    static let end = "# Brisa blocked sites, end"
-    static let mark = "# site "
-    let hosts, rules, daemon: String
-    public let live: Bool
-
-    /// The files of the system.
-    public static let system = BlockPlan(
-        hosts: "/etc/hosts", rules: "/etc/pf.anchors/org.brisa.blocker",
-        daemon: "/Library/LaunchDaemons/org.brisa.blocker.plist", live: true)
-
-    /// Other places are for the tests, which never touch the firewall.
-    public init(hosts: String, rules: String, daemon: String, live: Bool) {
-        self.hosts = hosts
-        self.rules = rules
-        self.daemon = daemon
-        self.live = live
-    }
-
-    /// What is blocked now, read from the same files. It needs no password.
-    public func current() -> BlockList {
-        // Other tools may leave Windows line endings or odd bytes in the file.
-        let text = FileManager.default.contents(atPath: hosts).map { String(decoding: $0, as: UTF8.self) } ?? ""
-        var inside = false
-        var sites = [String]()
-        for line in text.split(whereSeparator: \.isNewline) {
-            if line == Self.begin { inside = true }
-            if line == Self.end { inside = false }
-            // Only the names the person wrote. The ones that go along are below each of them.
-            if inside, line.hasPrefix(Self.mark) { sites.append(String(line.dropFirst(Self.mark.count))) }
-        }
-        let firewall = (try? String(contentsOfFile: rules, encoding: .utf8)) ?? ""
-        let start = "block drop quick from any to "
-        let addresses = firewall.split(separator: "\n").filter { $0.hasPrefix(start) }.map { String($0.dropFirst(start.count)) }
-        // The same letters are accepted from the files as from the person.
-        var list = BlockList()
-        for entry in sites + addresses { try? list.add(entry) }
-        return list
-    }
-
-    /// Every entry was checked letter by letter before it got here, so nothing in it can become a command.
-    public func script(_ list: BlockList) -> String {
-        var lines = [
-            "set -e", "umask 022", "H='\(hosts)'", "B='\(Self.begin)'", "E='\(Self.end)'",
-            // With only one of the marks, somebody edited the file by hand. It is better to stop than to lose lines.
-            "if [ \"$(grep -cxF \"$B\" \"$H\" || true)\" != \"$(grep -cxF \"$E\" \"$H\" || true)\" ]; then echo 'The file of hosts was edited by hand.' >&2; exit 3; fi",
-            "[ -e \"$H.before-brisa\" ] || cp -p \"$H\" \"$H.before-brisa\"",
-            "T=$(mktemp \"$H.XXXXXX\")",
-            "awk -v b=\"$B\" -v e=\"$E\" '$0==b{s=1} !s{print} $0==e{s=0}' \"$H\" > \"$T\"",
-        ]
-        if !list.sites.isEmpty {
-            let entries = [Self.begin] + list.sites.map { Self.mark + $0 }
-                + list.hosts.flatMap { ["0.0.0.0 " + $0, ":: " + $0] } + [Self.end]
-            lines.append("[ -z \"$(tail -c 1 \"$T\")\" ] || echo >> \"$T\"")
-            lines.append("cat >> \"$T\" <<'BRISA'\n" + entries.joined(separator: "\n") + "\nBRISA")
-        }
-        lines += ["chmod 644 \"$T\"", "mv -f \"$T\" \"$H\""]
-        if live { lines += ["chown root:wheel \"$H\"", "dscacheutil -flushcache", "killall -HUP mDNSResponder || true"] }
-        if list.addresses.isEmpty {
-            lines.append("rm -f '\(rules)' '\(daemon)'")
-            if live { lines.append("pfctl -q -a \(Self.anchor) -F rules 2>/dev/null || true") }
-        } else {
-            let entries = list.addresses.flatMap { ["block drop quick from any to " + $0, "block drop quick from \($0) to any"] }
-            lines.append("cat > '\(rules)' <<'BRISA'\n" + entries.joined(separator: "\n") + "\nBRISA")
-            // The firewall forgets when the Mac restarts. This item only loads the same file again.
-            lines.append("cat > '\(daemon)' <<'BRISA'\n" + property + "\nBRISA")
-            if live {
-                lines += [
-                    "chown root:wheel '\(rules)' '\(daemon)'",
-                    "if ! pfctl -q -E -a \(Self.anchor) -f '\(rules)' 2>/dev/null; then rm -f '\(rules)' '\(daemon)'; echo 'The firewall of macOS refused the list.' >&2; exit 4; fi",
-                ]
-                // Connections already open would go on until they end.
-                for address in list.addresses {
-                    let all = address.contains(":") ? "::/0" : "0.0.0.0/0"
-                    lines.append("pfctl -q -k \(all) -k \(address) 2>/dev/null || true")
-                }
-            }
-        }
-        return lines.joined(separator: "\n") + "\n"
-    }
-
-    private var property: String {
-        let arguments = ["/sbin/pfctl", "-q", "-E", "-a", Self.anchor, "-f", rules]
-        return """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-            <plist version="1.0"><dict>
-            <key>Label</key><string>org.brisa.blocker</string>
-            <key>ProgramArguments</key><array>\(arguments.map { "<string>\($0)</string>" }.joined())</array>
-            <key>RunAtLoad</key><true/>
-            </dict></plist>
-            """
     }
 }

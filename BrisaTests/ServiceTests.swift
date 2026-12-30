@@ -349,24 +349,32 @@ final class ServiceTests: XCTestCase {
 
     // MARK: Blocking
 
-    func testBlockerPreparesAppliesAndReverts() async throws {
+    func testBlockerBlocksAndUnblocksInOneStep() async throws {
         let f = try Fixture()
         defer { f.clean() }
-        try "127.0.0.1 localhost\n".write(toFile: f.home + "/hosts", atomically: true, encoding: .utf8)
+        let hosts = "127.0.0.1 localhost\n"
+        try hosts.write(toFile: f.home + "/hosts", atomically: true, encoding: .utf8)
         let plan = BlockPlan(hosts: f.home + "/hosts", rules: f.home + "/rules", daemon: f.home + "/daemon", live: false)
-        let blocker = Blocker(plan: plan)
-        XCTAssertFalse(blocker.add("192.168.1.1", needed: ["192.168.1.1"]))
+        let blocker = Blocker(plan: plan, store: nil)
+        let refused = await blocker.block("192.168.1.1", needed: ["192.168.1.1"])
+        XCTAssertFalse(refused)
         XCTAssertNotNil(blocker.problem)
-        XCTAssertTrue(blocker.add("example.com", needed: []))
-        XCTAssertEqual(blocker.changes, 1)
-        XCTAssertEqual(plan.current(), BlockList(), "Nothing changes before it is applied")
-        await blocker.apply()
+        let half = await blocker.block("example.com, not a site")
+        XCTAssertFalse(half, "One that is not understood stops the others, so that nothing is a surprise")
+        XCTAssertEqual(plan.current(), BlockList())
+        XCTAssertEqual(try String(contentsOfFile: f.home + "/hosts", encoding: .utf8), hosts)
+        let done = await blocker.block("example.com 198.51.100.7")
+        XCTAssertTrue(done)
         XCTAssertNil(blocker.problem)
-        XCTAssertFalse(blocker.changed)
-        XCTAssertEqual(plan.current().sites, ["example.com"])
-        blocker.remove("example.com")
-        blocker.revert()
-        XCTAssertFalse(blocker.changed)
+        XCTAssertEqual(plan.current(), BlockList(sites: ["example.com"], addresses: ["198.51.100.7"]))
+        XCTAssertEqual(blocker.current, plan.current())
+        await blocker.unblock(["example.com"])
+        XCTAssertEqual(plan.current().entries, ["198.51.100.7"])
+        await blocker.unblock(["198.51.100.7"])
+        XCTAssertTrue(blocker.current.isEmpty)
+        XCTAssertNil(blocker.report)
+        XCTAssertEqual(try String(contentsOfFile: f.home + "/hosts", encoding: .utf8), hosts)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: f.home).filter { $0 != "Downloads" }, ["hosts"])
     }
 
     private func wait(_ done: () -> Bool) async throws {
