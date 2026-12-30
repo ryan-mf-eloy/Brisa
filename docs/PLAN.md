@@ -14,5 +14,6 @@ Order of the deliveries and what each one needs to be accepted. The result is in
 
 10. Advice in Cleanup, stopping processes, addresses and VPN, assistant with the person's own account and menu bar.
 11. Free choice in the cleanup, emptying the Trash, malware scan, speed test, blocking, chat, one-click connection and permissions.
+12. Alerts, health of the battery and the disks, search by name, live protection with quarantine, blocking that browsers cannot go around by themselves, history of conversations, one list of connections and the choice of provider and model.
 
 A step that is written but not verified on macOS stays pending.

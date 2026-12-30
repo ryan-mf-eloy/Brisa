@@ -17,12 +17,12 @@
 
 </div>
 
-Brisa is a native macOS app. It follows CPU, memory, temperature, disk and network, stops what weighs on the Mac, shows what takes up space and helps you review what can go. It also looks for malware, tests the internet, blocks sites and answers questions about your Mac. Made with Swift 6, SwiftUI and AppKit.
+Brisa is a native macOS app. It follows CPU, memory, temperature, battery, disks and network, tells you when something needs care, shows what takes up space and helps you review what can go. It also protects against malware, tests the internet, blocks sites and answers questions about your Mac. Made with Swift 6, SwiftUI and AppKit.
 
 - **Nothing is deleted by itself.** Nothing starts selected, you check each item, and everything goes to the Trash.
 - **You can go back.** The result of a cleanup puts one item, or all of them, back in place.
 - **Real data only.** When macOS does not report a value, the screen says so. Estimates are shown as estimates.
-- **Private.** No account, telemetry, server or third-party libraries. Brisa uses the internet only when you click for it: your public address, the speed test and the chat.
+- **Private.** No account, telemetry, server or third-party libraries. Brisa uses the internet only when you ask for it: your public address, the speed test and the chat. There is one exception, and you can turn it off: when your apps stop getting answers, Brisa asks Apple for the small page that macOS uses to test a network, before it says that the internet is gone.
 
 > [!NOTE]
 > Brisa is distributed as source code, without a signed or notarized installer. The automatic tests run on macOS 15, on virtual Apple Silicon and Intel machines. Start with disposable files and see [what could not be validated](docs/REPORT.md#what-could-not-be-validated).
@@ -38,6 +38,16 @@ Brisa is a native macOS app. It follows CPU, memory, temperature, disk and netwo
 <td width="50%" valign="top">
 <img src="docs/images/high-risk.png" alt="Cleanup with the high risk group open, showing old files of the person">
 <br><b>What may hurt</b><br><b>Check first</b> and <b>High risk</b> stay apart, by kind, with the icons you know, and each item says why. Only what your Mac needs is <b>Protected</b>.
+</td>
+</tr>
+<tr>
+<td valign="top">
+<img src="docs/images/search.png" alt="Results of a search in Cleanup, with icons, sizes and how careful to be with each one">
+<br><b>Find anything by its name</b><br>Any app, folder or file of your Mac, with or without a scan. Each result says how careful to be.
+</td>
+<td valign="top">
+<img src="docs/images/leftovers.png" alt="An app found by its name, with the caches, data and settings it keeps in the Library">
+<br><b>See what an app leaves</b><br>Its caches, data and settings, apart from the app and never chosen by themselves.
 </td>
 </tr>
 <tr>
@@ -72,6 +82,16 @@ Brisa is a native macOS app. It follows CPU, memory, temperature, disk and netwo
 </tr>
 <tr>
 <td valign="top">
+<img src="docs/images/health.png" alt="Health with the capacity, cycles and condition of the battery and the life left in the disk">
+<br><b>Battery and disks</b><br>How much the battery still holds, its cycles, and the life left in each disk.
+</td>
+<td valign="top">
+<img src="docs/images/alerts.png" alt="List of alerts under the bell, each with its reason and the time">
+<br><b>Know what cannot wait</b><br>A program that never stops, heat, little space, no internet or a threat. Once, with the way to solve it.
+</td>
+</tr>
+<tr>
+<td valign="top">
 <img src="docs/images/network.png" alt="Network with the way out, speed, addresses and VPN">
 <br><b>Network and VPN</b><br>Speed, addresses, Wi-Fi signal and whether a VPN carries your traffic.
 </td>
@@ -86,18 +106,18 @@ Brisa is a native macOS app. It follows CPU, memory, temperature, disk and netwo
 <br><b>Block sites and addresses</b><br>For every app and browser. Nothing changes until you apply, and one click undoes it.
 </td>
 <td valign="top">
-<img src="docs/images/security.png" alt="Result of a malware scan with one threat found">
-<br><b>Look for malware</b><br>The whole Mac, or one app, folder or file. With the rules Apple keeps on your Mac.
+<img src="docs/images/security.png" alt="A threat that arrived in Downloads, with what it is, what it could do and a button to put it in quarantine">
+<br><b>Protection from malware</b><br>What arrives is checked at once. A threat is explained and waits for you, with a quarantine that can be undone.
 </td>
 </tr>
 <tr>
 <td valign="top">
-<img src="docs/images/chat.png" alt="Chat about this Mac, with buttons for the next steps">
-<br><b>Ask inside Brisa</b><br>With your ChatGPT plan or a key of yours. The assistant suggests, and only you act.
+<img src="docs/images/chat.png" alt="Chat about this Mac, with the conversations beside it and buttons for the next steps">
+<br><b>Ask inside Brisa</b><br>With your ChatGPT plan or a key of yours. Past conversations stay beside it, only on your Mac.
 </td>
 <td valign="top">
-<img src="docs/images/connect.png" alt="List of assistants with a button to connect each one">
-<br><b>Connect in one click</b><br>Claude, ChatGPT and Gemini can ask Brisa how your Mac is. Read only.
+<img src="docs/images/connect.png" alt="One list with the plans, keys and apps of Claude, ChatGPT and Gemini, and what each one gives">
+<br><b>One list of connections</b><br>Plans, keys and apps of Claude, ChatGPT and Gemini: who answers here, and who may read your Mac.
 </td>
 </tr>
 <tr>
@@ -162,7 +182,7 @@ If `xcodebuild` is not found, choose the full Xcode in **Xcode → Settings → 
 
 ### Clean up
 
-1. In **Cleanup**, press **Find**. It only reads, and you can cancel at any time.
+1. In **Cleanup**, press **Start scan**. It only reads, and you can cancel at any time.
 2. Press **Select recommended**, or open **Check first** and **High risk** and choose item by item. **Preview** opens a file without leaving Brisa.
 3. Press **Review cleanup**, clear what you want to keep and press **Move**.
 4. Changed your mind? Press **Undo**, or **Restore** beside one item. To free the space, press **Empty Trash…**. That is for good, and it includes what was in the Trash before.
@@ -178,31 +198,60 @@ Is an app open? Brisa asks it to quit first. If it stays open, its files stay to
 
 To choose other folders or the whole disk, open **Storage** and pick **Quick scan** or **Deep scan**. In the list there, **⋯ → Select for cleanup** takes any file or whole folder, even one that no rule suggests.
 
+### Find a file, a folder or an app
+
+Write a name in the field at the top of **Cleanup**, or press **⌘F** there. It works before, during and after a scan, and what you choose joins the same selection.
+
+- Words in any order, without accents or capitals. `.dmg` looks for an ending, `~/Movies` for a place and `caches/spotify` for a part of a path.
+- **Kind**, **Size** and **Date** also work without a word: every app, everything over 1 GB, what was not used in a year.
+- For an app, **Find what it leaves** lists the caches, data and settings that carry its identifier or its exact name.
+- What your Mac needs also appears, with a lock and the reason.
+
+Brisa asks the index of macOS and also reads the names in your folder, for what the index does not have. Other disks and files that are only in the cloud are found, but cannot be chosen.
+
 ### Stop a process
 
 In **Processes**, press the **×** beside a program, or open it and press **Quit** or **Stop**. Apps are asked to quit, as in their own menu, and can save first. If a program does not answer in four seconds, Brisa offers **Force**. Processes of macOS, of other users and the ones that draw the desktop are protected.
 
-### Look for malware
+### Know when something needs care
 
-In **Security**, choose **Quick scan**, **Full scan** or **Choose…**, or drop an app, a folder or a file on the screen. **Check for malware** does the same from the details of an item in Cleanup and from **⋯** in Storage.
+Brisa tells you what cannot wait: a program that never stops, little memory or space, heat, internet that went away or keeps dropping, a VPN that dropped, a threat, a battery or a disk that needs care. Each alert comes once, says what is behind it and opens the place where you solve it.
+
+They stay in the **bell**, above the settings. To see them with the window closed too, press **Allow** there. In **Settings → Alerts → Choose** you say which subjects matter. Alerts work while Brisa is open, also only in the menu bar, and follow the Focus of macOS.
+
+### Battery and disks
+
+**Health** shows how much the battery still holds against a new one, its cycles, condition, temperature and age. For each disk, it shows the state that macOS reports and how much of its planned life is left. The percentage of the battery is the one of System Settings. What a disk does not report is said, never guessed. A USB disk usually hides its health.
+
+### Protect against malware
+
+**Live protection** checks what arrives in Applications and in the folders of programs that open by themselves. Press **Watch them too** to add Downloads and the Desktop: macOS asks once. A threat raises an alert and waits at the top of **Security**. Nothing moves without your click.
+
+To look for what is already there, choose **Quick scan**, **Full scan** or **Choose…**, or drop an app, a folder or a file on the screen. **Check for malware** does the same from the details of an item in Cleanup and from **⋯** in Storage. **Scan by itself** repeats it every day, week or month, and starts turned off.
 
 | What it checks | How |
 |---|---|
-| Known malware | The rules of XProtect, which Apple keeps up to date on every Mac, read and applied by Brisa |
+| Known malware | Every rule of XProtect, which Apple keeps up to date on every Mac, its older list, and the makers and programs that Apple stopped trusting |
+| New malware | Habits that honest programs do not have together: false windows that ask for your password, commands hidden in code, downloads that run at once, hidden miners |
 | Apps | Whether they are signed, and whether they changed after that |
-| What opens by itself | The programs macOS starts for you, with a list you can always see |
-| Archives, installers and disk images | The ones you choose, and the ones in Downloads and on the Desktop. Each one opens in a folder of its own, is read and goes away. Nothing inside runs |
+| Archives, installers and disk images | Up to four inside each other. Each one opens in a folder of its own, is read and goes away. Nothing inside runs. A disk image that arrives waits for **Look inside** |
 | Items you choose | Also [ClamAV](https://www.clamav.net), if you have it installed |
 
-The same screen shows whether Gatekeeper, System Integrity Protection, FileVault and the Firewall are on.
+Each finding says what it is, how sure Brisa is, what it could do and what to do now:
 
-Nothing leaves the Mac, and nothing moves to the Trash without your click. The result says how many files were read and how many were not:
+- **Quarantine** ends the program, takes away its permissions and keeps it closed. **Put back** returns it as it was.
+- **Move to Trash** sends it there. Brisa never erases it.
+- **I trust it** is for that file as it is now. If it changes, Brisa tells you again.
+
+**Opens by itself** lists what starts with your Mac and the settings that malware likes to change, with what is odd first. The first page also shows whether Gatekeeper, System Integrity Protection, FileVault and the Firewall are on.
+
+Nothing leaves the Mac. The result says how many files were read and how many were not:
 
 - A quick or full scan leaves out pictures, video and documents above 20 MB, which never run. Choose one by hand to read it too.
 - Without Full Disk Access, a full scan leaves out Mail, Messages, Photos and data of other apps.
 - Archives with a password stay closed.
 
-No scan proves that a Mac is safe. A clean result means that nothing known was found.
+The live protection checks files when they arrive. It does not stop a program before it opens, which macOS does with its own rules. No scan proves that a Mac is safe. A clean result means that nothing known was found.
 
 ### Test the internet
 
@@ -218,25 +267,31 @@ Sites go to `/etc/hosts`, in a part of its own, and addresses to the firewall of
 
 ### Ask an AI
 
-**Ask AI** has three ways, and all of them start with you:
+**Ask AI** has two places, and every question starts with you:
 
 | | What it does | What it uses |
 |---|---|---|
 | **Chat** | Answers inside Brisa, with the readings of the moment and buttons for the next step | Your ChatGPT plan, through [Codex](https://openai.com/codex/), or a key of Claude, OpenAI or Gemini |
-| **Other apps** | Writes the question with the readings, copies it and opens Claude, ChatGPT or Gemini | The plan you already have |
-| **Connect** | Lets the assistant ask Brisa by itself, in any conversation | The plan you already have |
+| **Ask elsewhere**, in the chat | Writes the question with the readings, copies it and opens Claude, ChatGPT or Gemini | The plan you already have |
+| **Connections** | One list with everything: who answers in the chat, and which assistants may ask Brisa by themselves | The plan you already have, or your key |
 
-With Codex installed, **Sign in** opens the browser once and the chat uses your ChatGPT plan. Anthropic and Google do not let other apps use their plans, so in the chat they need a key, which is billed apart. Keys stay in the Keychain of macOS. **What goes** shows everything that leaves with a question.
+- **Provider and model.** The control in the field of the chat says who answers and with which model. Change both at any time, also in the middle of a conversation. Each answer keeps who gave it.
+- **History.** Your conversations stay beside the chat, only on this Mac. Search, continue, rename or delete them, or turn the history off. The readings and the keys are never kept in it.
+- **What goes** shows everything that leaves with a question.
 
-**Connect** is one click for the Claude app, Claude Code, ChatGPT and Codex, Antigravity and Gemini CLI. It adds Brisa to their settings as a local, read-only [MCP](https://modelcontextprotocol.io) tool, keeps a copy of the old file and takes it out with **Disconnect**:
+With Codex installed, **Sign in** opens the browser once and the chat uses your ChatGPT plan. Anthropic and Google do not let other apps use their plans, so in the chat they need a key, which is billed apart. Keys stay in the Keychain of macOS.
+
+Letting an assistant read this Mac is one click for the Claude app, Claude Code, ChatGPT and Codex, Antigravity and Gemini CLI. Brisa enters their settings as a local, read-only [MCP](https://modelcontextprotocol.io) tool, keeps a copy of the old file and leaves with **Disconnect**:
 
 | Tool | What it reads |
 |---|---|
 | `mac_overview` | Model, CPU, memory, pressure, heat and free space |
 | `top_processes` | The processes that use the most CPU or memory |
 | `temperature` | Each part, the fans and the heat level |
+| `health` | Capacity, cycles and condition of the battery, and the life left in each disk |
 | `network` | Connection, Wi-Fi signal and VPN, without addresses |
 | `security` | The protections of macOS and the result of the last malware scan |
+| `recent_alerts` | The kind, the title and how long ago, without names |
 
 ### Keep it in the menu bar
 
@@ -250,8 +305,8 @@ For a first test, clear the suggested folders and add a disposable one inside Do
 
 | Keys | Action |
 |---|---|
-| **⌘1** to **⌘8** | Overview, Processes, Temperature, Storage, Cleanup, Security, Network and Ask AI |
-| **⌘F** | Find in the current screen |
+| **⌘1** to **⌘9** | Overview, Processes, Temperature, Health, Storage, Cleanup, Security, Network and Ask AI |
+| **⌘F** | Find in the current screen. In Cleanup, anywhere on the Mac |
 | **⌘R** | Refresh the readings |
 | **⌘[** | Back |
 | **⌘,** | Settings |
@@ -264,6 +319,8 @@ For a first test, clear the suggested folders and add a disposable one inside Do
 | CPU | Needs two readings for the first value. For a process it is per core and can pass 100% |
 | Memory | An estimate that can differ from Activity Monitor. The pressure macOS reports is the best sign of a lack of memory |
 | Temperature | The average of the sensors of each part, with the hottest point beside it. That point is one spot of the chip and jumps in heavy work. Apple does not document the sensors, so other apps may show a few degrees more or less. The warning comes only from the heat level of macOS |
+| Battery | The capacity is the number of System Settings. Under 80% it counts as worn, which is the mark Apple uses |
+| Life of a disk | What the disk itself reports about its wear. It does not foresee every failure, so keep a backup |
 | VPN | A tunnel with an address of its own. iCloud Private Relay and proxies inside a browser do not show |
 | Reclaimable | What macOS can free by itself. The Finder already counts it as available |
 | Size of the items | Estimated space on disk. Clones, compression and snapshots can change the total |
@@ -275,10 +332,11 @@ Short, soft sounds follow the actions. Turn them off in **Settings** or with **G
 ## Safety
 
 - **Your files, your choice.** You can select anything of yours. What deserves care, as keys, projects or synced files, says so and is never recommended.
-- **Protected for real.** What macOS, your account or another user needs cannot be selected: system folders, the Keychain, mail, messages, settings and the standard folders of your account.
+- **Protected for real.** What macOS, your account or another user needs cannot be selected: system folders, the Keychain, mail, messages, settings of macOS and the standard folders of your account.
+- **Threats wait for you.** Nothing found by the protection moves by itself. The quarantine can be undone, and never erases.
 - **Checked twice.** Each item is checked again at the moment it moves. If it changed, or if a folder has something new inside, it stays.
 - **No dangerous shortcuts.** Brisa does not follow links or cross to other volumes. It deletes for good in one case only: when you press **Empty Trash…** and confirm.
-- **Apps are separate.** Removing an app has its own confirmation and does not include its files.
+- **Apps are separate.** Removing an app has its own confirmation. What it leaves is shown apart, and goes only if you choose it.
 - **You decide about processes.** Each stop is confirmed, and force comes only after a request without an answer.
 - **Assistants only read.** No assistant can stop a process, move a file or change a setting. In the chat they suggest, and a button takes you to the place where you decide.
 - **Nothing hidden in the system.** Blocking is the only change Brisa makes to the files of macOS, with your password. After you remove the last entry, only a copy of the first `/etc/hosts` stays beside it.
@@ -292,7 +350,8 @@ Brisa asks once, the first time it opens, and works without them. To see them ag
 | Permission | What it is for |
 |---|---|
 | Full Disk Access | Measures every folder and lets the malware scan read all of them |
-| Downloads, Documents and Desktop | The scans, when full access is off |
+| Downloads, Documents and Desktop | The scans and the live protection, when full access is off |
+| Notifications | Shows the alerts outside Brisa |
 | Finder | Empties the Trash and removes apps that need your password |
 | App Management | macOS asks the first time an app goes to the Trash |
 
@@ -312,7 +371,7 @@ The app uses the Hardened Runtime and runs outside the App Sandbox, because it r
 
 ## Tests
 
-Rules for scanning, protection, cleanup, malware, blocking, chat and sensors:
+Rules for scanning, search, protection, cleanup, malware, alerts, health, blocking, chat and sensors:
 
 ```bash
 swift test --package-path BrisaCore
@@ -337,10 +396,10 @@ Brisa/
 ├── Features/       One folder per screen
 ├── Resources/      Icon, fonts and sounds
 └── Services/       System readings, scans, blocking, chat and permissions
-BrisaCore/          Scanning, protection, malware rules, blocking and formulas, without interface
+BrisaCore/          Scanning, search, protection, malware rules, alerts, blocking and formulas, without interface
 BrisaTests/         App and macOS integration
 BrisaUITests/       Every screen, a complete cleanup and screenshots
-Tools/              Scripts for the interface sounds and the screenshots
+Tools/              Scripts for the sounds, the screenshots and the comparison of the malware engine
 docs/               Specification, architecture, tests and report
 ```
 
