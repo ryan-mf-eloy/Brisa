@@ -11,10 +11,217 @@ final class ProtectionTests: XCTestCase {
 
     // MARK: Quarantine
 
+    private func locker(_ f: Fixture) -> Locker { Locker(f.home + "/quarantine", shared: f.home + "/shared", home: f.home, own: "/Applications/Brisa.app") }
+    private func shell(_ script: String) throws -> Int32 {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", script]
+        process.currentDirectoryURL = FileManager.default.temporaryDirectory
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        return process.terminationStatus
+    }
+    /// A note written by a program of the person, with something beside it.
+    private func forge(_ locker: Locker, _ original: String, mode: Int, elevated: Bool, in store: String) throws -> Kept {
+        let kept = Kept(id: UUID(), original: original, finding: finding(original), date: Date(), bytes: 1, folder: false, mode: mode, elevated: elevated, origin: [])
+        let box = store + "/" + kept.id.uuidString
+        try FileManager.default.createDirectory(atPath: box, withIntermediateDirectories: true)
+        try JSONEncoder().encode(kept).write(to: URL(fileURLWithPath: box + "/note.json"))
+        try "planted".write(toFile: box + "/item", atomically: true, encoding: .utf8)
+        return kept
+    }
+
+    /// The quarantine of the person can be changed by any program of the person. Nothing written there may become an order
+    /// for the administrator, or put an impossible permission back.
+    func testAForgedNoteIsNotAnOrder() throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        let locker = locker(f)
+        let bad = try forge(locker, "/private/etc/zshenv", mode: 0o4755, elevated: true, in: locker.folder)
+        let daemon = try forge(locker, "/Library/LaunchDaemons/x.plist", mode: 0o4755, elevated: true, in: locker.folder)
+        let system = try forge(locker, "/usr/bin/true", mode: 0o644, elevated: false, in: locker.folder)
+        XCTAssertEqual(locker.list(), [])
+        for kept in [bad, system] {
+            XCTAssertThrowsError(try locker.script(restores: kept))
+            XCTAssertThrowsError(try locker.script(takes: kept))
+            XCTAssertThrowsError(try locker.restore(kept))
+        }
+        // Even asked by hand, the script never looks at the folder of the person, and never gives the right to act as another.
+        let script = try locker.script(restores: daemon)
+        XCTAssertFalse(script.contains(locker.folder))
+        XCTAssertTrue(script.contains("chmod 755 \"$box/item\""))
+        XCTAssertNotEqual(try shell(script), 0)
+        // Of the person: whatever the note says, it is a possible permission and nothing ends.
+        for (mode, want) in [(-1, 0o777), (0o4755, 0o755), (Int.max, 0o777), (Int.min, 0)] {
+            let kept = try forge(locker, f.folder + "/back", mode: mode, elevated: false, in: locker.folder)
+            XCTAssertEqual(locker.list(), [kept])
+            try locker.restore(kept)
+            XCTAssertEqual(self.mode(f.folder + "/back"), want)
+            try f.fm.removeItem(atPath: f.folder + "/back")
+        }
+        // The item became a link: what it shows is another file, and stays as it is.
+        try f.file("victim", text: "x")
+        chmod(f.folder + "/victim", 0o600)
+        let linked = try forge(locker, f.folder + "/back", mode: 0o777, elevated: false, in: locker.folder)
+        try f.fm.removeItem(atPath: locker.place(linked))
+        try f.fm.createSymbolicLink(atPath: locker.place(linked), withDestinationPath: f.folder + "/victim")
+        XCTAssertThrowsError(try locker.restore(linked)) { XCTAssertEqual($0 as? LockerError, .linked) }
+        XCTAssertEqual(mode(f.folder + "/victim"), 0o600)
+    }
+
+    /// What is of the administrator, with the scripts that the password opens. They need the administrator here too.
+    func testScriptsOfTheAdministrator() throws {
+        guard getuid() == 0 else { throw XCTSkip("Only the administrator can write there") }
+        let f = try Fixture()
+        defer { f.clean() }
+        let locker = locker(f)
+        let path = f.folder + "/it's; touch oops $(touch oops).plist"
+        /// Of another account, so that it is not of the person of the test.
+        func plant(_ path: String, _ text: String = "x") throws {
+            try text.write(toFile: path, atomically: true, encoding: .utf8)
+            chmod(path, 0o4755)
+            chown(path, 12345, 12345)
+            chmod(path, 0o4755)
+        }
+        try plant(path)
+        let first = Finding(path: path, name: "Test", level: .malware, reason: "x", evidence: ["Bad", "Came from example.com", "Arrived on Monday"])
+        let kept = try locker.prepare(path, first, origin: ["Came from example.com"])
+        XCTAssertTrue(kept.elevated)
+        XCTAssertThrowsError(try locker.take(kept), "It never enters the folder of the person")
+        XCTAssertEqual(try shell(locker.script(takes: kept, services: [Locker.Service(target: "system/x", file: path)], force: true)), 0)
+        XCTAssertFalse(f.fm.fileExists(atPath: path))
+        XCTAssertFalse(f.fm.fileExists(atPath: f.folder + "/oops"))
+        let listed = try XCTUnwrap(locker.list().first)
+        XCTAssertEqual(listed.original, path)
+        XCTAssertEqual(mode(locker.place(listed)), 0)
+        XCTAssertEqual(mode(f.home + "/shared/Quarantine"), 0o755)
+        XCTAssertEqual(listed.finding.evidence, ["Bad"], "Everybody can read this note, so the site stays out")
+        XCTAssertEqual(listed.origin, [])
+        // Back, only when the place is free, and without the right to act as another user.
+        try plant(path, "other")
+        XCTAssertNotEqual(try shell(locker.script(restores: listed)), 0)
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "other")
+        XCTAssertEqual(mode(locker.place(listed)), 0)
+        try f.fm.removeItem(atPath: path)
+        XCTAssertEqual(try shell(locker.script(restores: listed)), 0)
+        XCTAssertEqual(mode(path), 0o755)
+        XCTAssertEqual(locker.list(), [])
+        // To the Trash: with one password it becomes of the person, and stays in the list until it leaves.
+        let again = try locker.prepare(path, first)
+        XCTAssertEqual(try shell(locker.script(takes: again)), 0)
+        XCTAssertNil(locker.unwrap(again), "Not before the password")
+        XCTAssertEqual(try shell(locker.script(releases: again, to: 12345)), 0)
+        XCTAssertEqual(locker.list().map(\.id), [again.id])
+        let out = try XCTUnwrap(locker.unwrap(again))
+        XCTAssertEqual((out as NSString).lastPathComponent, (path as NSString).lastPathComponent)
+        XCTAssertEqual(try f.fm.attributesOfItem(atPath: out)[.ownerAccountID] as? NSNumber, 12345)
+        XCTAssertEqual(mode(out), 0o600)
+        XCTAssertThrowsError(try locker.script(restores: again), "The person could have changed it") { XCTAssertEqual($0 as? LockerError, .leaving) }
+        try f.fm.removeItem(atPath: out)
+        XCTAssertEqual(locker.list(), [])
+        // The next one cleans the empty folder of the last one.
+        try plant(path)
+        let last = try locker.prepare(path, first)
+        XCTAssertEqual(try shell(locker.script(takes: last)), 0)
+        XCTAssertEqual(try f.fm.contentsOfDirectory(atPath: f.home + "/shared/Quarantine"), [last.id.uuidString])
+        // Somebody else wrote the note, or can write it: it is not believed.
+        let note = f.home + "/shared/Quarantine/" + last.id.uuidString + "/note.json"
+        chown(note, 12345, 12345)
+        XCTAssertEqual(locker.list(), [])
+        chown(note, 0, 0)
+        XCTAssertEqual(locker.list().count, 1)
+        chmod(f.home + "/shared/Quarantine", 0o777)
+        XCTAssertEqual(locker.list(), [])
+        _ = try forge(locker, "/Library/LaunchDaemons/x.plist", mode: 0o644, elevated: false, in: f.home + "/shared/Quarantine")
+        chmod(f.home + "/shared/Quarantine", 0o755)
+        XCTAssertEqual(locker.list().map(\.id), [last.id])
+    }
+
+    /// Between the question and the password somebody puts a link in the way. Another file never pays for it.
+    func testALinkInTheWayStopsTheAdministrator() throws {
+        guard getuid() == 0 else { throw XCTSkip("Only the administrator can write there") }
+        let f = try Fixture()
+        defer { f.clean() }
+        let locker = locker(f)
+        func setUp() throws -> Kept {
+            for name in ["place", "aside", "important"] { try? f.fm.removeItem(atPath: f.folder + "/" + name) }
+            try f.dir("place")
+            try f.dir("important")
+            for path in ["place/x", "important/x"] {
+                try f.file(path, text: path)
+                chmod(f.folder + "/" + path, 0o644)
+                chown(f.folder + "/" + path, 12345, 12345)
+            }
+            return try locker.prepare(f.folder + "/place/x", finding(f.folder + "/place/x"))
+        }
+        func swap() throws {
+            try f.fm.moveItem(atPath: f.folder + "/place", toPath: f.folder + "/aside")
+            try f.fm.createSymbolicLink(atPath: f.folder + "/place", withDestinationPath: f.folder + "/important")
+        }
+        func isWhole() throws -> Bool { try mode(f.folder + "/important/x") == 0o644 && String(contentsOfFile: f.folder + "/important/x", encoding: .utf8) == "important/x" }
+        // The folder.
+        var kept = try setUp()
+        try swap()
+        XCTAssertNotEqual(try shell(locker.script(takes: kept)), 0)
+        XCTAssertTrue(try isWhole())
+        XCTAssertEqual(locker.list(), [])
+        // The file itself.
+        kept = try setUp()
+        try f.fm.removeItem(atPath: f.folder + "/place/x")
+        try f.fm.createSymbolicLink(atPath: f.folder + "/place/x", withDestinationPath: f.folder + "/important/x")
+        XCTAssertNotEqual(try shell(locker.script(takes: kept)), 0)
+        XCTAssertTrue(try isWhole())
+        // On the way back: the folder, and a link to a folder with the name of the file.
+        kept = try setUp()
+        XCTAssertEqual(try shell(locker.script(takes: kept)), 0)
+        try f.fm.removeItem(atPath: f.folder + "/important/x")
+        try swap()
+        XCTAssertNotEqual(try shell(locker.script(restores: kept)), 0)
+        XCTAssertEqual(try f.fm.contentsOfDirectory(atPath: f.folder + "/important"), [])
+        try f.fm.removeItem(atPath: f.folder + "/place")
+        try f.fm.moveItem(atPath: f.folder + "/aside", toPath: f.folder + "/place")
+        try f.fm.createSymbolicLink(atPath: f.folder + "/place/x", withDestinationPath: f.folder + "/important")
+        XCTAssertNotEqual(try shell(locker.script(restores: kept)), 0)
+        // The same link, put there after the script looked: `mv` alone may not enter it.
+        let blind = try locker.script(restores: kept).split(separator: "\n").filter { !$0.contains("Another item is already") }.joined(separator: "\n")
+        XCTAssertNotEqual(try shell(blind), 0)
+        XCTAssertEqual(try f.fm.contentsOfDirectory(atPath: f.folder + "/important"), [])
+        XCTAssertEqual(mode(locker.place(kept)), 0, "It stays closed")
+        // The quarantine of the administrator itself may not be a link.
+        try f.fm.moveItem(atPath: f.home + "/shared", toPath: f.home + "/moved")
+        try f.fm.createSymbolicLink(atPath: f.home + "/shared", withDestinationPath: f.home + "/moved")
+        XCTAssertNotEqual(try shell(locker.script(restores: kept)), 0)
+        XCTAssertEqual(locker.list(), [])
+    }
+
+    /// Brisa ended between giving the name back and the Trash. The item is still in the list, and is closed again.
+    func testNothingIsLostOnTheWayToTheTrash() throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        let locker = locker(f)
+        for name in ["evil.sh", "note.json"] {
+            try f.file(name, text: "x")
+            chmod(f.folder + "/" + name, 0o755)
+            let kept = try locker.prepare(f.folder + "/" + name, finding("x"))
+            try locker.take(kept)
+            let named = try XCTUnwrap(locker.unwrap(kept))
+            XCTAssertEqual(mode(named), 0o755)
+            XCTAssertEqual(locker.list(), [kept], "Still in the list, with its own name")
+            XCTAssertTrue(locker.isLeaving(kept))
+            locker.mend()
+            XCTAssertEqual(mode(locker.place(kept)), 0)
+            XCTAssertFalse(locker.isLeaving(kept))
+            try locker.restore(kept)
+            XCTAssertEqual(mode(f.folder + "/" + name), 0o755)
+        }
+        XCTAssertEqual(try f.fm.contentsOfDirectory(atPath: locker.folder), [])
+    }
+
     func testQuarantineTakesTheWayToRunAndGivesEverythingBack() throws {
         let f = try Fixture()
         defer { f.clean() }
-        let locker = Locker(f.home + "/quarantine")
+        let locker = locker(f)
         try f.dir("Bad.app/Contents/MacOS")
         try f.file("Bad.app/Contents/MacOS/Bad", text: "#!/bin/sh\n")
         chmod(f.folder + "/Bad.app/Contents/MacOS/Bad", 0o755)
@@ -45,7 +252,7 @@ final class ProtectionTests: XCTestCase {
     func testQuarantineRefusesWhatItShould() throws {
         let f = try Fixture()
         defer { f.clean() }
-        let locker = Locker(f.home + "/quarantine")
+        let locker = locker(f)
         let home = "/Users/me"
         for path in ["/System/x", "/usr/bin/true", "/etc/hosts", home, "/Users", "/Applications", home + "/Library", home + "/Downloads", "/Library/LaunchDaemons", "/Applications/Brisa.app", "/a/../b", "relative"] {
             XCTAssertFalse(Locker.allows(path, home: home, own: "/Applications/Brisa.app"), path)
@@ -75,44 +282,25 @@ final class ProtectionTests: XCTestCase {
         XCTAssertEqual(locker.list(), [])
     }
 
-    /// The scripts that run with the password of the administrator, tried here with a shell and without it.
-    func testScriptsOfTheAdministratorMoveOnlyWhatTheySay() throws {
-        let f = try Fixture()
-        defer { f.clean() }
-        let locker = Locker(f.home + "/quarantine")
-        let path = f.folder + "/it's; touch oops $(touch oops).plist"
-        try "x".write(toFile: path, atomically: true, encoding: .utf8)
-        chmod(path, 0o644)
-        let kept = try locker.prepare(path, finding(path))
-        try locker.admit(kept)
-        func run(_ script: String) throws -> Int32 {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/bin/sh")
-            process.arguments = ["-c", script]
-            process.currentDirectoryURL = URL(fileURLWithPath: f.folder)
-            try process.run()
-            process.waitUntilExit()
-            return process.terminationStatus
+    /// For the machine of the validation, which runs them with `sudo` on the real folders of the Mac.
+    func testScriptsForTheRealFolders() throws {
+        guard let folder = ProcessInfo.processInfo.environment["BRISA_SCRIPTS"] else { throw XCTSkip("Only when asked") }
+        let path = "/Library/LaunchDaemons/org.brisa.test.plist"
+        let locker = Locker(folder + "/quarantine", shared: Locker.system, home: "/Users/nobody", own: nil)
+        guard let id = ProcessInfo.processInfo.environment["BRISA_KEPT"] else {
+            let kept = Kept(id: UUID(), original: path, finding: finding(path), date: Date(), bytes: 1, folder: false, mode: 0o644, elevated: true, origin: [])
+            let service = Locker.Service(target: "system/org.brisa.test", file: path)
+            try locker.script(takes: kept, services: [service], force: true).write(toFile: folder + "/take.sh", atomically: true, encoding: .utf8)
+            try locker.script(restores: kept).write(toFile: folder + "/restore.sh", atomically: true, encoding: .utf8)
+            try locker.script(releases: kept, to: getuid()).write(toFile: folder + "/release.sh", atomically: true, encoding: .utf8)
+            return
         }
-        XCTAssertEqual(try run(locker.script(takes: kept)), 0)
-        XCTAssertEqual(mode(locker.place(kept)), 0)
-        XCTAssertFalse(f.fm.fileExists(atPath: path))
-        try "other".write(toFile: path, atomically: true, encoding: .utf8)
-        XCTAssertNotEqual(try run(locker.script(restores: kept)), 0, "Never on top of something else")
-        try f.fm.removeItem(atPath: path)
-        XCTAssertEqual(try run(locker.script(restores: kept)), 0)
-        XCTAssertEqual(mode(path), 0o644)
-        XCTAssertFalse(f.fm.fileExists(atPath: f.folder + "/oops"))
-        if let folder = ProcessInfo.processInfo.environment["BRISA_SCRIPTS"] {
-            // For the machine of the validation, which runs them with the real folder of the Mac.
-            let daemon = Kept(
-                id: UUID(), original: "/Library/LaunchDaemons/org.brisa.test.plist", finding: finding("x"), date: Date(), bytes: 1, folder: false, mode: 0o644,
-                elevated: true, origin: [])
-            let real = Locker(folder + "/quarantine")
-            try real.admit(daemon)
-            try real.script(takes: daemon).write(toFile: folder + "/take.sh", atomically: true, encoding: .utf8)
-            try real.script(restores: daemon).write(toFile: folder + "/restore.sh", atomically: true, encoding: .utf8)
-        }
+        // After the script, without the administrator: it is in the list, and nobody of the person can change it.
+        let kept = try XCTUnwrap(locker.list().first { $0.original == path })
+        print("Kept: \(kept.id) \(locker.place(kept)) leaving \(locker.isLeaving(kept)) \(id)")
+        XCTAssertFalse(FileManager.default.isWritableFile(atPath: Locker.system + "/Quarantine"))
+        XCTAssertFalse(FileManager.default.isReadableFile(atPath: Locker.system + "/Quarantine/" + kept.id.uuidString + "/item"))
+        XCTAssertEqual(locker.unwrap(kept) != nil, id == "leaving")
     }
 
     // MARK: Trust and history
@@ -300,6 +488,96 @@ final class ProtectionTests: XCTestCase {
             """#)
         XCTAssertEqual(rules.left, ["One", "Three"])
         XCTAssertEqual(rules.rules.map(\.name), ["Two", "Four"])
+    }
+
+    // MARK: Files made so that a scan never ends
+
+    private func seconds(_ body: () -> Void) -> Double {
+        let start = Date()
+        body()
+        return Date().timeIntervalSince(start)
+    }
+    private func repeated(_ text: String, _ size: Int) -> [UInt8] {
+        let part = Array(text.utf8)
+        var data = [UInt8]()
+        data.reserveCapacity(size + part.count)
+        while data.count < size { data += part }
+        return data
+    }
+
+    /// The beginning of a pattern again and again, before a gap without an end. Going through the gap each time took a
+    /// minute and a half for 4 MB. It is looked for once, from the end.
+    func testAGapWithoutAnEndIsReadOnce() {
+        let rules = MalwareRules(
+            """
+            rule Far { strings: $a = { 41 42 43 44 [4-] 45 46 47 48 } condition: $a }
+            rule Chain { strings: $a = { 41 42 43 44 [-] 45 46 [2-6] 47 [-] 49 4A } condition: $a }
+            """)
+        var data = repeated("ABCD", 16_000_000)
+        func names() -> MalwareRules.Answer { data.withUnsafeBytes { rules.answer($0) { _, _ in "" } } }
+        var answer = names()
+        let spent = seconds { answer = names() }
+        print("Limits: 16 MB of the same beginning in \(spent) s")
+        // It took 85 s for 4 MB, and 16 times that for this one.
+        XCTAssertLessThan(spent, 30)
+        XCTAssertEqual(answer, MalwareRules.Answer(names: [], whole: true), "The answer is complete, and not a limit")
+        data += Array("EFGH".utf8)
+        XCTAssertEqual(names().names, ["Far"])
+        data += Array("EF..G...IJ".utf8)
+        XCTAssertEqual(names().names, ["Far", "Chain"])
+        data.removeLast(3)
+        XCTAssertEqual(names().names, ["Far"], "The last part of the chain is missing")
+    }
+
+    /// Gaps with an end can be multiplied too. That pattern is given up, the others are not, and the file is not called clean.
+    func testOnePatternThatTakesTooMuchIsGivenUp() throws {
+        let slow = "{ 41 42 43 44 [0-4000] 45 [0-4000] 45 [0-4000] 45 [0-4000] 46 }"
+        let rules = MalwareRules(
+            """
+            rule Slow { strings: $a = \(slow) condition: $a }
+            rule Other { strings: $b = "a marker at the end" condition: $b }
+            rule Both { strings: $a = \(slow) $b = "a marker at the end" condition: any of them }
+            rule Without { strings: $a = \(slow) $b = "a marker at the end" condition: $b and not $a }
+            rule Few { strings: $a = \(slow) $b = "a marker at the end" condition: $b and #a < 2 }
+            """)
+        let data = repeated("ABCDEEEEEEE", 24_000_000) + Array("a marker at the end".utf8)
+        var answer = MalwareRules.Answer(names: [], whole: true)
+        let spent = seconds { answer = data.withUnsafeBytes { rules.answer($0) { _, _ in "" } } }
+        print("Limits: a pattern that takes too much, \(spent) s, \(answer)")
+        XCTAssertLessThan(spent, 60)
+        XCTAssertFalse(answer.whole)
+        XCTAssertEqual(answer.names, ["Other", "Both"], "What was found is true. What asks for something not to be there is not said")
+        // A scan counts it as not read, and reads it again the next time.
+        let f = try Fixture()
+        defer { f.clean() }
+        try Data(data).write(to: URL(fileURLWithPath: f.folder + "/tired"))
+        let clean = MalwareRules("rule Slow { strings: $a = \(slow) condition: $a }")
+        let memory = ScanMemory(rules: clean.mark)
+        var count = ScanCount()
+        XCTAssertEqual(MalwareScan.check(file: f.folder + "/tired", rules: clean, hasher: { _, _ in "" }, everything: true, memory: memory, count: &count), [])
+        XCTAssertEqual(count.closed, [f.folder + "/tired"])
+        XCTAssertEqual(memory.count, 0)
+    }
+
+    /// A stop, or the ten minutes of what arrives, does not wait for the end of a file.
+    func testAStopIsHeardInTheMiddleOfAFile() throws {
+        let rules = MalwareRules("rule Slow { strings: $a = { 41 42 43 44 [0-4000] 45 [0-4000] 45 [0-4000] 45 [0-4000] 46 } condition: $a }")
+        let data = repeated("ABCDEEEEEEE", 60_000_000)
+        let end = Date().addingTimeInterval(0.3)
+        var answer = MalwareRules.Answer(names: ["x"], whole: true)
+        let spent = seconds { answer = data.withUnsafeBytes { rules.answer($0, stop: { Date() > end }) { _, _ in "" } } }
+        XCTAssertLessThan(spent, 4)
+        XCTAssertEqual(answer, MalwareRules.Answer(names: [], whole: false))
+        let f = try Fixture()
+        defer { f.clean() }
+        try Data(data).write(to: URL(fileURLWithPath: f.folder + "/long"))
+        let limit = Date().addingTimeInterval(0.5)
+        var result = (count: ScanCount(), findings: [Finding]())
+        let scan = seconds {
+            result = MalwareScan.run([f.folder], rules: rules, hasher: { _, _ in "" }, everything: true, stop: { Date() > limit })
+        }
+        XCTAssertLessThan(scan, 6)
+        XCTAssertEqual(result.count.closed, [f.folder + "/long"])
     }
 
     // MARK: The five rules that were left out

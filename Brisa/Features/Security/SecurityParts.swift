@@ -146,8 +146,17 @@ struct CaseRow: View {
                     }
                 }.accessibilityElement(children: .combine)
             }
+            if movable, let warning = Self.warning(finding, guardian) {
+                Note(warning, symbol: "macwindow", tint: finding.level.color).accessibilityIdentifier("case-open")
+            }
             actions
         }.padding(.leading, 44).padding(.trailing, 14).padding(.top, 2).padding(.bottom, 16)
+    }
+
+    /// What will happen to an app that is open.
+    static func warning(_ finding: Finding, _ guardian: Guardian) -> String? {
+        guard let name = guardian.running(finding) else { return nil }
+        return finding.level == .malware ? "“\(name)” is open. Brisa ends it at once." : "“\(name)” is open. Brisa asks it to quit first."
     }
 
     private func answer(_ title: String, _ text: String) -> some View {
@@ -256,8 +265,10 @@ private struct LiveWind: View {
 
 struct LiveCard: View {
     @Environment(Sentinel.self) private var sentinel
+    private var working: Bool { sentinel.on && sentinel.trouble == nil }
     private var text: String {
         guard sentinel.on else { return "Nothing is checked until you ask. macOS goes on with its own protection." }
+        if let trouble = sentinel.trouble { return trouble + " Nothing is being checked now." }
         if let current = sentinel.current { return "Checking \(current)" }
         return sentinel.wide
             ? "Checks downloads, the Desktop, new apps and what starts to open by itself." : "Checks new apps and what starts to open by itself."
@@ -265,23 +276,24 @@ struct LiveCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 20) {
-                LiveWind(on: sentinel.on, pulse: sentinel.checked).frame(width: 118, height: 66)
+                LiveWind(on: working, pulse: sentinel.checked).frame(width: 118, height: 66)
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 10) {
                         Text("Live protection").font(Face.display(21))
-                        Text(sentinel.on ? "On" : "Off").font(Face.text(13, .bold)).foregroundStyle(sentinel.on ? Ink.mint : Ink.gold).steady()
+                        Text(working ? "On" : sentinel.on ? "Not working" : "Off").font(Face.text(13, .bold)).foregroundStyle(working ? Ink.mint : Ink.gold).steady()
                             .accessibilityIdentifier("live-state")
                     }
                     Text(text).secondaryText(13).lineLimit(2).truncationMode(.middle)
                 }
                 Spacer(minLength: 8)
-                if sentinel.on && sentinel.checked > 0 {
+                if sentinel.trouble != nil { Button("Try again") { sentinel.retry() }.buttonStyle(ActionStyle()).accessibilityIdentifier("live-retry") }
+                if working && sentinel.checked > 0 {
                     Fact("Today", sentinel.checked == 1 ? "1 checked" : "\(Fmt.count(sentinel.checked)) checked", tint: Ink.mint)
                 }
                 Button(sentinel.on ? "Turn off" : "Turn on") { sentinel.turn(!sentinel.on) }
                     .buttonStyle(ActionStyle(primary: !sentinel.on)).accessibilityIdentifier("live-switch")
             }.padding(.horizontal, 20).frame(height: 104)
-            if sentinel.on && !sentinel.wide { more }
+            if working && !sentinel.wide { more }
         }.card()
     }
 
@@ -354,7 +366,13 @@ struct StartupView: View {
 
     private var title: String {
         if serious > 0 { return serious == 1 ? "1 thing to look at" : "\(serious) things to look at" }
-        return "Nothing out of place"
+        // What nobody read is not in place, and not out of it.
+        return startup.closed.contains { $0 != Startup.loginItems } ? "Nothing odd in what was read" : "Nothing out of place"
+    }
+    private var closed: String {
+        let names = startup.closed.map { Fmt.path($0, home: guardian.home) }
+        let more = names.count > 3 ? " and \(names.count - 3) more" : ""
+        return "Not read: \(names.prefix(3).joined(separator: ", "))\(more). macOS or the administrator keeps it closed."
     }
     private var scope: String {
         var text = Fmt.items(startup.residents.count) + (startup.residents.count == 1 ? " that opens by itself" : " that open by themselves")
@@ -378,7 +396,7 @@ struct StartupView: View {
                         .buttonStyle(ActionStyle())
                 }.padding(.top, 4)
                 if !startup.closed.isEmpty {
-                    Note("Not seen: \(startup.closed.joined(separator: ", ").lowercased()). macOS shows it only with full access.", symbol: "hand.raised", tint: Ink.gold)
+                    Note(closed, symbol: "hand.raised", tint: Ink.gold).help(startup.closed.joined(separator: "\n"))
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
@@ -418,7 +436,7 @@ struct StartupView: View {
             case .nobody: (item.script ? "A script" : "Not signed", Ink.muted)
             case .gone: ("Its program is gone", Ink.muted)
             case .changed, .revoked: ("Changed", Ink.gold)
-            case .unknown: ("Runs a command", Ink.muted)
+            case .unknown: (startup.closed.contains(item.program ?? "") ? "Not read" : "Runs a command", Ink.muted)
             }
         return HStack(spacing: 12) {
             Circle().fill(item.off ? Ink.raised : color).frame(width: 8, height: 8)

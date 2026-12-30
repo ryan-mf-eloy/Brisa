@@ -53,6 +53,22 @@ final class ResidentTests: XCTestCase {
         XCTAssertEqual(level(item(["Label": "o", "Program": "/a/b.sh"], script: true, behavior: Habits.judge(HabitTests.thief))), .malware)
     }
 
+    /// macOS opens an item that only the administrator can read. Brisa cannot, and may not call it good.
+    func testAnItemThatCannotBeReadIsWorthALook() {
+        let closed = Residents.unread("/Library/LaunchDaemons/com.example.x.plist", closed: true)
+        XCTAssertEqual(closed.finding?.level, .suspicious)
+        XCTAssertEqual(closed.kind, .daemon)
+        XCTAssertEqual(closed.name, "com.example.x")
+        XCTAssertEqual(Residents.unread("/Users/me/Library/LaunchAgents/a.plist", closed: false).finding?.level, .notice)
+    }
+
+    func testProgramsThatRunWhatOthersWrite() {
+        for path in ["/bin/sh", "/usr/bin/osascript", "/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12", "/opt/homebrew/bin/node", "/x/Python", "/x/perl5.34"] {
+            XCTAssertTrue(Residents.isRunner(path), path)
+        }
+        for path in ["/Users/me/.x/update", "/x/pythonic", "/x/shell", "/x/nodes"] { XCTAssertFalse(Residents.isRunner(path), path) }
+    }
+
     func testTablesOfCron() {
         let table = """
             # m h dom mon dow command

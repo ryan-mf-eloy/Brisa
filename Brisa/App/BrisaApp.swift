@@ -302,7 +302,6 @@ private struct WorkFeedback: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onChange(of: guardian.busy) { _, busy in
-                guard !guardian.unattended else { return }
                 let end: Cue = guardian.stopped ? .stop : guardian.findings.isEmpty ? .scanDone : .notice
                 Soundboard.shared.play(busy ? .scanStart : end)
             }

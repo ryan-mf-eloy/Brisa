@@ -63,7 +63,8 @@ import SystemConfiguration
         }.value
         residents = snapshot.residents
         others = snapshot.others
-        closed = snapshot.closed
+        var seen = Set<String>()
+        closed = snapshot.closed.filter { seen.insert($0).inserted }
         places = snapshot.places
         programs = snapshot.programs
         self.trusted = trusted
@@ -84,6 +85,8 @@ import SystemConfiguration
     private final class Memory {
         let list: AppleList?
         private var known = [String: Tenant]()
+        /// Programs that open alone and that only the administrator can read.
+        private(set) var closed = [String]()
         init(_ list: AppleList?) { self.list = list }
         func look(_ path: String) -> Tenant {
             if let tenant = known[path] { return tenant }
@@ -93,7 +96,17 @@ import SystemConfiguration
         }
         private func read(_ path: String) -> Tenant {
             var folder: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: path, isDirectory: &folder) else { return Tenant(exists: false, maker: .gone) }
+            guard FileManager.default.fileExists(atPath: path, isDirectory: &folder) else {
+                var info = stat()
+                guard stat(path, &info) != 0, errno == EACCES || errno == EPERM else { return Tenant(exists: false, maker: .gone) }
+                // Inside a folder that is closed there is no way to know.
+                closed.append(path)
+                return Tenant(exists: true, maker: .unknown)
+            }
+            guard Darwin.access(path, R_OK) == 0 else {
+                closed.append(path)
+                return Tenant(exists: true, maker: .unknown)
+            }
             var behavior: Behavior?
             var script = false
             if !folder.boolValue, let handle = FileHandle(forReadingAtPath: path) {
@@ -117,30 +130,56 @@ import SystemConfiguration
         launchd(home, isolated, memory, &all)
         terminal(home, isolated, &all)
         names(home, isolated, &all)
-        guard !isolated else { return all }
+        guard !isolated else {
+            all.closed += memory.closed
+            return all
+        }
         background(memory, &all)
         timers(quiet, &all)
         boot(home, memory, &all)
         network(&all)
         policies(home, &all)
         running(memory, &all)
+        all.closed += memory.closed
         return all
     }
 
     private nonisolated static func contents(_ folder: String) -> [String] {
         ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).sorted()
     }
-    private nonisolated static func text(_ path: String) -> String? {
-        guard let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size]) as? Int, size > 0, size < 2_000_000 else { return nil }
-        return FileManager.default.contents(atPath: path).map { String(decoding: $0, as: UTF8.self) }
+    /// The same, for the places where a closed door has to be told.
+    private nonisolated static func contents(_ folder: String, _ all: inout Snapshot) -> [String] {
+        if FileManager.default.fileExists(atPath: folder), Darwin.access(folder, R_OK) != 0 { all.closed.append(folder) }
+        return contents(folder)
+    }
+    private nonisolated static func text(_ path: String, _ all: inout Snapshot) -> String? {
+        guard let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size]) as? Int, size > 0 else { return nil }
+        guard size < 2_000_000, let data = FileManager.default.contents(atPath: path) else {
+            all.closed.append(path)
+            return nil
+        }
+        return String(decoding: data, as: UTF8.self)
     }
 
     private nonisolated static func launchd(_ home: String, _ isolated: Bool, _ memory: Memory, _ all: inout Snapshot) {
         for folder in folders(home, isolated) {
             all.places += 1
-            for name in contents(folder) where name.hasSuffix(".plist") {
+            for name in contents(folder, &all) where name.hasSuffix(".plist") {
                 let path = folder + "/" + name
-                guard let plist = NSDictionary(contentsOfFile: path) as? [String: Any] else { continue }
+                guard let data = FileManager.default.contents(atPath: path) else {
+                    // It may have left between the list and now.
+                    guard FileManager.default.fileExists(atPath: path) else { continue }
+                    all.closed.append(path)
+                    all.residents.append(Residents.unread(path, closed: true))
+                    continue
+                }
+                // An empty file opens nothing.
+                guard !data.isEmpty else { continue }
+                guard let plist = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any] else {
+                    all.closed.append(path)
+                    all.residents.append(Residents.unread(path, closed: false))
+                    continue
+                }
                 all.residents.append(Residents.launch(path, plist, look: memory.look))
             }
         }
@@ -152,7 +191,7 @@ import SystemConfiguration
         if !isolated { files += ["/etc/zshrc", "/etc/zprofile", "/etc/zshenv", "/etc/zlogin", "/etc/bashrc", "/etc/profile"] }
         all.places += 1
         for path in files {
-            guard let text = text(path) else { continue }
+            guard let text = text(path, &all) else { continue }
             let item = Residents.script(path, text, kind: .shell)
             // Almost everybody has one. Only the odd ones are shown.
             if item.finding != nil { all.residents.append(item) }
@@ -162,7 +201,7 @@ import SystemConfiguration
     private nonisolated static func names(_ home: String, _ isolated: Bool, _ all: inout Snapshot) {
         let path = isolated ? home + "/hosts" : "/etc/hosts"
         all.places += 1
-        if let text = text(path) { all.others += Detours.hosts(text, place: path) }
+        if let text = text(path, &all) { all.others += Detours.hosts(text, place: path) }
     }
 
     // MARK: What macOS keeps
@@ -197,6 +236,8 @@ import SystemConfiguration
         func encode(with coder: NSCoder) {}
     }
 
+    nonisolated static let loginItems = "the items that apps registered in Login Items"
+
     struct Registered: Sendable {
         let name, identifier, program: String?
         let words: [String]
@@ -226,7 +267,7 @@ import SystemConfiguration
 
     private nonisolated static func background(_ memory: Memory, _ all: inout Snapshot) {
         guard let items = registered() else {
-            all.closed.append("Items that apps registered in Login Items")
+            all.closed.append(loginItems)
             return
         }
         all.places += 1
@@ -254,7 +295,7 @@ import SystemConfiguration
         }
         for folder in ["/etc/periodic/daily", "/etc/periodic/weekly", "/etc/periodic/monthly", "/usr/local/etc/periodic/daily"] {
             for name in contents(folder) where Int(name.prefix(3)) == nil || folder.hasPrefix("/usr/local") {
-                if let text = text(folder + "/" + name) { all.residents.append(Residents.script(folder + "/" + name, text, kind: .boot)) }
+                if let text = text(folder + "/" + name, &all) { all.residents.append(Residents.script(folder + "/" + name, text, kind: .boot)) }
             }
         }
     }
@@ -262,11 +303,11 @@ import SystemConfiguration
     private nonisolated static func boot(_ home: String, _ memory: Memory, _ all: inout Snapshot) {
         all.places += 1
         for path in ["/etc/rc.local", "/etc/launchd.conf", "/etc/daily.local", "/etc/weekly.local", "/etc/monthly.local"] {
-            if let text = text(path) { all.residents.append(Residents.script(path, text, kind: .boot)) }
+            if let text = text(path, &all) { all.residents.append(Residents.script(path, text, kind: .boot)) }
         }
         for name in contents("/Library/StartupItems") where !name.hasPrefix(".") {
             let path = "/Library/StartupItems/\(name)/\(name)"
-            if let text = text(path) { all.residents.append(Residents.script(path, text, kind: .boot)) }
+            if let text = text(path, &all) { all.residents.append(Residents.script(path, text, kind: .boot)) }
         }
         let window = NSDictionary(contentsOfFile: "/Library/Preferences/com.apple.loginwindow.plist")
         for key in ["LoginHook", "LogoutHook"] {
@@ -286,7 +327,7 @@ import SystemConfiguration
             ("/Library/Audio/Plug-Ins/HAL", false), ("/Library/Internet Plug-Ins", false), ("/Library/Extensions", true),
         ]
         for (folder, deep) in inside {
-            for name in contents(folder) where !name.hasPrefix(".") && name.contains(".") {
+            for name in contents(folder, &all) where !name.hasPrefix(".") && name.contains(".") {
                 let path = folder + "/" + name
                 let maker = memory.look(path).maker
                 guard maker != .apple else { continue }
@@ -299,7 +340,7 @@ import SystemConfiguration
                 all.residents.append(Resident(kind: .plugin, name: name, place: path, program: path, maker: maker, finding: finding))
             }
         }
-        if let text = text(home + "/.ssh/authorized_keys") {
+        if let text = text(home + "/.ssh/authorized_keys", &all) {
             let keys = text.split(separator: "\n").filter { !$0.hasPrefix("#") && $0.contains(" ") }
             if !keys.isEmpty {
                 all.others.append(
