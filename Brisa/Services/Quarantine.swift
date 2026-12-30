@@ -27,7 +27,7 @@ enum Quarantine {
         func isInside(_ item: String) -> Bool { item == path || item.hasPrefix(path + "/") }
         for pid in pids.prefix(max(0, min(count, pids.count))) where pid > 1 && pid != getpid() {
             guard br_process_path(pid, &name, 4096) != 0 else { continue }
-            let program = String(cString: name)
+            let program = String(decoding: name.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
             var sample = ProcessSample()
             let known = br_process(pid, &sample, nil, 0) != 0
             let mine = known && sample.uid == getuid()

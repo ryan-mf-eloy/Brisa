@@ -62,7 +62,7 @@ What changed since `main` at `3981b11`, keeping the architecture, the identity a
 - **Quick, full or chosen scan** of apps, folders and files, also by itself every day, week or month, and then only what changed. ClamAV joins in for chosen items when it is installed.
 - **More knowledge.** The reader of rules lost about a hundred of the rules of Apple without saying it. All of them work now, with the older list of Apple, the makers and programs without trust, and the habits of malware: false windows for the password, hidden commands, downloads that run at once and miners.
 - **Opens by itself** is an audit of what starts with the Mac and of the settings that malware changes, with the evidence and what to do.
-- **Quarantine** ends the program, takes away its permissions and gives it back as it was. Nothing is erased.
+- **Quarantine** takes away the permissions of an item and gives it back as it was. Known malware is ended at once, and any other app is asked to quit first. Nothing is erased. A program with the right to run as another user comes back without it.
 - **Archives, installers and disk images** are opened, read and closed again, up to four inside each other, without running anything.
 - **Protections of macOS** — Gatekeeper, System Integrity Protection, FileVault and the Firewall show whether they are on.
 - **Honest results.** The screen says how many rules were used, what was not read and that a clean result is not a proof.

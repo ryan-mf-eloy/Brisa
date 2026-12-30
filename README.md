@@ -239,7 +239,7 @@ To look for what is already there, choose **Quick scan**, **Full scan** or **Cho
 
 Each finding says what it is, how sure Brisa is, what it could do and what to do now:
 
-- **Quarantine** ends the program, takes away its permissions and keeps it closed. **Put back** returns it as it was.
+- **Quarantine** takes away its permissions and keeps it closed. Known malware is ended at once, and any other app is asked to quit first. **Put back** returns it as it was.
 - **Move to Trash** sends it there. Brisa never erases it.
 - **I trust it** is for that file as it is now. If it changes, Brisa tells you again.
 
