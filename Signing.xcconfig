@@ -1,0 +1,7 @@
+// How Brisa is signed. By itself, only for this Mac and with a new signature in each build, so macOS forgets the
+// permissions given to the build before. `Tools/keep_permissions.sh` changes that, once on each Mac.
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = -
+
+// Written by that script. It never goes to the repository.
+#include? "Signing.local.xcconfig"
