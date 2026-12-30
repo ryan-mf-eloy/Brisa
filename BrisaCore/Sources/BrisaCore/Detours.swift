@@ -75,7 +75,8 @@ public enum Detours {
     public static func proxy(_ settings: [String: Any]) -> Finding? {
         func on(_ key: String) -> Bool { (settings[key] as? NSNumber)?.intValue == 1 || settings[key] as? Int == 1 }
         let place = "Network settings"
-        if on("ProxyAutoConfigEnable"), let file = settings["ProxyAutoConfigURLString"] as? String, !file.contains("org.brisa") {
+        // The one that Brisa writes to block sites sends nothing anywhere.
+        if on("ProxyAutoConfigEnable"), let file = settings["ProxyAutoConfigURLString"] as? String, BlockPlan.zones(ofAutomaticFile: file) == nil {
             let host = URL(string: file)?.host ?? ""
             let bare = reach(host) == .outside
             let hidden = file.hasPrefix("file:") && (Residents.isPassing(URL(string: file)?.path ?? "") || Residents.isHidden(URL(string: file)?.path ?? ""))

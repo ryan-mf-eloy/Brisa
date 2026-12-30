@@ -507,6 +507,47 @@ final class BlockPlanTests: XCTestCase {
         XCTAssertNil(BlockPlan.zones(ofAutomaticFile: "http://example.com/proxy.pac"))
     }
 
+    /// What Brisa writes to block is not a finding of what Brisa checks, and nobody hides behind its name.
+    func testTheProtectionKnowsWhatTheBlockWrites() throws {
+        let plan = try mac()
+        var list = BlockList(addresses: ["198.51.100.7"])
+        try list.add("youtube.com", until: Date(timeIntervalSinceNow: 3600))
+        XCTAssertEqual(try shell(["-c", plan.script(list)]).status, 0)
+        let address = try XCTUnwrap(try proxies("AAAA-1")?["ProxyAutoConfigURLString"] as? String)
+        func proxy(_ address: String) -> Finding? { Detours.proxy(["ProxyAutoConfigEnable": 1, "ProxyAutoConfigURLString": address]) }
+        XCTAssertNil(proxy(address))
+        let file = String(decoding: try XCTUnwrap(Data(base64Encoded: String(address.split(separator: ",")[1]))), as: UTF8.self)
+        for other in [
+            file.replacingOccurrences(of: "\"DIRECT\"", with: "\"PROXY 203.0.113.9:80\""),
+            file.replacingOccurrences(of: "|.youtu.be|", with: "|\";return\"PROXY 203.0.113.9:80\";var c=\"|"), file + "\nh=1", "// Brisa\n",
+        ] {
+            XCTAssertNotEqual(other, file)
+            let address = "data:application/x-ns-proxy-autoconfig;base64," + Data(other.utf8).base64EncodedString()
+            XCTAssertTrue(address.hasPrefix(BlockPlan.signature))
+            XCTAssertNotNil(proxy(address), other)
+        }
+        XCTAssertTrue(Detours.hosts(read("hosts"), place: "/etc/hosts").allSatisfy { $0.level == .notice })
+
+        // The program and the item of the system, as the live protection sees them when they arrive.
+        let program = home + "/tools/brisa/Brisa"
+        let rules = MalwareRules(OwnRules.source)
+        var count = ScanCount()
+        for path in [program, home + "/item.plist", home + "/tools/brisa/list", home + "/rules"] {
+            XCTAssertEqual(MalwareScan.check(file: path, rules: rules, hasher: { _, _ in "" }, everything: true, count: &count), [], path)
+        }
+        XCTAssertEqual(count.read, 4)
+        // In its real place, because here everything is in a folder of temporary files.
+        let place = BlockPlan.system.folder + "/Brisa"
+        let text = read("item.plist").replacingOccurrences(of: program, with: place)
+        let item = try XCTUnwrap(try PropertyListSerialization.propertyList(from: Data(text.utf8), format: nil) as? [String: Any])
+        let behavior = Habits.judge(read("tools/brisa/Brisa"), alone: true)
+        let resident = Residents.launch("/Library/LaunchDaemons/org.brisa.blocker.plist", item) {
+            Tenant(exists: $0 == place, maker: .nobody, script: true, behavior: behavior)
+        }
+        XCTAssertEqual(resident.program, place)
+        XCTAssertNil(resident.finding)
+    }
+
     private static let tools = #"""
         #!/usr/bin/python3
         # False programs of macOS. Each keeps its state in a file beside the test.

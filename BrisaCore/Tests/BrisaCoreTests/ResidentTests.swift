@@ -93,7 +93,8 @@ final class ResidentTests: XCTestCase {
         XCTAssertEqual(Detours.proxy(["HTTPSEnable": 1, "HTTPSProxy": "127.0.0.1", "HTTPSPort": 8888])?.level, .notice)
         XCTAssertEqual(Detours.proxy(["ProxyAutoConfigEnable": 1, "ProxyAutoConfigURLString": "http://203.0.113.9/p.pac"])?.level, .suspicious)
         XCTAssertEqual(Detours.proxy(["ProxyAutoConfigEnable": 1, "ProxyAutoConfigURLString": "http://proxy.company.example/p.pac"])?.level, .notice)
-        XCTAssertNil(Detours.proxy(["ProxyAutoConfigEnable": 1, "ProxyAutoConfigURLString": "file:///Library/Application%20Support/org.brisa.blocker/x.pac"]))
+        // The name of Brisa in an address says nothing about who wrote it.
+        XCTAssertNotNil(Detours.proxy(["ProxyAutoConfigEnable": 1, "ProxyAutoConfigURLString": "http://example.org/org.brisa.blocker/x.pac"]))
         XCTAssertNil(Detours.resolvers(["1.1.1.1", "8.8.8.8", "192.168.1.1", "2606:4700:4700::1111", "fe80::1"]))
         XCTAssertEqual(Detours.resolvers(["203.0.113.8"])?.level, .notice)
         XCTAssertEqual(Detours.resolvers(["82.163.143.135"])?.level, .malware)

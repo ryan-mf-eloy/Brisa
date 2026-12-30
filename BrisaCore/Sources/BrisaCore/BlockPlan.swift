@@ -99,14 +99,27 @@ public struct BlockPlan: Sendable {
         FileManager.default.contents(atPath: path).map { String(decoding: $0, as: UTF8.self) }
     }
 
-    /// The domains an automatic file made by Brisa closes, or nil when somebody else made it.
+    /// The domains an automatic file made by Brisa closes, or nil when somebody else made it. Everything but the names is
+    /// compared, so that a file with another way inside is never taken for this one.
     public static func zones(ofAutomaticFile address: String) -> Set<String>? {
         guard address.hasPrefix(signature), let comma = address.firstIndex(of: ","),
             let data = Data(base64Encoded: String(address[address.index(after: comma)...]))
         else { return nil }
-        let parts = String(decoding: data, as: UTF8.self).split(separator: "|")
-        return Set(parts.filter { $0.hasPrefix(".") }.map { String($0.dropFirst()) })
+        let text = String(decoding: data, as: UTF8.self)
+        guard text.hasPrefix(before), text.hasSuffix(after), text.count >= before.count + after.count else { return nil }
+        let names = text.dropFirst(before.count).dropLast(after.count).split(separator: "|")
+        let letters = Set("abcdefghijklmnopqrstuvwxyz0123456789-_.")
+        guard names.allSatisfy({ $0.hasPrefix(".") && $0.allSatisfy(letters.contains) }) else { return nil }
+        return Set(names.map { String($0.dropFirst()) })
     }
+    /// What the program below writes around the names.
+    private static let before = #"""
+        // Brisa
+        function FindProxyForURL(u,h){h="."+h.toLowerCase().replace(/[.]$/,"");var b="|
+        """#
+    private static let after = #"""
+        ";for(var i=0;i>=0;i=h.indexOf(".",i+1))if(b.indexOf("|"+h.substring(i)+"|")>=0)return"PROXY 127.0.0.1:9";return"DIRECT"}
+        """#
 
     // MARK: Writing
 
