@@ -1,25 +1,3 @@
-cat >> BrisaTests/FindTests.swift <<'S'
-extension FindTests {
-    func testProbeForms() async {
-        for genre in [Genre.images, .documents, .video, .archives] {
-            let q = genre.names.map { "kMDItemFSName == '*.\($0)'c" }.joined(separator: " || ")
-            for q in [q, "(kMDItemFSName == '*test*'cd) && (" + q + ")", "kMDItemContentTypeTree == 'public.\(genre == .images ? "image" : genre == .video ? "movie" : genre == .archives ? "archive" : "text")'"] {
-                let t = ContinuousClock.now
-                let n = await Task.detached { Spotlight.find(q, in: "", limit: 3000, largest: true).count }.value
-                print("Form \(genre.rawValue): \(n) in \(t.duration(to: .now)) \(q.prefix(60))")
-            }
-        }
-        for q in ["kMDItemContentTypeTree == 'public.folder'", "kMDItemContentType == 'public.folder'", "kMDItemFSName == '*'"] {
-            for big in [true, false] {
-                let t = ContinuousClock.now
-                let n = await Task.detached { Spotlight.find(q, in: "", limit: 3000, largest: big).count }.value
-                print("Form folders: \(n) in \(t.duration(to: .now)) \(big) \(q)")
-            }
-        }
-    }
-}
-S
-sed -n '/^cat >> BrisaUITests/,/^S$/p' Probes/find/extra.txt > /dev/null 2>&1
 cat >> BrisaUITests/FindFlowTests.swift <<'S'
 extension FindFlowTests {
     func testProbeTheRealMac() throws {

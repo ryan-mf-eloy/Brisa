@@ -473,7 +473,7 @@ index f223aa3..090a07d 100644
              .animation(still ? nil : Motion.touch, value: count == 0)
      }
 diff --git a/Brisa/Features/Cleanup/FindView.swift b/Brisa/Features/Cleanup/FindView.swift
-index e73a2a8..adcb17f 100644
+index e73a2a8..dc09176 100644
 --- a/Brisa/Features/Cleanup/FindView.swift
 +++ b/Brisa/Features/Cleanup/FindView.swift
 @@ -1,2 +1,491 @@
@@ -667,7 +667,7 @@ index e73a2a8..adcb17f 100644
 +    @ViewBuilder private var limits: some View {
 +        if !seeker.answer.waiting.isEmpty && seeker.wanted.filtered && !seeker.reading.isEmpty {
 +            let left = seeker.answer.waiting.count
-+            line("Reading \(left == 1 ? "1 app or folder" : Fmt.count(left) + " apps and folders") more", symbol: "wind")
++            line("Reading \(left == 1 ? "1 more app or folder" : Fmt.count(left) + " more apps and folders")", symbol: "wind")
 +        } else if seeker.stage == .deeper && !items.isEmpty {
 +            line("Still reading hidden folders and caches", symbol: "wind")
 +        } else if seeker.gaps.contains(.full) {
@@ -1215,10 +1215,10 @@ index 91cfa49..5f7eca0 100644
          else { return }
          cleaning = true
 diff --git a/Brisa/Services/Seeker.swift b/Brisa/Services/Seeker.swift
-index d491bf6..a79f844 100644
+index d491bf6..5fef3a6 100644
 --- a/Brisa/Services/Seeker.swift
 +++ b/Brisa/Services/Seeker.swift
-@@ -1,6 +1,505 @@
+@@ -1,6 +1,515 @@
 +import AppKit
  import BrisaCore
 -import Foundation
@@ -1393,6 +1393,7 @@ index d491bf6..a79f844 100644
 +    private let hunter: Hunter
 +    @ObservationIgnored private let policy: OSAllocatedUnfairLock<AppPolicy>
 +    @ObservationIgnored private var task: Task<Void, Never>?
++    @ObservationIgnored private var fade: Task<Void, Never>?
 +    @ObservationIgnored private var long = Seeker.page
 +    @ObservationIgnored private var queue = [Found]()
 +    @ObservationIgnored private var works = [Int64: (task: Task<Entry?, Never>, number: Int)]()
@@ -1440,6 +1441,7 @@ index d491bf6..a79f844 100644
 +
 +    private func ask() {
 +        task?.cancel()
++        fade?.cancel()
 +        remains = nil
 +        queue = []
 +        // A reading that was stopped knows nothing. The new answer asks for it again.
@@ -1454,6 +1456,12 @@ index d491bf6..a79f844 100644
 +            return
 +        }
 +        stage = .looking
++        fade = Task { [self] in
++            // The last answer stays for a moment, so that nothing blinks between two letters. After that it would be the
++            // answer to another question.
++            try? await Task.sleep(for: .milliseconds(400))
++            if !Task.isCancelled && pace == nil && stage == .looking { answer = Answer() }
++        }
 +        let wanted = wanted
 +        let home = home
 +        let apps = AppPolicy(caches: home + "/Library/Caches")
@@ -1582,12 +1590,14 @@ index d491bf6..a79f844 100644
 +
 +    private func show() async {
 +        let new = await hunter.answer(order: wanted.order, short: Self.short, long: long)
-+        guard !Task.isCancelled else { return }
++        guard !Task.isCancelled, !wanted.isEmpty else { return }
 +        if new != answer { answer = new }
++        // A filter cannot decide about a folder before somebody reads it. The last of the queue goes first.
++        for item in new.waiting.prefix(300).reversed() {
++            if reads(item.path) { measure(item) } else { gaps.insert(.closed) }
++        }
 +        // The first ones are on screen already. The others ask when the person gets to them.
 +        for item in new.items.prefix(14).reversed() { measure(item) }
-+        // The filter of size cannot decide about a folder before somebody reads it.
-+        for item in new.waiting.prefix(300) { if reads(item.path) { measure(item) } else { gaps.insert(.closed) } }
 +    }
 +
 +    func more() {
@@ -2493,7 +2503,7 @@ index 3edeeaa..c1d6b32 100644
          _ bytes: Int64, _ empty: Bool, _ cache: Bool, _ verdict: (risk: Risk, care: Care), _ incomplete: Bool
 diff --git a/BrisaCore/Sources/BrisaCore/Seek.swift b/BrisaCore/Sources/BrisaCore/Seek.swift
 new file mode 100644
-index 0000000..125c8eb
+index 0000000..53643d8
 --- /dev/null
 +++ b/BrisaCore/Sources/BrisaCore/Seek.swift
 @@ -0,0 +1,476 @@
@@ -2950,7 +2960,7 @@ index 0000000..125c8eb
 +                item.entry.mayGo ? 0 : item.path.hasPrefix("/System/Applications/") ? 1 : 2
 +            }
 +            return items.sorted { a, b in
-+                guard a.genre == .apps || a.genre == .folders else {
++                guard (a.genre == .apps || a.genre == .folders) && wanted.size == .any else {
 +                    return a.entry.bytes == b.entry.bytes ? name(a, b) : a.entry.bytes > b.entry.bytes
 +                }
 +                return rank(a) == rank(b) ? name(a, b) : rank(a) < rank(b)
@@ -3225,10 +3235,10 @@ index a5f8c12..cc1e367 100644
  int br_rename(int from, const char *name, int to, const char *target);
 diff --git a/BrisaCore/Tests/BrisaCoreTests/SeekTests.swift b/BrisaCore/Tests/BrisaCoreTests/SeekTests.swift
 new file mode 100644
-index 0000000..e2a1b93
+index 0000000..de10252
 --- /dev/null
 +++ b/BrisaCore/Tests/BrisaCoreTests/SeekTests.swift
-@@ -0,0 +1,525 @@
+@@ -0,0 +1,527 @@
 +@testable import BrisaCore
 +import XCTest
 +
@@ -3376,6 +3386,8 @@ index 0000000..e2a1b93
 +            $0.size = .medium
 +        }
 +        XCTAssertEqual(names(large), ["new.mov", "big.mov"])
++        let every = try await search("") { $0.size = .medium }
++        XCTAssertEqual(names(every), ["new.mov", "big.mov", "plan.pdf"])
 +        let old = try await search("") {
 +            $0.size = .medium
 +            $0.age = .year
@@ -3755,10 +3767,10 @@ index 0000000..e2a1b93
 +    }
 +}
 diff --git a/BrisaTests/FindTests.swift b/BrisaTests/FindTests.swift
-index 4be3fd4..395daf0 100644
+index 4be3fd4..b7178c8 100644
 --- a/BrisaTests/FindTests.swift
 +++ b/BrisaTests/FindTests.swift
-@@ -1,4 +1,275 @@
+@@ -1,4 +1,276 @@
 +import AppKit
 +import BrisaCore
  import XCTest
@@ -3992,7 +4004,8 @@ index 4be3fd4..395daf0 100644
 +        try await wait(120) { seeker.answer.items.contains { $0.entry.name == "Quiet harbor.txt" } }
 +        print("Without the index, a new file: \(seeker.pace?.first ?? .zero)")
 +        XCTAssertEqual(seeker.answer.items.first?.entry.name, "Quiet harbor.txt")
-+        XCTAssertTrue(seeker.gaps.contains(.index), "The person knows why it takes longer")
++        // The person knows why it takes longer.
++        try await wait(10) { seeker.gaps.contains(.index) }
 +        seeker.clear()
 +    }
 +
