@@ -5,10 +5,6 @@ final class AssistantFlowTests: FlowCase {
     private func any(_ app: XCUIApplication, _ name: String) -> XCUIElement {
         app.windows.firstMatch.descendants(matching: .any)[name].firstMatch
     }
-    private func texts(_ app: XCUIApplication, _ words: String) -> XCUIElement {
-        app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", words, words)).firstMatch
-    }
-
     /// Old conversations, written as Brisa writes them, in the disposable home.
     private func remember(_ home: URL) throws -> URL {
         let folder = home.appendingPathComponent("Library/Application Support/org.brisa.app/Conversations")
@@ -113,8 +109,9 @@ final class AssistantFlowTests: FlowCase {
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".json") }.count, 5)
         app = launch(home, chat: true)
         app.buttons["nav-sparkles"].click()
-        let kept = app.buttons["What is slowing down my Mac?"].firstMatch
-        XCTAssertTrue(app.buttons.matching(identifier: "conversation").firstMatch.waitForExistence(timeout: 5))
+        // The welcome has a button with the same words.
+        let kept = app.buttons.matching(identifier: "conversation").matching(NSPredicate(format: "label == 'What is slowing down my Mac?'")).firstMatch
+        XCTAssertTrue(kept.waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons.matching(identifier: "conversation").count, 5)
         sleep(1)
         kept.click()

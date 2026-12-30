@@ -73,7 +73,7 @@ struct AssistantView: View {
             switch router.assistantPane {
             case .chat:
                 HStack(alignment: .top, spacing: 20) {
-                    if hasHistory && showsHistory { HistoryView().frame(width: 224).transition(.opacity) }
+                    if hasHistory && showsHistory { HistoryView().frame(width: 236).transition(.opacity) }
                     ChatView()
                 }.animation(still ? nil : Motion.flow, value: hasHistory && showsHistory)
             case .connections: ConnectionsView()

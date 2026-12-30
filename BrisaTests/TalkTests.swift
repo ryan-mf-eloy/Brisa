@@ -7,12 +7,15 @@ final class TalkTests: XCTestCase {
     private var folder = URL(fileURLWithPath: "/")
     private var suite = ""
     private var store = UserDefaults.standard
+    /// The same Keychain for every opening of the app in one test.
+    private var vault = Vault.memory()
 
     override func setUp() async throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("Brisa-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         suite = "org.brisa.test." + UUID().uuidString
         store = try XCTUnwrap(UserDefaults(suiteName: suite))
+        vault = .memory()
     }
     override func tearDown() async throws {
         store.removePersistentDomain(forName: suite)
@@ -27,7 +30,7 @@ final class TalkTests: XCTestCase {
 
     /// OpenAI and Claude, with two models each. The answer says who was asked.
     private func talk(_ history: Conversations? = nil, _ desk: Desk = Desk()) -> Talk {
-        Talk(vault: .memory(), store: store, history: history ?? self.history()) { try await desk.answer($0) }
+        Talk(vault: vault, store: store, history: history ?? self.history()) { try await desk.answer($0) }
     }
     private func connected(_ history: Conversations? = nil, _ desk: Desk = Desk()) async -> Talk {
         let talk = talk(history, desk)
@@ -141,12 +144,14 @@ final class TalkTests: XCTestCase {
         await later.open(try XCTUnwrap(later.history.list.first).id)
         XCTAssertEqual(later.messages.map(\.text), ["Hot?", "From claude-opus-9"])
         XCTAssertEqual(later.messages.last?.actions, [.health])
-        // It goes on where it stopped, in the same file.
-        _ = await later.connect(.openai, key: "k")
+        // It goes on where it stopped, in the same file, with the key that was kept.
+        later.use(.openai)
         try await ask(later, "And now?")
         later.history.settle()
         XCTAssertEqual(files().count, 1)
-        XCTAssertEqual(ConversationStore(place).all().list.first?.messages.count, 4)
+        let whole = try XCTUnwrap(ConversationStore(place).all().list.first)
+        XCTAssertEqual(whole.messages.map(\.text), ["Hot?", "From claude-opus-9", "And now?", "From gpt-9"])
+        XCTAssertEqual(whole.authors, [.claude, .openai])
     }
 
     func testSearchRenameAndDelete() async throws {
@@ -323,6 +328,8 @@ final class TalkTests: XCTestCase {
         talk.ask("Hot?") { "" }
         for _ in 0..<2400 where talk.busy { try await Task.sleep(for: .milliseconds(50)) }
         print("Codex said:", talk.problem ?? talk.messages.last?.text ?? "nothing")
+        XCTAssertEqual(talk.problem, Chat.Failure.signedOut.text, "The account of this test does not exist")
+        XCTAssertFalse(talk.signedIn)
         XCTAssertFalse(talk.problem?.contains("argument") == true || talk.problem?.contains("configuration") == true, talk.problem ?? "")
     }
 

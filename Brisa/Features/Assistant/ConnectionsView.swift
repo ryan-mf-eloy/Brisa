@@ -53,10 +53,12 @@ struct ConnectionsView: View {
                 Text("Who answers in the chat, and which apps can ask Brisa how this Mac is.").secondaryText(14)
             }
             Spacer(minLength: 0)
-            if talk.scripted { Chip("Test data", symbol: "testtube.2", tint: Ink.gold) }
-            if talk.answers {
-                Button("Go to the chat") { router.assistantPane = .chat }.buttonStyle(ActionStyle(primary: true))
-                    .accessibilityIdentifier("go-chat")
+            HStack(spacing: 10) {
+                if talk.scripted { Chip("Test data", symbol: "testtube.2", tint: Ink.gold) }
+                if talk.answers {
+                    Button("Go to the chat") { router.assistantPane = .chat }.buttonStyle(ActionStyle(primary: true))
+                        .accessibilityIdentifier("go-chat")
+                }
             }
         }
     }

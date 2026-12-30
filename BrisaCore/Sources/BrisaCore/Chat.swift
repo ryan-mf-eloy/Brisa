@@ -463,7 +463,9 @@ public enum Chat {
             }
         }
         if let text, !text.isEmpty { return text }
-        if errors.contains("Not logged in") || problem?.contains("401") == true {
+        // The sign-in also ends by itself after some time without use.
+        let ended = ["401", "token could not be refreshed", "sign in again"].contains { problem?.contains($0) == true }
+        if ended || errors.contains("Not logged in") {
             throw Failure.signedOut
         }
         problem = problem ?? errors.split(separator: "\n").last { $0.hasPrefix("Error: ") }.map { String($0.dropFirst(7)) }

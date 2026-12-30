@@ -225,6 +225,11 @@ final class ConversationTests: XCTestCase {
         ] {
             XCTAssertThrowsError(try Chat.codexAnswer(text)) { XCTAssertEqual(($0 as? Chat.Failure)?.cause, .model) }
         }
+        // Read on a Mac with a sign-in that had ended.
+        let ended = "Your access token could not be refreshed. Please log out and sign in again."
+        XCTAssertThrowsError(try Chat.codexAnswer("{\"type\":\"turn.failed\",\"error\":{\"message\":\"\(ended)\"}}")) {
+            XCTAssertEqual(($0 as? Chat.Failure)?.cause, .signedOut)
+        }
         XCTAssertThrowsError(try Chat.codexAnswer(#"{"type":"turn.failed","error":{"message":"You’ve hit your usage limit."}}"#)) {
             XCTAssertEqual(($0 as? Chat.Failure)?.text, "Codex stopped. You’ve hit your usage limit.")
         }

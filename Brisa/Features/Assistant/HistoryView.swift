@@ -154,7 +154,7 @@ private struct HistoryRow: View {
             Task { await talk.open(line.id) }
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                Text(line.title).font(Face.text(13, .medium)).lineLimit(1).padding(.trailing, 18)
+                Text(line.title).font(Face.text(13, .medium)).lineLimit(1)
                 HStack(spacing: 4) {
                     ForEach(line.authors) { AssistantLogo(assistant: $0.assistant, size: 18) }
                     Text(moment).secondaryText(11).padding(.leading, line.authors.isEmpty ? 0 : 3)
@@ -164,13 +164,13 @@ private struct HistoryRow: View {
         }.buttonStyle(.plain).accessibilityLabel(line.title)
             .accessibilityValue((line.authors.map(\.rawValue) + [moment]).joined(separator: ", "))
             .accessibilityAddTraits(talk.current.id == line.id ? .isSelected : []).accessibilityIdentifier("conversation")
-            .overlay(alignment: .topTrailing) { more }.contextMenu { choices }.onHover { hovering = $0 }
+            .overlay(alignment: .bottomTrailing) { more }.contextMenu { choices }.onHover { hovering = $0 }
     }
 
     private var more: some View {
         Menu { choices } label: {
             Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.muted)
-                .frame(width: 26, height: 30).contentShape(Rectangle())
+                .frame(width: 32, height: 34).contentShape(Rectangle())
         }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize().opacity(hovering ? 1 : 0)
             .accessibilityLabel("Options of “\(line.title)”").accessibilityIdentifier("conversation-options")
     }

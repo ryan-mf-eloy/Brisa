@@ -312,6 +312,11 @@ struct ChatView: View {
             .accessibilityLabel(talk.busy ? "Stop" : "Send").accessibilityIdentifier("chat-send")
     }
 
+    private var after: String {
+        if talk.silent { return "The text is copied, and leaves only when you paste it." }
+        return talk.history.keeps ? "The conversation itself is kept only on this Mac." : "The conversation is not kept."
+    }
+
     /// Everything the provider receives besides the words of the person, exactly as it goes.
     private var shared: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -335,10 +340,8 @@ struct ChatView: View {
                 Text(reader.text(talk.subjects)).font(Face.text(12)).foregroundStyle(Ink.muted).lineSpacing(3).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("briefing")
             }.frame(height: 220)
-            Text(
-                "File names, addresses and your name never go. "
-                    + (talk.history.keeps ? "The conversation itself is kept only on this Mac." : "The conversation is not kept.")
-            ).secondaryText(12).fixedSize(horizontal: false, vertical: true)
+            Text("File names, addresses and your name never go. " + after).secondaryText(12)
+                .fixedSize(horizontal: false, vertical: true)
         }.padding(18).frame(width: 420).foregroundStyle(Ink.text).background(Ink.panel)
     }
 }

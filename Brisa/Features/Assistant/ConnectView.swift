@@ -16,7 +16,7 @@ private struct ConnectionLine<Gives: View, Actions: View>: View {
                 Text(status).font(Face.text(12)).foregroundStyle(tint).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }.frame(maxWidth: .infinity, alignment: .leading)
             gives().opacity(present ? 1 : 0.5).frame(width: 158, alignment: .leading)
-            HStack(spacing: 0) { actions() }.frame(minWidth: 112, alignment: .trailing)
+            HStack(spacing: 0) { actions() }.frame(width: 188, alignment: .trailing)
         }.frame(minHeight: 54)
     }
 }
@@ -93,9 +93,12 @@ struct ProviderRow: View {
     private var form: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                SecureField("Paste the key", text: $key).textFieldStyle(.plain).font(Face.text(14)).padding(.horizontal, 14)
-                    .frame(height: 38).background(Ink.background, in: Capsule()).onSubmit { connect() }
-                    .accessibilityIdentifier("chat-key-field")
+                SecureField("", text: $key, prompt: Text(verbatim: "")).textFieldStyle(.plain).font(Face.text(14))
+                    .background(alignment: .leading) {
+                        // The system draws its own placeholder too dark for this background.
+                        if key.isEmpty { Text("Paste the key").secondaryText(14).accessibilityHidden(true) }
+                    }.padding(.horizontal, 14).frame(height: 38).background(Ink.background, in: Capsule())
+                    .onSubmit { connect() }.accessibilityLabel("Key of " + item.rawValue).accessibilityIdentifier("chat-key-field")
                 Button(talk.connecting == item ? "Trying…" : "Connect") { connect() }.buttonStyle(ActionStyle(primary: true))
                     .disabled(key.isEmpty || talk.connecting != nil).accessibilityIdentifier("chat-key-connect")
                 if let page = item.keyPage {
